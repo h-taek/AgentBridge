@@ -17,7 +17,7 @@ function html(): string {
     { fsPath: '/ext/assets', toString: () => 'file:///ext/assets' } as never,
     fakeCore().api,
     { get: () => [], update: async () => undefined } as never,
-    { open: () => undefined, rename: () => undefined, delete: () => undefined },
+    { open: () => undefined, rename: () => undefined, delete: () => undefined, setPinned: () => undefined },
   );
   return (provider as unknown as { buildHtml(w: unknown): string }).buildHtml(webview);
 }
@@ -64,12 +64,12 @@ describe('views/sessionsView — core 이벤트', () => {
   const storage = { get: () => [], update: async () => undefined } as never;
 
   function mount(impl: Parameters<typeof fakeCore>[0]) {
-    const core = fakeCore(impl);
+    const core = fakeCore({ 'settings.get': () => ({ values: { 'experimental.coordinator': false } as never, errors: [] }), ...impl });
     const provider = new SessionsViewProvider(
       { fsPath: '/ext/assets', toString: () => 'file:///ext/assets' } as never,
       core.api,
       storage,
-      { open: () => undefined, rename: () => undefined, delete: () => undefined },
+      { open: () => undefined, rename: () => undefined, delete: () => undefined, setPinned: () => undefined },
     );
     const posted: Array<{ type: string; rows?: Array<{ sessionId: string }>; strip?: { meters: unknown[] } }> = [];
     let onMessage: (m: unknown) => void = () => undefined;
@@ -104,6 +104,24 @@ describe('views/sessionsView — core 이벤트', () => {
     core.emit('sessions.changed', { workspaceId: 'w1' });
     await tick();
     assert.deepEqual(rowsOf(posted), ['a', 'b']);
+  });
+
+  // 잡는 결함: 코디네이터를 껐는데 고정 메뉴가 남거나, 켠 뒤에도 나오지 않는다(spec/02 2.2절).
+  it('고정 메뉴는 코디네이터를 켠 동안에만 둔다', async () => {
+    let on = false;
+    const { core, posted, ready } = mount({
+      'session.list': () => [listItem('a')],
+      'settings.get': () => ({ values: { 'experimental.coordinator': on } as never, errors: [] }),
+      'usage.get': () => ({ snapshots: [] }),
+    });
+    const canPin = () => posted.filter((x) => x.type === 'rows').at(-1)?.rows?.map((r) => (r as { canPin?: boolean }).canPin);
+    ready();
+    await tick();
+    assert.deepEqual(canPin(), [false]);
+    on = true;
+    core.emit('sessions.changed', { workspaceId: 'w1' });
+    await tick();
+    assert.deepEqual(canPin(), [true]);
   });
 
   it('다른 워크스페이스의 sessions.changed는 무시한다', async () => {
@@ -157,10 +175,10 @@ describe('views/sessionsView — 탭 연동·새로고침·웹뷰 폐기', () =>
   const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
   const storage = { get: () => [], update: async () => undefined } as never;
   const make = (impl: Parameters<typeof fakeCore>[0]) => {
-    const core = fakeCore(impl);
+    const core = fakeCore({ 'settings.get': () => ({ values: { 'experimental.coordinator': false } as never, errors: [] }), ...impl });
     const provider = new SessionsViewProvider(
       { fsPath: '/ext', toString: () => 'file:///ext' } as never, core.api, storage,
-      { open: () => undefined, rename: () => undefined, delete: () => undefined },
+      { open: () => undefined, rename: () => undefined, delete: () => undefined, setPinned: () => undefined },
     );
     const posted: Array<{ type: string; id?: string }> = [];
     let onDispose: () => void = () => undefined;

@@ -1,6 +1,6 @@
 //! 열린 워크스페이스의 세션 제목·대화 기록 찾기, `search.query`(spec/03 3.10절, spec/02 6.4절).
 //!
-//! 세션은 제목만, 대화는 AgentBridge가 저장한 기록 세 곳(`turns.jsonl`의 원문 턴, `ir.json`의 요약, `archive/`의 스냅샷)만
+//! 세션은 제목만, 대화는 Ergane가 저장한 기록 세 곳(`turns.jsonl`의 원문 턴, `ir.json`의 요약, `archive/`의 스냅샷)만
 //! 본다. 하니스 원본은 읽지 않는다. 글자 일치는 대소문자를 가리지 않는 부분 문자열이고, 입력 전체를 한 덩어리로 본다.
 //! 대상은 요청한 화면이 연 워크스페이스와 요청 id의 교집합이다(spec/02 6.4절 '열린 워크스페이스').
 //! 결과는 `workspaceIds` 순서대로 모으고(워크스페이스 안은 원문 턴 새것부터 → 요약 → 스냅샷 새것부터), 종류마다 100건에서 멈춘다.
@@ -103,7 +103,8 @@ fn first_hit(texts: &[String], needle: &str) -> Option<String> {
     texts.iter().find_map(|t| excerpt(t, needle))
 }
 
-fn read_snapshot(path: &Path) -> Option<(Ir, Vec<TurnRecord>)> {
+/// 스냅샷의 보관 시각(머리줄 `archivedAt`)과 요약, 흡수된 턴. 보관 시각이 없으면 요약을 마지막으로 고친 시각을 쓴다.
+fn read_snapshot(path: &Path) -> Option<(String, Ir, Vec<TurnRecord>)> {
     let text = std::fs::read(path)
         .ok()
         .map(|b| String::from_utf8_lossy(&b).into_owned())?;
@@ -113,10 +114,14 @@ fn read_snapshot(path: &Path) -> Option<(Ir, Vec<TurnRecord>)> {
         return None;
     }
     let ir: Ir = serde_json::from_value(head.get("ir")?.clone()).ok()?;
+    let archived_at = head
+        .get("archivedAt")
+        .and_then(|a| a.as_str())
+        .map_or_else(|| ir.meta.updated_at.clone(), str::to_owned);
     let turns = lines
         .filter_map(|l| serde_json::from_str::<TurnRecord>(l).ok())
         .collect();
-    Some((ir, turns))
+    Some((archived_at, ir, turns))
 }
 
 fn turn_texts(t: &TurnRecord) -> [&str; 2] {
@@ -153,6 +158,7 @@ fn search_one(
                 session_id: s.session_id.clone(),
                 title: title.to_owned(),
                 workspace_title: ws_title.clone(),
+                updated_at: crate::sessions::list::last_active(s).to_owned(),
             });
         }
     }
@@ -178,6 +184,7 @@ fn search_one(
                     snapshot_name: None,
                     title: name_of(&t.session_id, t.model.display_name()),
                     excerpt: ex,
+                    updated_at: t.completed_at.clone(),
                 });
             }
         }
@@ -196,6 +203,7 @@ fn search_one(
             snapshot_name: None,
             title: ws_title.clone(),
             excerpt: ex,
+            updated_at: ir.meta.updated_at.clone(),
         });
     }
 
@@ -209,7 +217,7 @@ fn search_one(
         if full(conversations) {
             break;
         }
-        let Some((ir, snap_turns)) = read_snapshot(&path) else {
+        let Some((archived_at, ir, snap_turns)) = read_snapshot(&path) else {
             continue;
         };
         let mut texts = ir_texts(&ir);
@@ -225,6 +233,7 @@ fn search_one(
                 snapshot_name: path.file_name().map(|n| n.to_string_lossy().into_owned()),
                 title: ws_title.clone(),
                 excerpt: ex,
+                updated_at: archived_at,
             });
         }
     }

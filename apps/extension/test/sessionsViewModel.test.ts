@@ -1,7 +1,7 @@
 // 0.6.0 — 세션 목록을 웹뷰로 옮기면서, 트리가 공짜로 해주던 것(2단 접기, 부모 집계, 순서)을
 // 우리가 쥐게 됐다. 그 판정을 전부 여기 순수 함수에 두고 웹뷰는 받은 행을 그리기만 한다.
 import { strict as assert } from 'assert';
-import type { SessionActivity } from '@agentbridge/ui/protocol';
+import type { SessionActivity } from '@ergane/ui/protocol';
 import type { SessionEntry } from '../src/views/sessionTreeModel';
 import { buildSessionRows, needsTwistColumn, timeAgo } from '../src/views/sessionsViewModel';
 
@@ -25,6 +25,7 @@ const build = (
     sessions,
     activityOf: (id) => opts.activity?.[id] ?? 'idle',
     collapsed: new Set(opts.collapsed ?? []),
+    canPin: true,
     now: NOW,
   });
 
@@ -81,6 +82,33 @@ describe('views/sessionsViewModel', () => {
       assert.deepEqual(rows.map((r) => r.hasChildren), [true, false, false]);
     });
 
+    // 잡는 결함: 오케스트레이터의 서브가 목록에서 빠지거나, 그 상태가 메인 줄에 반영되지 않는다.
+    it('오케스트레이터의 서브를 한 단 더 들여 놓고 상태를 메인까지 모은다', () => {
+      const orch = meta({ sessionId: 'o', parentSessionId: 'p' });
+      const worker = meta({ sessionId: 'w', parentSessionId: 'o' });
+      const activity = { w: 'failed' as const };
+      const rows = build([worker, parent, child, orch], { activity });
+      assert.deepEqual(rows.map((r) => [r.sessionId, r.depth]), [['p', 0], ['c', 1], ['o', 1], ['w', 2]]);
+      assert.deepEqual(rows.map((r) => r.iconKey.includes('failed')), [true, false, true, true]);
+      assert.deepEqual(build([worker, parent, orch], { collapsed: ['o'] }).map((r) => r.sessionId), ['p', 'o']);
+    });
+
+    // 잡는 결함: 고정한 세션이 닫히거나 오래되면 아래로 밀리거나, 나중에 고정한 것이 먼저 온다.
+    it('고정한 세션을 고정한 순서대로 맨 위에 둔다', () => {
+      const rows = build([
+        meta({ sessionId: 'new' }),
+        meta({ sessionId: 'p2', pinnedAt: '2026-12-28T02:00:00Z' }),
+        meta({ sessionId: 'p1', pinnedAt: '2026-12-28T01:00:00Z', active: false }),
+      ]);
+      assert.deepEqual(rows.map((r) => [r.sessionId, r.pinned]), [['p1', true], ['p2', true], ['new', false]]);
+    });
+
+    // 잡는 결함: 서로를 부모로 가리키는 기록이 목록에서 사라진다.
+    it('서로를 부모로 가리키는 세션도 한 번씩 보인다', () => {
+      const rows = build([meta({ sessionId: 'x', parentSessionId: 'y' }), meta({ sessionId: 'y', parentSessionId: 'x' })]);
+      assert.deepEqual(rows.map((r) => r.sessionId), ['x', 'y']);
+    });
+
     it('원래 순서를 지킨다', () => {
       const a = meta({ sessionId: 'a' });
       const b = meta({ sessionId: 'b' });
@@ -119,11 +147,11 @@ describe('views/sessionsViewModel', () => {
     const at = (ms: number) => timeAgo(new Date(NOW - ms).toISOString(), NOW);
 
     it('1분 미만은 just now다', () => assert.equal(at(30_000), 'just now'));
-    it('분 단위로 센다', () => assert.equal(at(5 * 60_000), '5m ago'));
-    it('60분부터 시간 단위다', () => assert.equal(at(60 * 60_000), '1h ago'));
-    it('24시간부터 날 단위다', () => assert.equal(at(24 * 3_600_000), '1d ago'));
+    it('분 단위로 센다', () => assert.equal(at(5 * 60_000), '5 min ago'));
+    it('60분부터 시간 단위다', () => assert.equal(at(60 * 60_000), '1 h ago'));
+    it('24시간부터 날 단위다', () => assert.equal(at(24 * 3_600_000), '1 d ago'));
     it('행에 실린다', () => {
-      assert.equal(build([meta({ sessionId: 'a' })])[0].timeAgo, '1m ago');
+      assert.equal(build([meta({ sessionId: 'a' })])[0].timeAgo, '1 min ago');
     });
   });
 });

@@ -17,10 +17,10 @@ async fn start_with_file(body: &str) -> TestCore {
         .prefix("ab")
         .tempdir_in("/tmp")
         .unwrap();
-    let root = home.path().join("agentbridge");
+    let root = home.path().join("ergane");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("settings.json"), body).unwrap();
-    let core = agentbridge_core::Core::start_in_process(home.path(), false)
+    let core = ergane_core::Core::start_in_process(home.path(), false)
         .await
         .unwrap();
     TestCore { home, core }

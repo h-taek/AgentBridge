@@ -1,0 +1,212 @@
+/* 메모리 화면. 값은 목업 08(08_memory.html)의 CSS에서 옮겼다. 가운데 전체를 쓰고 탭바가 없다. */
+.mem-page {
+  position: relative;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--stagebg);
+}
+.mem-x {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+}
+.mem-x:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.mem-wrap {
+  max-width: 1120px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 44px 40px 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+}
+.mem-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.mem-head h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.mem-sp {
+  flex: 1;
+}
+.mem-ib {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--dim2);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.mem-ib:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.mem-ib:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.mem-ib.on {
+  color: var(--ink);
+}
+.mem-ib.on svg {
+  fill: currentColor;
+}
+.mem-cols {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 316px 1fr;
+  margin-top: 18px;
+}
+.mem-list {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--line2);
+}
+.mem-scope {
+  margin: 0 0 12px;
+  align-self: flex-start;
+}
+.mem-rows {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 16px 40px 0;
+}
+.mem-gh {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 16px 0 4px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dim2);
+}
+.mem-gh:first-child {
+  margin-top: 0;
+}
+.mem-gh .n {
+  font-weight: 500;
+}
+.mem-empty {
+  margin: 0;
+  padding: 16px 10px;
+  font-size: 13px;
+  color: var(--dim2);
+}
+.mi2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 6px 0 10px;
+  border-radius: 6px;
+  font-size: 13.5px;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+.mi2:hover {
+  background: var(--hover);
+}
+.mi2.on {
+  background: var(--pick);
+  color: var(--ink);
+}
+.mi2 .t {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mi2 .acts {
+  display: flex;
+  flex-shrink: 0;
+}
+.mi2 .ab {
+  width: 22px;
+  height: 22px;
+  display: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--dim2);
+  cursor: pointer;
+}
+.mi2 .ab + .ab {
+  margin-left: -4px;
+}
+.mi2:hover .ab,
+.mi2:focus-within .ab {
+  display: grid;
+}
+.mi2 .ab:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.mi2 .ab.pin.on {
+  color: var(--dim);
+}
+.mi2 .ab.pin.on svg {
+  fill: currentColor;
+}
+.mem-doc {
+  min-height: 0;
+  overflow: auto;
+  padding: 0 0 60px 40px;
+}
+.mem-dh {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.mem-dh h1 {
+  flex: 1;
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--ink);
+}
+.mem-lead {
+  margin: 0 0 18px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--dim);
+}
+.mem-body {
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--fg);
+}

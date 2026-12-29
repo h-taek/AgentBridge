@@ -1,7 +1,7 @@
 // 세션 탭을 닫을 때 확인 창을 띄울지 (spec/02 2.2절, spec/03 7.4절).
 //
 // 판정만 여기 둔다. 묻는 자리와 확인 문구는 chatPanel에 있다.
-import type { SessionClosePlanResult } from '@agentbridge/ui/protocol';
+import type { SessionClosePlanResult } from '@ergane/ui/protocol';
 
 export type CloseDecision = 'close' | 'ask';
 
@@ -12,7 +12,7 @@ export interface CloseState {
   removed: boolean;
   // 하니스 프로세스가 돈다(session.exit을 받으면 거짓).
   running: boolean;
-  // 사용자가 설정(`agentbridge.session.confirmClose`)에서 확인을 껐다.
+  // 사용자가 설정(`ergane.session.confirmClose`)에서 확인을 껐다.
   askDisabled: boolean;
 }
 

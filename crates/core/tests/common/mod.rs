@@ -6,8 +6,8 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use agentbridge_core::protocol::PROTOCOL;
-use agentbridge_core::{Core, Registry, VERSION};
+use ergane_core::protocol::PROTOCOL;
+use ergane_core::{Core, Registry, VERSION};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
@@ -171,6 +171,18 @@ impl Client {
             .await
             .ok()
             .flatten()
+    }
+
+    /// `methods` 가운데 먼저 온 이벤트의 이름. 두 이벤트의 순서를 볼 때 쓴다.
+    pub async fn first_of(&mut self, methods: &[&str], within: Duration) -> Option<String> {
+        let deadline = tokio::time::Instant::now() + within;
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let v = self.next_event(left).await?;
+            if let Some(m) = v["method"].as_str().filter(|m| methods.contains(m)) {
+                return Some(m.to_owned());
+            }
+        }
     }
 
     /// 이름이 `method`인 다음 이벤트.

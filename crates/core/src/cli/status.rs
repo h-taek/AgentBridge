@@ -14,14 +14,14 @@ fn items(out: &mut Vec<String>, list: &[InstallItem], with_version: bool) {
             (true, true) => format!("깔림 {}", i.version.as_deref().unwrap_or("알 수 없음")),
             (true, false) => "깔림".to_owned(),
         };
-        out.push(format!("- {:<7}{}  {state}", i.harness.as_str(), i.path));
+        out.push(format!("- {:<9}{}  {state}", i.harness.as_str(), i.path));
     }
 }
 
 /// 본문. `core_line`은 core의 버전·pid·화면 수.
 pub fn render_status(ws_dir: &str, core_line: &str, st: &InstallStatusResult) -> String {
     let mut lines = vec![
-        "## AgentBridge 배선".to_owned(),
+        "## Ergane 배선".to_owned(),
         String::new(),
         format!("워크스페이스  {ws_dir}"),
         format!(

@@ -13,7 +13,9 @@ const ASSETS = {
   claude: 'https://webview/media/logos/claude.svg',
   codex: 'https://webview/media/logos/codex.svg',
   agy: 'https://webview/media/logos/agy.svg',
-  brand: 'https://webview/media/icon-dark.svg',
+  opencode: 'https://webview/media/logos/opencode.svg',
+  hermes: 'https://webview/media/logos/hermes.svg',
+  brand: 'https://webview/media/mark-dark.svg',
 };
 const CSP = "'self' https://*.cdn";
 
@@ -239,6 +241,25 @@ describe('views/viewerPanel — core 뷰어', () => {
     send({ t: 'pageReady', url: 'http://127.0.0.1:51234/secret.html' });
     await tick();
     assert.equal(panel.title, 'b.html', '확인에 실패한 주소로 바뀌지 않는다');
+  });
+
+  // 잡는 결함: 웹뷰가 막힘을 알려 와도 호스트가 사용자에게 아무것도 보이지 않는다.
+  it('웹뷰가 막힌 이동을 알리면 경고를 띄운다(주소는 120자까지)', async () => {
+    const { send } = mount({});
+    send({ t: 'origin', origin });
+    await tick();
+    const shown: unknown[][] = [];
+    const win = vscode.window as unknown as { showWarningMessage: (...a: unknown[]) => Promise<undefined> };
+    const orig = win.showWarningMessage;
+    win.showWarningMessage = (...a) => (shown.push(a), Promise.resolve(undefined));
+    try {
+      send({ t: 'blocked', url: 'http://127.0.0.1:9999/' + 'x'.repeat(300) });
+    } finally {
+      win.showWarningMessage = orig;
+    }
+    assert.equal(shown.length, 1);
+    assert.match(String(shown[0][0]), /^Blocked navigation outside the viewer: http:\/\/127\.0\.0\.1:9999\/x+$/);
+    assert.ok(String(shown[0][0]).length <= 'Blocked navigation outside the viewer: '.length + 120);
   });
 
   it('viewer.fileChanged가 오면 다시 그리라고 하고, 에이전트 모드면 미뤄 둔다', async () => {
@@ -544,6 +565,15 @@ describe('views/viewerPanel — 웹뷰 메시지 경계(실행)', () => {
     h.dispatch({ source: h.frameWin, origin: SERVER, data: { ab: 'ready', url: '/x.html' } });
     assert.deepEqual(h.posted.map((m) => m.t), ['pageReady']);
     assert.equal(h.posted[0].url, '/x.html');
+  });
+
+  // 잡는 결함: 짚기 스크립트가 서버 밖으로 가는 링크를 막았는데(데스크톱과 같은 번들) 익스텐션 뷰어가 이를 호스트에 알리지 않아 눌러도 안내 없이 아무 일이 없다.
+  it('iframe이 알린 막힌 이동을 호스트에 넘기고, 다른 출처의 같은 메시지는 거른다', () => {
+    const h = boot();
+    h.dispatch({ source: h.frameWin, origin: 'https://evil.example', data: { ab: 'blocked', url: 'http://x.example/' } });
+    assert.equal(h.posted.length, 0);
+    h.dispatch({ source: h.frameWin, origin: SERVER, data: { ab: 'blocked', url: 'http://127.0.0.1:9999/x' } });
+    assert.deepEqual(h.posted, [{ t: 'blocked', url: 'http://127.0.0.1:9999/x' }]);
   });
 
   it('시작 단계의 ack·state도 웹뷰 자기 출처에서 온 것만 받는다', () => {

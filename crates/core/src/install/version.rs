@@ -199,40 +199,23 @@ fn read_binary_version_with(
 mod tests {
     use super::*;
 
+    // 견본 표는 core·익스텐션(coreInstall.ts)·데스크톱(core_link) 세 구현이 함께 읽는다. 셋이 갈라지면 같은 두 버전을 두고
+    // 한쪽은 core를 바꾸고 한쪽은 화면 업데이트를 안내한다.
     #[test]
-    fn compares_semver_and_dev_timestamps() {
-        assert_eq!(compare_versions("0.12.2", "0.12.2"), Ordering::Equal);
-        assert_eq!(compare_versions("0.13.0", "0.12.9"), Ordering::Greater);
-        assert_eq!(compare_versions("0.12.1", "0.12.2"), Ordering::Less);
-        assert_eq!(
-            compare_versions("0.13.0", "0.12.2+dev.20261216060000000.a1b2"),
-            Ordering::Greater
-        );
-        assert_eq!(
-            compare_versions(
-                "0.12.2+dev.20261216060000001.aaaa",
-                "0.12.2+dev.20261216060000000.bbbb"
-            ),
-            Ordering::Greater
-        );
-        assert_eq!(
-            compare_versions(
-                "0.12.2+dev.20261216060000000.bbbb",
-                "0.12.2+dev.20261216060000001.aaaa"
-            ),
-            Ordering::Less
-        );
-        assert_eq!(
-            compare_versions("0.12.2+dev.20261216060000000.aaaa", "0.12.2"),
-            Ordering::Greater
-        );
-        assert_eq!(
-            compare_versions(
-                "0.12.2+dev.20261216060000000.aaaa",
-                "0.12.2+dev.20261216060000000.bbbb"
-            ),
-            Ordering::Greater
-        );
+    fn compares_versions_as_the_shared_case_table() {
+        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../../../../packages/ui/test/fixtures/version-cases.json"
+        ))
+        .unwrap();
+        for c in cases {
+            let (a, b) = (c["a"].as_str().unwrap(), c["b"].as_str().unwrap());
+            let want = match c["expected"].as_i64().unwrap() {
+                -1 => Ordering::Less,
+                0 => Ordering::Equal,
+                _ => Ordering::Greater,
+            };
+            assert_eq!(compare_versions(a, b), want, "{a:?} vs {b:?}");
+        }
     }
 
     #[test]

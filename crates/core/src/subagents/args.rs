@@ -30,6 +30,7 @@ pub struct Parsed {
 
 /// 인자 전체를 한 번에 읽는다. 모르는 옵션(`알 수 없는 옵션: …`), 남는 위치 인자(`알 수 없는 인자: …`), 같은 옵션 두 번
 /// (`<옵션>은 두 번 적지 않는다`), 값이 없거나 다음이 `--`로 시작하는 값 옵션(`<옵션>에 값이 없다`)을 거절한다.
+/// `--args`의 값은 하니스의 옵션이라 이 명령의 옵션 이름만 아니면 `--`로 시작해도 값이다.
 pub fn parse(args: &[String], shape: &Shape) -> Result<Parsed, CoreError> {
     let mut p = Parsed::default();
     let mut i = 0;
@@ -49,8 +50,9 @@ pub fn parse(args: &[String], shape: &Shape) -> Result<Parsed, CoreError> {
         if shape.flags.contains(&tok) {
             p.flags.push(tok.to_owned());
         } else if shape.values.contains(&tok) {
+            let own = |v: &str| shape.flags.contains(&v) || shape.values.contains(&v);
             match args.get(i) {
-                Some(v) if !v.starts_with("--") => {
+                Some(v) if !v.starts_with("--") || (tok == "--args" && !own(v)) => {
                     p.values.insert(tok.to_owned(), v.clone());
                     i += 1;
                 }
@@ -211,7 +213,7 @@ fn non_negative(raw: &str, label: &str) -> Result<f64, CoreError> {
     }
 }
 
-/// `agent models set <모델 id> [--coding N] [--reasoning N] [--agent N] [--price 입력/출력] [--note "문구"] [--tier 등급]`.
+/// `agent models set <모델 id> [--coding N] [--reasoning N] [--agent N] [--price 입력/출력] [--note "문구"] [--tier 등급 [--harness 하니스]]`.
 pub fn model_score(args: &[String]) -> Result<ModelsSetParams, CoreError> {
     let id = match args.first() {
         Some(id) if !id.starts_with("--") => id.clone(),
@@ -222,10 +224,10 @@ pub fn model_score(args: &[String]) -> Result<ModelsSetParams, CoreError> {
             "모델 id에 줄바꿈이나 제어 문자를 넣지 않는다",
         ));
     }
-    if id.chars().any(char::is_whitespace) {
-        return Err(CoreError::invalid(format!(
-            "모델 id에 공백을 넣지 않는다: {id}"
-        )));
+    if id.trim() != id {
+        return Err(CoreError::invalid(
+            "모델 id는 공백으로 시작하거나 끝나지 않는다",
+        ));
     }
     let mut p = ModelsSetParams {
         id,
@@ -236,6 +238,7 @@ pub fn model_score(args: &[String]) -> Result<ModelsSetParams, CoreError> {
         price_out: None,
         note: None,
         tier: None,
+        harness: None,
     };
     let mut seen: Vec<&str> = vec![];
     let mut i = 1;
@@ -246,7 +249,7 @@ pub fn model_score(args: &[String]) -> Result<ModelsSetParams, CoreError> {
         }
         if !matches!(
             tok,
-            "--coding" | "--reasoning" | "--agent" | "--price" | "--note" | "--tier"
+            "--coding" | "--reasoning" | "--agent" | "--price" | "--note" | "--tier" | "--harness"
         ) {
             return Err(CoreError::invalid(format!("알 수 없는 옵션: {tok}")));
         }
@@ -281,6 +284,13 @@ pub fn model_score(args: &[String]) -> Result<ModelsSetParams, CoreError> {
                 }
                 p.note = Some(v.to_owned());
             }
+            "--harness" => {
+                p.harness = Some(Harness::parse(v).ok_or_else(|| {
+                    CoreError::invalid(format!(
+                        "--harness는 claude·codex·agy·opencode·hermes 중 하나다: {v}"
+                    ))
+                })?);
+            }
             _ => {
                 p.tier = Some(match v {
                     "frontier" => ModelTier::Frontier,
@@ -301,6 +311,9 @@ pub fn model_score(args: &[String]) -> Result<ModelsSetParams, CoreError> {
         return Err(CoreError::invalid(
             "적을 값이 하나도 없다 (--coding --reasoning --agent --price --note --tier 중 하나 이상)",
         ));
+    }
+    if p.harness.is_some() && p.tier.is_none() {
+        return Err(CoreError::invalid("--harness는 --tier와 함께 쓴다"));
     }
     Ok(p)
 }
@@ -427,6 +440,25 @@ mod tests {
             err(model_score(&v(&["m", "--tier", "top"]))),
             "--tier는 frontier·smart·standard·light·off 중 하나다: top"
         );
+        let p = model_score(&v(&["m", "--tier", "off", "--harness", "agy"])).unwrap();
+        assert_eq!(
+            (p.tier, p.harness),
+            (Some(ModelTier::Off), Some(Harness::Agy))
+        );
+        assert_eq!(
+            err(model_score(&v(&[
+                "m",
+                "--tier",
+                "off",
+                "--harness",
+                "gemini"
+            ]))),
+            "--harness는 claude·codex·agy·opencode·hermes 중 하나다: gemini"
+        );
+        assert_eq!(
+            err(model_score(&v(&["m", "--coding", "1", "--harness", "agy"]))),
+            "--harness는 --tier와 함께 쓴다"
+        );
         assert_eq!(
             err(model_score(&v(&["m", "--x", "1"]))),
             "알 수 없는 옵션: --x"
@@ -448,8 +480,8 @@ mod tests {
             "--agent에는 0 이상의 숫자가 온다: inf"
         );
         assert_eq!(
-            err(model_score(&v(&["m b", "--coding", "1"]))),
-            "모델 id에 공백을 넣지 않는다: m b"
+            err(model_score(&v(&["m ", "--coding", "1"]))),
+            "모델 id는 공백으로 시작하거나 끝나지 않는다"
         );
     }
 }

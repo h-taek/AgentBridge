@@ -9,7 +9,6 @@ import { CoreRequestError } from '../src/core/coreClient';
 import type { CoreApi } from '../src/core/coreApi';
 import {
   ChatPanel,
-  MAX_ATTACHMENT_BYTES,
   SessionTab,
   TERM_QUEUE_JS,
   TabHub,
@@ -52,6 +51,7 @@ function fakeCore() {
 
   const api: CoreApi = {
     workspace: () => workspace,
+    scratchpadPath: () => undefined,
     onConnected: (h) => {
       connected.add(h);
       return { dispose: () => connected.delete(h) };
@@ -68,6 +68,7 @@ function fakeCore() {
       return { dispose: () => set!.delete(h) };
     }) as CoreApi['on'],
     host: { focus: unused },
+    whatsNew: { take: unused },
     session: {
       create: withSnapshot('session.create'),
       open: withSnapshot('session.open'),
@@ -78,6 +79,7 @@ function fakeCore() {
       sendPrompt: req('session.sendPrompt'),
       closePlan: req('session.closePlan'),
       rename: unused,
+      setPinned: unused,
       delete: unused,
       list: req('session.list'),
     },
@@ -541,20 +543,6 @@ describe('chatPanel', () => {
     assert.equal(v.closed(), 1);
   });
 
-  it('core의 한 줄 상한(16MiB)을 넘는 첨부는 보내지 않는다 — 넘는 줄은 연결을 닫아 이 창의 세션이 모두 떨어진다', async () => {
-    const core = fakeCore();
-    core.replies['attachment.save'] = () => ({ path: '/root/attachments/x' });
-    const { tab } = await openTab(core, new TabHub(core.api), 1);
-
-    assert.equal(await tab.saveAttachment('a.png', 'A'.repeat(16 * 1024 * 1024)), 'too-large');
-    assert.equal(core.sent('attachment.save').length, 0);
-
-    // 웹뷰가 읽기 전에 거르는 원본 상한의 파일은 긴 한글 이름이어도 한 줄에 든다.
-    const largest = Buffer.alloc(MAX_ATTACHMENT_BYTES).toString('base64');
-    assert.equal(await tab.saveAttachment('가'.repeat(80) + '.png', largest), '/root/attachments/x');
-    assert.equal(core.sent('attachment.save').length, 1);
-  });
-
   describe('웹뷰 xterm 쓰기 줄', () => {
     // 웹뷰 스크립트에 그대로 들어가는 원문을 돌린다. xterm은 write를 줄에 넣고 나중에 해석하지만 reset·resize는 바로 한다.
     const createTermQueue = new Function(`${TERM_QUEUE_JS}\nreturn createTermQueue;`)() as (
@@ -763,6 +751,48 @@ describe('chatPanel', () => {
       assert.equal(hub.get('s1'), tab);
     });
 
+    // 잡는 결함: 고정된 세션의 탭을 닫으면 세션이 끝난다. 창을 닫을 때까지 되살리려 하거나, 고정을 풀어도 계속 되살린다.
+    it('고정된 세션이면 묻지 않고 탭을 남긴다. 창이 내려가는 중이거나 고정을 풀었으면 닫는다', async () => {
+      const core = fakeCore();
+      const hub = new TabHub(core.api);
+      const { tab } = await openTab(core, hub, 1);
+      const list = async (pinnedAt?: string) => {
+        core.replies['session.list'] = () => [{ sessionId: 's1', model: 'claude', cwd: '/', pinnedAt }];
+        await hub.refresh(noHandlers);
+      };
+      await list('2026-12-28T00:00:00Z');
+      assert.equal(await tab.requestClose(ctx(true)), 'kept');
+      assert.equal(core.sent('session.detach').length, 0);
+      await list();
+      assert.equal(await tab.requestClose(ctx(true)), 'closed');
+
+      const second = await openTab(core, hub, 1);
+      await list('2026-12-28T00:00:00Z');
+      assert.equal(await second.tab.requestClose({ ...ctx(true), shuttingDown: true }), 'closed');
+    });
+
+    // 잡는 결함: 아직 보지 않은 고정 세션의 탭이 세션에 붙지 않는다. 그 탭을 처음 볼 때 세션이 끊긴다. core가 끝내라고 해도 붙은 채 남는다.
+    it('보지 않은 탭도 세션에 붙고, 웹뷰가 서면 끊지 않고 넘겨준다', async () => {
+      const core = fakeCore();
+      const hub = new TabHub(core.api);
+      const item = { sessionId: 's1', model: 'claude', cwd: '/', title: 'A' } as never;
+      core.replies['session.open'] = () => snap(1);
+      hub.hold(item);
+      await flush();
+      assert.deepEqual(core.sent('session.open').map((c) => c.params.sessionId), ['s1']);
+
+      const { tab } = await openTab(core, hub, 1);
+      assert.equal(hub.get('s1'), tab);
+      assert.equal(core.sent('session.detach').length, 0);
+
+      hub.remove(tab);
+      hub.hold(item);
+      await flush();
+      hub.get('s1')!.onCloseTab();
+      assert.equal(core.sent('session.detach').length, 1);
+      assert.equal(hub.get('s1'), undefined);
+    });
+
     it('닫기를 고르면 세션에서 떼고 더는 이벤트를 받지 않는다', async () => {
       const core = fakeCore();
       const hub = new TabHub(core.api);
@@ -807,6 +837,25 @@ describe('chatPanel', () => {
       assert.equal(result, 'closed');
       assert.equal(asked, 0);
       assert.equal(core.sent('session.detach').length, 0);
+    });
+
+    // 잡는 결함: core가 세션을 끝내려 탭을 닫으라고 했는데(agent stop·정리·삭제) 탭이 남아 끝난 PTY 화면이 보이거나,
+    // 진행 중이라고 확인 창을 띄우거나, 떼지 않아 끝내기가 실패했을 때 아무도 보지 않는 세션이 남는다(spec/03 5.5절).
+    it('core가 탭을 닫으라고 하면 진행 중이어도 묻지 않고 닫고 뗀다', async () => {
+      const core = fakeCore();
+      const hub = new TabHub(core.api);
+      hub.wire(noHandlers);
+      const { tab, v } = await openTab(core, hub, 1);
+      core.replies['session.closePlan'] = () => ({ working: true, otherViewers: 0 });
+      let asked = 0;
+
+      core.emit('session.closeTab', { sessionId: 's1' });
+      const result = await tab.requestClose({ ...ctx(false), ask: async () => (asked++, false) });
+
+      assert.equal(v.closed(), 1);
+      assert.equal(result, 'closed');
+      assert.equal(asked, 0);
+      assert.deepEqual(core.sent('session.detach').map((c) => c.params), [{ sessionId: 's1' }]);
     });
 
     it('새 세션의 답을 받기 전에 탭을 닫았으면 답이 오는 대로 뗀다 — 아무도 보지 않는 세션이 남지 않게', async () => {
@@ -902,9 +951,10 @@ describe('chatPanel', () => {
     function html(title: string): string {
       const win = vscode.window as unknown as Record<string, unknown>;
       const ns = vscode as unknown as Record<string, unknown>;
-      const saved = { serializer: win.registerWebviewPanelSerializer, theme: win.activeColorTheme };
+      const saved = { serializer: win.registerWebviewPanelSerializer, theme: win.activeColorTheme, tabGroups: win.tabGroups };
       win.registerWebviewPanelSerializer = () => ({ dispose: () => undefined });
       win.activeColorTheme = { kind: 2 };
+      win.tabGroups = { onDidChangeTabs: () => ({ dispose: () => undefined }) };
       ns.ColorThemeKind ??= { Light: 1, Dark: 2, HighContrast: 3, HighContrastLight: 4 };
       try {
         registerSessionTabs(
@@ -920,6 +970,7 @@ describe('chatPanel', () => {
       } finally {
         win.registerWebviewPanelSerializer = saved.serializer;
         win.activeColorTheme = saved.theme;
+        win.tabGroups = saved.tabGroups;
       }
     }
 
@@ -931,24 +982,13 @@ describe('chatPanel', () => {
       assert.equal(/\$\{/.test(doc), false);
     });
 
-    it('@ 멘션 표기는 렌더된 스크립트에서도 공백 든 경로만 따옴표로 감싸고 안의 따옴표는 이스케이프한다', () => {
-      // 템플릿 리터럴이 `\s`를 `s`로, `\\"`를 `"`로 바꿔 내보낸 적이 있다 — 소스가 아니라 렌더 결과를 본다.
-      const script = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(html('Claude'))![1];
-      const fn = /function quoteMentionPath\(p\) \{[^}]*\}/.exec(script);
-      assert.ok(fn, 'quoteMentionPath를 찾지 못했다');
-      const quote = new Function(`${fn[0]}\nreturn quoteMentionPath;`)() as (p: string) => string;
-      assert.equal(quote('/ws/my docs/a.md'), '"/ws/my docs/a.md"');
-      assert.equal(quote('/ws/a"b c.md'), '"/ws/a\\"b c.md"');
-      assert.equal(quote('/ws/session/a.md'), '/ws/session/a.md'); // 's'가 든 경로는 감싸지 않는다
-    });
-
     it('CSP가 style 속성을 막으므로 렌더된 HTML에 인라인 style 속성이 없다', () => {
       assert.equal(/\sstyle\s*=/.test(html('Claude')), false);
     });
 
     it('세션 이름에 닫는 script 태그가 있어도 스크립트 블록을 벗어나지 못한다', () => {
       const doc = html('</script><script>alert(1)</script>');
-      assert.equal(doc.split('<script nonce=').length - 1, 5); // xterm·fit·webgl·unicode11 + 본문
+      assert.equal(doc.split('<script nonce=').length - 1, 6); // xterm·fit·webgl·unicode11·터미널 입력 규칙 + 본문
       assert.equal(doc.includes('alert(1)</script>'), false);
     });
   });

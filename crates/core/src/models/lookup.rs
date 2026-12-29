@@ -1,11 +1,14 @@
 use std::{
     collections::HashSet,
+    path::Path,
     time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
 
-use crate::{codex_app_server, env_probe, error::CoreError, harness::Harness, proc};
+use crate::{
+    adapter, codex_app_server, core::Core, env_probe, error::CoreError, harness::Harness, proc,
+};
 
 const LIMIT: Duration = Duration::from_secs(15);
 const AGY_EFFORTS: &[&str] = &["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
@@ -188,10 +191,97 @@ async fn codex(version: &str) -> Result<Vec<ListedModel>, CoreError> {
     .await
 }
 
+fn parse_opencode(data: &[Value]) -> Vec<ListedModel> {
+    data.iter()
+        .filter(|item| item["enabled"] != false)
+        .filter_map(|item| {
+            Some(ListedModel {
+                id: format!("{}/{}", item["providerID"].as_str()?, item["id"].as_str()?),
+                efforts: item["variants"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| Some(v["id"].as_str()?.to_owned()))
+                    .collect(),
+                aliases: Vec::new(),
+            })
+        })
+        .collect()
+}
+
+/// 서버가 막 떴으면 목록이 비었거나 설정을 적용하기 전의 것(사용자가 끈 프로바이더 포함)이라, 플러그인을 다 올린 뒤의
+/// 것을 시한 안에서 다시 받는다(spec/02 4.14절).
+async fn opencode(core: &Core) -> Result<Vec<ListedModel>, CoreError> {
+    let work = async {
+        let server = adapter::opencode::attach(core, adapter::default_locator().as_ref()).await?;
+        loop {
+            if server.plugins_loaded().await? {
+                let rows = parse_opencode(&server.models().await?);
+                if !rows.is_empty() {
+                    return Ok(rows);
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    };
+    tokio::time::timeout(LIMIT, work)
+        .await
+        .map_err(|_| proc::timeout_error(LIMIT))?
+}
+
+/// 추론을 지원하는 모델이 받는 강도(spec/02 4.9절).
+const HERMES_EFFORTS: [&str; 7] = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+
+/// 로그인한 프로바이더의 모델만 싣는다. 지금 쓰는 프로바이더가 먼저다. Hermes는 이 컴퓨터의 다른 로그인(Claude Code 등)도
+/// 찾아 실어서, 설정한 로컬 모델이 수십 개 뒤로 밀린다.
+fn parse_hermes(providers: &[Value]) -> Vec<ListedModel> {
+    let mut out = vec![];
+    let mut providers: Vec<&Value> = providers
+        .iter()
+        .filter(|p| p["authenticated"] == true)
+        .collect();
+    providers.sort_by_key(|p| p["is_current"] != true);
+    for provider in providers {
+        let Some(slug) = provider["slug"].as_str() else {
+            continue;
+        };
+        for model in provider["models"].as_array().into_iter().flatten() {
+            let Some(id) = model.as_str() else { continue };
+            let reasoning = provider["capabilities"][id]["reasoning"] == true;
+            let efforts: &[&str] = if reasoning { &HERMES_EFFORTS } else { &[] };
+            out.push(ListedModel {
+                id: format!("{slug}/{id}"),
+                efforts: efforts.iter().map(|e| (*e).to_owned()).collect(),
+                aliases: Vec::new(),
+            });
+        }
+    }
+    out
+}
+
+/// `home`의 Hermes 모델 목록. 없으면 `lookup`과 같은 홈이다.
+pub(crate) async fn hermes(
+    core: &Core,
+    home: Option<&Path>,
+) -> Result<Vec<ListedModel>, CoreError> {
+    let work = async {
+        let locator = adapter::default_locator();
+        let mut gateway = adapter::hermes::attach(core, locator.as_ref(), home).await?;
+        Ok(parse_hermes(&gateway.models().await?))
+    };
+    tokio::time::timeout(LIMIT, work)
+        .await
+        .map_err(|_| proc::timeout_error(LIMIT))?
+}
+
 /// Performs a fresh lookup. Claude aliases are retained for selection diagnostics.
-pub async fn lookup(harness: Harness, version: &str) -> Result<Vec<ListedModel>, CoreError> {
+pub async fn lookup(harness: Harness, core: &Core) -> Result<Vec<ListedModel>, CoreError> {
     let rows = if harness == Harness::Codex {
-        codex(version).await?
+        codex(core.version()).await?
+    } else if harness == Harness::Opencode {
+        opencode(core).await?
+    } else if harness == Harness::Hermes {
+        hermes(core, None).await?
     } else {
         let start = Instant::now();
         let mut command = tokio::time::timeout(LIMIT, env_probe::command(harness))
@@ -234,7 +324,7 @@ pub async fn lookup(harness: Harness, version: &str) -> Result<Vec<ListedModel>,
                 }
                 parse_agy(&String::from_utf8_lossy(&out.stdout))?
             }
-            Harness::Codex => unreachable!(),
+            Harness::Codex | Harness::Opencode | Harness::Hermes => unreachable!(),
         }
     };
     if rows.is_empty() {
@@ -300,7 +390,16 @@ pub fn validate_selection(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    use axum::{Json, Router, routing::get};
+
     use super::*;
+    use crate::paths::{HomeEnv, Paths};
+    use crate::registry::Registry;
 
     #[test]
     fn vendor_models_keep_order_and_fold_aliases_or_effort_variants() {
@@ -328,5 +427,78 @@ mod tests {
             ["first", "second"]
         );
         assert_eq!(codex[1].efforts, ["high"]);
+        let hermes = parse_hermes(&[
+            json!({"slug":"nous","authenticated":false,"models":["x"]}),
+            json!({"slug":"found","authenticated":true,"models":["y"]}),
+            json!({"slug":"router","authenticated":true,"is_current":true,"models":["org/m","plain"],
+                "capabilities":{"org/m":{"reasoning":true},"plain":{"reasoning":false}}}),
+        ]);
+        let ids: Vec<&str> = hermes.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["router/org/m", "router/plain", "found/y"],
+            "로그인한 곳만, 쓰는 곳 먼저"
+        );
+        assert_eq!((hermes[0].efforts.len(), hermes[1].efforts.len()), (7, 0));
+    }
+
+    // 잡는 결함: 막 뜬 opencode 서버가 설정을 적용하기 전에 내주는 목록을 받아, 사용자가 끈 모델이 목록에 뜬다.
+    #[tokio::test]
+    async fn opencode_models_listed_before_the_server_loaded_are_not_taken() {
+        // 실제 서버처럼 플러그인 목록이 차기 전에는 끈 프로바이더의 모델을 내준다.
+        let loaded = Arc::new(AtomicBool::new(false));
+        let asked = loaded.clone();
+        let app = Router::new()
+            .route(
+                "/api/session",
+                get(|| async { Json(json!({"data": [], "cursor": {}})) }),
+            )
+            .route(
+                "/api/plugin",
+                get(move || async move {
+                    let data = if asked.swap(true, Ordering::SeqCst) {
+                        json!([{"id": "config"}])
+                    } else {
+                        json!([])
+                    };
+                    Json(json!({ "data": data }))
+                }),
+            )
+            .route(
+                "/api/model",
+                get(move || async move {
+                    let provider = if loaded.load(Ordering::SeqCst) {
+                        "mine"
+                    } else {
+                        "off"
+                    };
+                    Json(json!({"data": [{"providerID": provider, "id": "m"}]}))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let dir = tempfile::tempdir().unwrap();
+        let home = HomeEnv::isolated(dir.path());
+        std::fs::create_dir_all(home.opencode_state_dir()).unwrap();
+        std::fs::write(
+            home.opencode_state_dir().join("service.json"),
+            json!({"url": url, "password": "p", "version": "2.5.1"}).to_string(),
+        )
+        .unwrap();
+        let core = Core::new(
+            home.clone(),
+            Paths::new(&home, false),
+            "test".into(),
+            Default::default(),
+            Duration::from_secs(5),
+            Registry::new(),
+        );
+
+        let rows = opencode(&core).await.unwrap();
+        assert_eq!(
+            rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["mine/m"]
+        );
     }
 }

@@ -2,7 +2,7 @@
 //!
 //! 주인: B3-2. 처리기·구현은 `sessions::register`가 공유 상태와 함께 건다.
 //!
-//! - 표시 이름은 `workspace.json`의 `title`이다. AgentBridge에서 바꾼 이름은 `title`과 '하니스에 넣지 않은 이름'
+//! - 표시 이름은 `workspace.json`의 `title`이다. Ergane에서 바꾼 이름은 `title`과 '하니스에 넣지 않은 이름'
 //!   (`pendingHarnessTitle`)에 먼저 적고 하니스에 넣는다. 넣을 곳(하니스 세션 id)이 아직 없으면 남겨 두고 생기면 넣는다.
 //!   넣기 전에는 하니스 이름으로 덮지 않는다. 넣지 못하면 하니스 이름으로 되돌리고 실패를 알린다.
 //! - 턴을 기록한 뒤(`SessionNames::refresh`) 넣지 않은 이름이 있으면 먼저 넣고, 없으면 하니스 이름을 읽어 맞춘다.
@@ -15,13 +15,14 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::chat_server::ServerKey;
 use crate::cli_dispatch::valid_session_id;
 use crate::contracts::SessionNames;
 use crate::core::{Core, NewNotice, NoticeTarget};
-use crate::error::CoreError;
+use crate::error::{CoreError, ErrorKind};
 use crate::harness::Harness;
 use crate::paths::HomeEnv;
-use crate::protocol::NoticeKind;
+use crate::protocol::{NoticeKind, Text};
 use crate::registry::{BoxFuture, Registry};
 use crate::sessions::Hub;
 use crate::types::SessionMeta;
@@ -434,10 +435,35 @@ fn read_name_checked(home: &HomeEnv, m: &SessionMeta) -> std::io::Result<Option<
         Some(Harness::Codex) => {
             read_codex_thread_name_checked(home, m.model_session_id.as_deref().ok_or_else(unknown)?)
         }
+        Some(h @ (Harness::Opencode | Harness::Hermes)) => {
+            Err(std::io::Error::other(format!("{h} 이름은 서버에 묻는다")))
+        }
         Some(Harness::Agy) => read_agy_conversation_title_checked(
             home,
             m.model_session_id.as_deref().ok_or_else(unknown)?,
         ),
+    }
+}
+
+/// 하니스가 저장한 이름. opencode와 hermes는 떠 있는 서버에 묻고, 나머지는 파일에서 읽는다.
+async fn harness_title(core: &Core, m: &SessionMeta) -> std::io::Result<Option<String>> {
+    let Some(key) = ServerKey::of(m) else {
+        return read_name_checked(core.home(), m);
+    };
+    let other = |text: &str| std::io::Error::other(text.to_owned());
+    let id = m
+        .model_session_id
+        .as_deref()
+        .ok_or_else(|| other("하니스 세션 id를 모른다"))?;
+    let mut server = key
+        .connected(core)
+        .await
+        .ok_or_else(|| other("하니스 서버가 떠 있지 않다"))?;
+    match server.title(id).await {
+        Ok(title) => Ok(title),
+        // 첫 입력 전이라 아직 만들어지지 않았다.
+        Err(e) if e.kind == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(other(&e.message)),
     }
 }
 
@@ -472,6 +498,18 @@ async fn write_name(
             )
             .await?;
             Ok(true)
+        }
+        Some(Harness::Opencode | Harness::Hermes) => {
+            let (Some(key), Some(id)) = (ServerKey::of(m), &m.model_session_id) else {
+                return Ok(false);
+            };
+            let mut server = key.attach(core, hub.locator().as_ref()).await?;
+            match server.rename(id, name).await {
+                Ok(()) => Ok(true),
+                // 첫 입력 전이라 아직 만들어지지 않았다. 첫 턴을 기록할 때 넣는다.
+                Err(e) if e.kind == ErrorKind::NotFound => Ok(false),
+                Err(e) => Err(e),
+            }
         }
         Some(Harness::Agy) => {
             let Some(id) = &m.model_session_id else {
@@ -526,22 +564,25 @@ async fn flush_locked(core: &Core, hub: &Hub, ws: &str, sid: &str) -> Result<(),
             workspace_store::update_session(core, ws, sid, patch)
                 .await
                 .map_err(|e| {
-                    FlushError::Other(CoreError::failed(format!(
-                        "하니스에 이름을 넣었지만 기록을 고치지 못했다: {}",
-                        e.message
-                    )))
+                    FlushError::Other(
+                        CoreError::failed(format!(
+                            "하니스에 이름을 넣었지만 기록을 고치지 못했다: {}",
+                            e.message
+                        ))
+                        .with_text("rename.failed", []),
+                    )
                 })
         }
         Err(e) => {
             // 하니스 이름을 확인했을 때만 되돌린다. 읽지 못했으면 기록(표시 이름·넣지 않은 이름)을 그대로 둔다 — 다음
             // 턴 기록 때 다시 넣는다.
-            let harness = match read_name_checked(core.home(), &m) {
+            let harness = match harness_title(core, &m).await {
                 Ok(name) => name,
                 Err(r) => {
                     return Err(FlushError::NotPut(CoreError::failed(format!(
                         "하니스에 이름을 넣지 못했고 하니스 이름도 읽지 못해 되돌리지 않았다: {}; {r}",
                         e.message
-                    ))));
+                    )).with_text("rename.failed", [])));
                 }
             };
             let patch = SessionPatch {
@@ -550,16 +591,19 @@ async fn flush_locked(core: &Core, hub: &Hub, ws: &str, sid: &str) -> Result<(),
                 ..Default::default()
             };
             if let Err(r) = workspace_store::update_session(core, ws, sid, patch).await {
-                return Err(FlushError::NotPut(CoreError::failed(format!(
-                    "하니스에 이름을 넣지 못했고 하니스 이름으로 되돌리지도 못했다: {}; {}",
-                    e.message, r.message
-                ))));
+                return Err(FlushError::NotPut(
+                    CoreError::failed(format!(
+                        "하니스에 이름을 넣지 못했고 하니스 이름으로 되돌리지도 못했다: {}; {}",
+                        e.message, r.message
+                    ))
+                    .with_text("rename.failed", []),
+                ));
             }
             core.session_meta_changed(ws);
-            Err(FlushError::Reverted(CoreError::failed(format!(
-                "하니스에 이름을 넣지 못했다: {}",
-                e.message
-            ))))
+            Err(FlushError::Reverted(
+                CoreError::failed(format!("하니스에 이름을 넣지 못했다: {}", e.message))
+                    .with_text("rename.failed", []),
+            ))
         }
     }
 }
@@ -568,16 +612,16 @@ async fn flush_locked(core: &Core, hub: &Hub, ws: &str, sid: &str) -> Result<(),
 /// spec/03 5.5절). 알림 글은 하니스 이름으로 실제로 되돌렸는지에 따라 다르다. 사용자가 바로 부른 `rename`은 오류로
 /// 답하므로 여기를 거치지 않는다.
 fn notify_deferred_failure(core: &Core, ws: &str, sid: &str, err: FlushError) {
-    let (err, message) = match err {
+    let (err, code, message) = match err {
         FlushError::Reverted(e) => {
             let m = format!("하니스에 세션 이름을 넣지 못해 하니스 이름으로 되돌렸다. {e}");
-            (e, m)
+            (e, "rename.reverted", m)
         }
         FlushError::NotPut(e) => {
             let m = format!(
                 "하니스에 세션 이름을 넣지 못했다. 표시 이름은 그대로 두고 다음 턴 기록 때 다시 넣는다. {e}"
             );
-            (e, m)
+            (e, "rename.deferred", m)
         }
         FlushError::Other(e) => {
             tracing::warn!(session = sid, "이름 넣기: {e}");
@@ -594,6 +638,7 @@ fn notify_deferred_failure(core: &Core, ws: &str, sid: &str, err: FlushError) {
             kind: NoticeKind::RenameFailed,
             harness,
             message,
+            text: Text::new(code, []),
             actions: vec![],
         },
     );
@@ -608,7 +653,7 @@ pub(crate) async fn flush(core: &Core, hub: &Hub, ws: &str, sid: &str) {
     }
 }
 
-/// AgentBridge에서 이름을 바꾼다: 먼저 적고 하니스에 넣는다. 넣지 못하면 되돌리고 `failed`.
+/// Ergane에서 이름을 바꾼다: 먼저 적고 하니스에 넣는다. 넣지 못하면 되돌리고 `failed`.
 pub(crate) async fn rename(
     core: &Core,
     hub: &Hub,
@@ -647,7 +692,11 @@ impl SessionNames for Service {
                 }
                 return;
             }
-            let Some(name) = read_name(core.home(), &m).filter(|n| Some(n) != m.title.as_ref())
+            let Some(name) = harness_title(&core, &m)
+                .await
+                .ok()
+                .flatten()
+                .filter(|n| Some(n) != m.title.as_ref())
             else {
                 return;
             };

@@ -1,7 +1,7 @@
 // Context 패널·장기 기억 — core 이벤트로 다시 그리고(폴링·fs.watch 없음), 훅 꺼짐 표시는 hooks.changed로 바뀐다.
 import { strict as assert } from 'assert';
 import * as vscode from 'vscode';
-import type { ContextGetResult } from '@agentbridge/ui/protocol';
+import type { ContextGetResult } from '@ergane/ui/protocol';
 import { MemoryPanelProvider } from '../src/views/memoryPanel';
 import { ProfileSection } from '../src/views/profilePanel';
 import { CoreRequestError } from '../src/core/coreClient';
@@ -124,7 +124,7 @@ describe('MemoryPanelProvider', () => {
       await provider.runRefine();
       assert.deepEqual(core.calls.find((c) => c.method === 'context.refine')?.params, { workspaceId: 'w1' });
       assert.deepEqual(posted.filter((m) => m.type === 'ir:refining').map((m) => m.active), [true, false]);
-      assert.match(info[0], /Refined/);
+      assert.match(info[0], /Summary complete/);
     } finally {
       win.showInformationMessage = real;
     }

@@ -1,0 +1,1174 @@
+/* 공통 틀. 값은 목업 01_layout.html(02의 홈 탭바 상태)에서 옮겼다. 포인트 색 없이 흰색-검정 명도만 쓴다. */
+.shell {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  height: 100%;
+  color: var(--fg);
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* 단추 초기화는 :where로 우선순위를 0으로 둔다(.mi·.rt 같은 부품 규칙이 이긴다). */
+:where(.shell) :where(button) {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  text-align: inherit;
+}
+:where(.shell) :where(input) {
+  font: inherit;
+}
+/* 사용량 줄에 마우스를 올릴 때만 새로고침 단추가 보인다(spec/02 5.1절, 목업 01 .sfoot .refresh). */
+.sfoot .refresh {
+  opacity: 0;
+}
+.sfoot .ib {
+  flex-shrink: 0;
+}
+.sfoot:hover .refresh,
+.sfoot .refresh:focus-visible {
+  opacity: 1;
+}
+/* 키보드 초점 테두리는 흰색 명도로만(spec/02 6.1절). */
+.shell :focus-visible {
+  outline: 1px solid rgba(255, 255, 255, 0.55);
+  outline-offset: -1px;
+}
+/* 글을 쓰는 자리(편집기 본문)는 초점 테두리를 그리지 않는다(VS Code). WebKit은 마우스로 눌러도 contenteditable에 그린다. */
+.shell .cm-content:focus-visible {
+  outline: none;
+}
+.ib {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  color: var(--dim);
+  border-radius: 5px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.ib:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.sp {
+  flex: 1;
+}
+
+/* ─── 왼쪽 패널: 창 맨 위부터 바닥까지 ─── */
+.shell > .side {
+  grid-column: 1;
+}
+.shell > .main {
+  grid-column: 2;
+}
+.shell > .right {
+  grid-column: 3;
+}
+.float-toggle {
+  position: absolute;
+  top: var(--tl-btn-top);
+  left: var(--tl-btn-left);
+  z-index: 6;
+}
+/* 폭은 상태 값(state.left.width, 264~480)을 쓴다. */
+.side {
+  position: relative;
+  flex-shrink: 0;
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.stop {
+  height: 36px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-start;
+  padding: 0 10px 0 0;
+}
+/* 신호등 단추 자리(네이티브 단추가 그 위에 그려진다, 창 설정 trafficLightPosition 14·14). 뒤 단추 자리를 theme.css --tl-*가 정한다. */
+.lights {
+  width: var(--tl-btn-left);
+  flex-shrink: 0;
+}
+.stop > .ib {
+  margin-top: var(--tl-btn-top);
+}
+.side .menu {
+  padding: 6px 8px 10px;
+}
+.mi {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 13.5px;
+  color: var(--fg);
+  cursor: pointer;
+}
+.mi:hover,
+.mi.on {
+  background: var(--hover);
+}
+.mi svg.i {
+  color: var(--fg);
+}
+.mi .r {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--dim2);
+}
+.side .list {
+  flex: 1;
+  overflow: auto;
+  padding: 4px 8px 8px;
+  min-height: 0;
+}
+.side .loading {
+  display: grid;
+  place-items: center;
+  height: 64px;
+  color: var(--dim2);
+}
+.side .loading svg {
+  animation: dot-spin 0.9s steps(18) infinite;
+}
+.wh {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  margin-top: 4px;
+  /* 세션 줄(.row)과 같은 글자 크기. */
+  font-size: 13.5px;
+  color: var(--dim);
+  cursor: pointer;
+}
+/* 접기·펴기 단추(프로젝트 머리의 폴더 아이콘). 누르는 자리를 아이콘보다 조금 넓게 둔다. */
+.wh .tw {
+  display: grid;
+  place-items: center;
+  margin: 0 -4px;
+  padding: 0 4px;
+  align-self: stretch;
+}
+.wh .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wh.shown .name {
+  color: var(--fg);
+}
+/* 윗단 탭은 닫고 목록에만 남은 워크스페이스. 이름을 누르거나 우클릭 '탭 열기'로 다시 연다. */
+.wh.closed .name {
+  color: var(--dim2);
+}
+/* 묶음 머리('프로젝트' · '최근'). 이름 뒤에 꺾쇠를 둔다. */
+.wh.ghead {
+  gap: 4px;
+  margin-top: 4px;
+}
+.wh.ghead.recent {
+  margin-top: 18px;
+}
+/* 원격 기기 표시(모니터 아이콘). */
+.hostmark {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--dim2);
+}
+/* 연결이 끊긴 원격 프로젝트. */
+.wh.offline,
+.row.offline {
+  opacity: 0.5;
+}
+.wh .add,
+.wh .go {
+  opacity: 0;
+  display: grid;
+  place-items: center;
+}
+/* 마우스를 올렸을 때, 또는 키보드로 머리·단추에 초점이 갔을 때만(마우스로 누른 뒤 남는 초점에는 보이지 않는다). */
+.wh:hover .add,
+.wh:hover .go,
+.wh:focus-visible .go,
+.wh .go:focus-visible,
+.wh .add:focus-visible {
+  opacity: 1;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 13.5px;
+  color: var(--fg);
+  cursor: pointer;
+  white-space: nowrap;
+  position: relative;
+}
+.row:hover {
+  background: var(--hover);
+}
+/* 세션 줄 들여쓰기: 상태 원(16px 칸 안의 9px 원)을 프로젝트 머리의 폴더 아이콘보다 14px 안으로 둔다. */
+.row > .dot {
+  margin-left: 12.5px;
+}
+.row.sel {
+  background: var(--pick);
+  color: var(--ink);
+}
+.row.child {
+  padding-left: 30px;
+}
+.row.child::before {
+  content: '';
+  position: absolute;
+  left: 28.5px;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid #3c3c3c;
+}
+/* 오케스트레이터의 서브: 한 단계 더 들여 쓰고 안내선을 하나 더 세운다. */
+.row.child.deep {
+  padding-left: 50px;
+}
+.row.child.deep::after {
+  content: '';
+  position: absolute;
+  left: 48.5px;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid #3c3c3c;
+}
+.row .nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.row .r {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 8px;
+  color: var(--dim2);
+  font-size: 11.5px;
+}
+.row.closed {
+  color: var(--dim2);
+}
+.row .rename,
+.wh .rename {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--ink);
+  font-size: 13px;
+  outline: none;
+  user-select: text;
+}
+.row .subn {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  display: inline-grid;
+  place-items: center;
+  font-size: 10.5px;
+  color: var(--fg);
+  cursor: pointer;
+}
+.row .subn:hover {
+  border-color: rgba(255, 255, 255, 0.6);
+}
+.row.sel .subn {
+  color: var(--ink);
+}
+/* '프로젝트' 묶음 아래 '더 보기'(프로젝트를 10개씩 더 연다). 프로젝트 이름 줄과 같은 자리에서 시작한다. */
+.row.morer.proj {
+  padding-left: 10px;
+}
+.row.morer {
+  height: 24px;
+  padding: 0 10px 0 25.5px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.row.morer:hover {
+  color: var(--ink);
+}
+/* 세 하니스가 모두 100%여도(고리 셋·세 자리 숫자 셋) 새로고침·톱니 단추와 함께 왼쪽 패널 최소 폭 264px에 든다.
+   18 + 4 + '100%'(약 28) = 50px 단위 셋과 간격 8px 둘 = 166px, 단추 26px 둘, 간격 4px 셋, 안쪽 여백 14 + 6 = 250px. */
+.sfoot {
+  flex-shrink: 0;
+  border-top: 1px solid var(--line);
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px 0 14px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.usage {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.unit {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.unit.dim {
+  opacity: 0.45;
+}
+.ring {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+.ring circle {
+  fill: none;
+  stroke: #4b4b4b;
+  stroke-width: 3.2;
+}
+.ring circle + circle {
+  stroke-linecap: round;
+}
+.unit .num {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.unit.warn .num {
+  color: var(--wait);
+}
+.usage-tip div {
+  white-space: nowrap;
+}
+.usage-tip .h {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* ─── 가운데 열: 탭바 + 내용 ─── */
+.main {
+  display: grid;
+  grid-template-rows: 36px minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+.main.notabs {
+  grid-template-rows: minmax(0, 1fr);
+}
+.tbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 0 8px;
+  min-width: 0;
+}
+.tbar.noleft {
+  padding-left: var(--tl-btn-left);
+}
+/* 왼쪽 패널이 닫혔을 때 탭 줄 맨 앞 '왼쪽 패널' 단추. 신호등 가운데 높이에 맞춘다. */
+.tbar .tool.tl-toggle {
+  align-self: flex-start;
+  margin-top: var(--tl-btn-top);
+}
+.tbar .tool {
+  align-self: center;
+}
+/* 워크스페이스 탭 뒤 '+'. 탭(29px, 줄 바닥에 붙음)의 가운데 높이에 맞춰 탭의 ×와 한 줄에 선다. */
+.tbar .tool.ws-add {
+  align-self: flex-end;
+  margin-bottom: 1.5px;
+}
+/* 워크스페이스 탭 줄. 넘치면 가로로 스크롤한다. 고른 탭의 둥근 꼬리(::before/::after, 옆으로 8px)가 잘리지 않게
+   안쪽 여백을 두고 같은 만큼 바깥으로 당겨 탭 자리는 그대로 둔다. */
+.wtabs {
+  display: flex;
+  align-items: flex-end;
+  align-self: stretch;
+  gap: 2px;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* --drag-extra: 탭을 줄 끝 너머로 끄는 만큼 늘려 '+'를 함께 민다. 놓으면 미끄러지듯 돌아온다. */
+  padding: 0 calc(8px + var(--drag-extra, 0px)) 0 8px;
+  margin: 0 -8px;
+  scrollbar-width: none;
+  transition: padding-right 0.14s ease-out;
+}
+.wtabs.dragging {
+  transition: none;
+}
+.wtabs::-webkit-scrollbar {
+  display: none;
+}
+.wtabs .wtab {
+  flex-shrink: 0;
+}
+/* 워크스페이스 탭은 폭이 고정이다. 긴 이름은 말줄임표로 줄인다(.nm). */
+.wtab {
+  height: 29px;
+  width: 200px;
+  padding: 0 8px 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 8px 8px 0 0;
+  color: var(--dim);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 1;
+}
+.wtab:hover {
+  background: #1c1c1c;
+}
+.wtab.on {
+  background: var(--stagebg);
+  color: var(--ink);
+}
+.wtab .nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wtab .x {
+  color: var(--dim2);
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+}
+.wtab .x:hover {
+  color: var(--ink);
+}
+.wtab.home {
+  width: auto;
+  padding: 0 10px;
+  flex-shrink: 0;
+}
+/* 탭 사이 구분선(크롬처럼 짧은 세로 막대). 뒤 탭의 왼쪽 가장자리에 배경 그림으로 그린다. 고른 탭·마우스를 올린 탭의 양옆에서는
+   지운다: 그 탭 자신의 왼쪽 선과 바로 뒤 탭의 왼쪽 선. */
+.wtabs > * + .wtab,
+.wtabs > * + .pair.off {
+  background-image: linear-gradient(var(--line2), var(--line2));
+  background-size: 1px 16px;
+  background-position: left center;
+  background-repeat: no-repeat;
+}
+.wtabs > .wtab.on + *,
+.wtabs > .wtab:hover + *,
+.wtabs > .pair:not(.off) + *,
+.wtabs > .pair:hover + * {
+  background-image: none;
+}
+.wtabs > .wtab.on,
+.wtabs > .wtab:hover,
+.wtabs > .pair.off:hover {
+  background-image: none;
+}
+/* 묶음도 줄어들지 않는다. 넘치면 묶음 전체가 탭 줄 가로 스크롤에 들어간다. */
+.pair {
+  display: flex;
+  flex-shrink: 0;
+  background: var(--stagebg);
+  border-radius: 8px 8px 0 0;
+}
+.pair,
+.wtab.on {
+  position: relative;
+}
+.pair::before,
+.pair::after,
+.wtab.on::before,
+.wtab.on::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  width: 8px;
+  height: 8px;
+  pointer-events: none;
+}
+.pair::before,
+.wtab.on::before {
+  left: -8px;
+  background: radial-gradient(circle at 0 0, transparent 7.5px, var(--stagebg) 8px);
+}
+.pair::after,
+.wtab.on::after {
+  right: -8px;
+  background: radial-gradient(circle at 100% 0, transparent 7.5px, var(--stagebg) 8px);
+}
+.pair .wtab {
+  color: var(--fg);
+}
+.pair .wtab.focus {
+  color: var(--ink);
+}
+.pair .wtab:hover {
+  background: transparent;
+}
+.pair.off {
+  background: transparent;
+}
+.pair.off::before,
+.pair.off::after {
+  display: none;
+}
+.pair.off .wtab {
+  color: var(--dim);
+}
+/* 묶음 안 탭 사이 막대(탭 사이 막대와 같은 모양). */
+.pair .wtab + .wtab {
+  background-image: linear-gradient(var(--line2), var(--line2));
+  background-size: 1px 16px;
+  background-position: left center;
+  background-repeat: no-repeat;
+}
+/* 초점이 묶음 밖이면 묶음 아래에 회색 밑줄(Chrome 탭 그룹 방식, spec/02 6.1절). */
+.pair.off {
+  box-shadow: inset 0 -2px var(--dim2);
+  border-radius: 0;
+}
+
+.center {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+/* 쌓임은 여기서 가둔다. .stage에서 가두면 카드의 닫기 꼬리 · 가름선이 뒤에 오는 탭 몸체 층(.bodies) 아래로 내려가 눌리지 않는다. */
+.center > .layer {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.center > .layer[hidden] {
+  display: none;
+}
+
+/* ─── 가운데: 워크스페이스 카드 ─── */
+/* 면은 ::before에 칠한다. 브라우저 탭 웹뷰 자리만 구멍을 낸다(tabs/browser/layer.ts). 자식(짚기 패널 등)은 자르지 않는다. */
+.stage {
+  position: relative;
+  padding: 6px 8px 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.stage::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--stagebg);
+  clip-path: var(--layer-hole, none);
+}
+/* 분할 보기가 아니면 틈을 두지 않는다. 탭 줄이 워크스페이스 탭 바로 밑에 붙는다. */
+.stage:not(.multi) {
+  padding: 0;
+}
+.stage.multi {
+  column-gap: 0;
+}
+/* 나란히 보기 카드 사이 가름선(8px 틈, 자리는 order로 카드 사이). 끌어 이웃한 두 카드 몫을 바꾼다. */
+.wsplit {
+  cursor: col-resize;
+  position: relative;
+}
+.wsplit::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: transparent;
+  transition: background 0.12s;
+}
+.wsplit:hover::after {
+  background: rgba(255, 255, 255, 0.18);
+}
+.card {
+  --cb: #3a3a3a;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.card[hidden] {
+  display: none;
+}
+.card.framed::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--cb);
+  border-radius: 10px;
+  pointer-events: none;
+  z-index: 1;
+  -webkit-mask:
+    linear-gradient(#000 0 0) left top / 100% calc(100% - 40px) no-repeat,
+    linear-gradient(#000 0 0) left bottom / calc(100% - 60px) 40px no-repeat,
+    url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2260%22%20height%3D%2240%22%3E%3Cpath%20d%3D%22M0%200H60V4A10%2010%200%200%201%2050%2014H39A9%209%200%200%200%2030%2023V30A10%2010%200%200%201%2020%2040H0Z%22/%3E%3C/svg%3E')
+      right bottom / 60px 40px no-repeat;
+  mask:
+    linear-gradient(#000 0 0) left top / 100% calc(100% - 40px) no-repeat,
+    linear-gradient(#000 0 0) left bottom / calc(100% - 60px) 40px no-repeat,
+    url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2260%22%20height%3D%2240%22%3E%3Cpath%20d%3D%22M0%200H60V4A10%2010%200%200%201%2050%2014H39A9%209%200%200%200%2030%2023V30A10%2010%200%200%201%2020%2040H0Z%22/%3E%3C/svg%3E')
+      right bottom / 60px 40px no-repeat;
+}
+.card.framed.focus {
+  --cb: #6b6b6b;
+}
+/* 분할 카드 오른쪽 아래 닫기 꼬리. 테는 카드 테(.card.framed::before의 마스크로 끊긴 자리)와 두 둥근 모서리(::before·::after)로 잇는다.
+   꼬리 상자의 위·왼쪽 테는 두 모서리 사이에서만 그어야 끝이 삐져나오지 않는다 — 그래서 상자를 오른쪽·아래로 10px씩 띄운다. */
+.ctag {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  width: 20px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: solid var(--cb);
+  border-width: 1px 0 0 1px;
+  border-top-left-radius: 9px;
+  color: var(--dim);
+  z-index: 2;
+  cursor: pointer;
+}
+.ctag svg {
+  transform: translate(4px, 4px);
+}
+.ctag:hover {
+  color: var(--ink);
+}
+.ctag::before,
+.ctag::after {
+  content: '';
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  background: radial-gradient(circle at 0 0, transparent 9px, var(--cb) 9px, var(--cb) 10px, transparent 10px);
+}
+.ctag::before {
+  left: 100%;
+  bottom: 100%;
+}
+.ctag::after {
+  right: 100%;
+  top: 100%;
+}
+.groups {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+.card.framed .groups {
+  border-radius: 9px;
+  overflow: hidden;
+}
+.split {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.split.column {
+  flex-direction: column;
+}
+.split > .cell {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-basis: 0;
+}
+.gl {
+  flex: 0 0 1px;
+  background: var(--line2);
+  position: relative;
+}
+.gl::after {
+  content: '';
+  position: absolute;
+  inset: 0 -3px;
+  cursor: col-resize;
+  z-index: 3;
+}
+.split.column > .gl::after {
+  inset: -3px 0;
+  cursor: row-resize;
+}
+.group {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.tabbar {
+  height: 26px;
+  flex-shrink: 0;
+  display: flex;
+  border-bottom: 1px solid var(--line);
+}
+.tabs {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+/* 탭이 넘치면 가로로 스크롤한다. 막대는 숨기고 바퀴·트랙패드로 민다. */
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+/* 탭 줄 끝 '+'. 마지막 탭 바로 뒤에 붙고, 탭이 넘치면 오른쪽 끝에 남는다. 바탕은 빈 곳과 같다. */
+.tab-add {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 30px;
+  color: var(--dim);
+  background: rgba(0, 0, 0, 0.12);
+  cursor: pointer;
+}
+.tab-add:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.tabbar::after {
+  content: '';
+  flex: 1;
+  background: rgba(0, 0, 0, 0.12);
+}
+/* 세션 탭은 제목 길이만큼 넓어지되 160px을 넘지 않는다. 넘는 제목은 말줄임표로 줄인다(.nm). */
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 160px;
+  padding: 0 12px;
+  border-right: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--dim);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  margin-bottom: -1px;
+}
+.tab:hover {
+  color: var(--fg);
+}
+.tab:not(.on) {
+  background: rgba(0, 0, 0, 0.12);
+}
+.tab.on {
+  background: transparent;
+  color: var(--ink);
+}
+.tab.agent {
+  box-shadow: inset 0 -2px var(--agent-harness);
+}
+.group.focus .tab.on {
+  box-shadow: inset 0 1px 0 var(--acc);
+}
+.group.focus .tab.on.agent {
+  box-shadow: inset 0 1px 0 var(--acc), inset 0 -2px var(--agent-harness);
+}
+.tab > :not(.nm) {
+  flex-shrink: 0;
+}
+.tab .nm {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 탭 닫기(VS Code): 고른 탭과 마우스를 올린 탭에만 보이고, 자리는 늘 차지해 탭 폭이 흔들리지 않는다. */
+.tab .x {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-right: -6px;
+  border-radius: 4px;
+  color: var(--dim2);
+  visibility: hidden;
+}
+.tab.on .x,
+.tab:hover .x {
+  visibility: visible;
+}
+.tab .x.pin {
+  visibility: visible;
+}
+/* 고정된 세션의 핀(목록 줄 · 탭). */
+.i.pinned {
+  fill: currentColor;
+  color: var(--dim);
+}
+.tab button.x:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+/* 탭 사이에 놓을 자리. 탭 그림자(초점 칸 활성 탭의 윗줄 · 에이전트 탭의 밑줄)와 겹치지 않게 따로 그린다 — 그림자로 그리면 더
+   구체적인 .group.focus .tab.on 규칙에 덮여 활성 탭 옆 자리에서 막대가 사라진다. */
+.tab.drop-before,
+.tab.drop-after {
+  position: relative;
+}
+.tab.drop-before::before,
+.tab.drop-after::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--acc);
+  pointer-events: none;
+}
+.tab.drop-before::before {
+  left: 0;
+}
+.tab.drop-after::after {
+  right: 0;
+}
+.tab.dragging {
+  opacity: 0.4;
+}
+/* 끄는 탭: 포인터를 따라가는 탭 모양(VS Code 끌기 그림). */
+.tab-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  height: 26px;
+  z-index: 1000;
+  pointer-events: none;
+  background: #252526;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  opacity: 0.92;
+}
+.views {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+}
+/* 탭 몸체 층: 탭 영역 위에서 각 몸체가 자기 그룹 자리(.views)를 따라간다(Stage.tsx). 몸체는 자리 사각형 안에만 그려
+   카드 테두리·꼬리·분할선을 가리지 않는다. 탭 끌기의 놓기 표시도 이 층에 그린다. */
+.bodies {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.bodies .body {
+  position: absolute;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  pointer-events: auto;
+}
+.bodies .bodyin {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  position: relative;
+}
+/* 끊긴 원격 탭 위의 띠. */
+.offband {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 8px 0 14px;
+  font-size: 13px;
+  color: var(--fg);
+  border-bottom: 1px solid var(--line);
+}
+.offband .btn2 {
+  height: 22px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.bodies .body[hidden] {
+  display: none;
+}
+.bodies.dragging .body {
+  pointer-events: none;
+}
+/* 놓일 자리(VS Code editorGroup.dropBackground #53595D80). 자리가 바뀌면 미끄러지듯 옮긴다. */
+.drop-zone {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(83, 89, 93, 0.5);
+  pointer-events: none;
+  z-index: 4;
+  transition: left 0.12s ease-out, top 0.12s ease-out, width 0.12s ease-out, height 0.12s ease-out;
+}
+.vbody {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  gap: 4px;
+  color: var(--dim);
+  font-size: 13px;
+}
+
+/* ─── 오른쪽 패널 ─── */
+.right {
+  position: relative;
+  border-left: 1px solid var(--line);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.side .resize {
+  position: absolute;
+  right: -3px;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 5;
+}
+.right .resize {
+  position: absolute;
+  left: -3px;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 5;
+}
+.rh {
+  height: 36px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px 0 8px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.rt {
+  position: relative;
+  height: 36px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--dim);
+  cursor: pointer;
+}
+.rt:hover {
+  color: var(--fg);
+}
+.rt.on {
+  color: var(--ink);
+}
+.rt.on::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 0;
+  height: 1.5px;
+  border-radius: 1px;
+  background: var(--ink);
+}
+/* 변경 수는 원 배지다. 아이콘 오른쪽에 놓여 가로로 배지 폭의 20%만 아이콘과 겹치고, 아이콘 윗변보다 3px 아래에 둔다. 색은 VS Code Dark Modern의 badge 색이다. */
+.rt .ri {
+  position: relative;
+  display: flex;
+}
+.rt .rc {
+  position: absolute;
+  left: 100%;
+  top: 6px;
+  transform: translateX(calc(-20% - 2px));
+  min-width: 14px;
+  height: 14px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 7px;
+  background: #616161;
+  color: #f8f8f8;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+/* 아이콘 밖으로 나온 배지(70%)가 이웃 탭에 닿지 않게 오른쪽을 띄운다. */
+.rt:has(.rc) {
+  padding-right: 16px;
+}
+.rbody {
+  /* 머리 아래 선을 몸의 윗변으로 그린다. 탭 영역(무대)의 윗변과 같은 좌표(36px)에서 시작해, 배율이 정수가 아니어도
+     두 경계가 같은 기기 픽셀로 맞는다(머리의 아래 테두리로 그리면 한 픽셀 어긋난다). */
+  border-top: 1px solid var(--line);
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.rfoot {
+  flex-shrink: 0;
+  border-top: 1px solid var(--line);
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 8px;
+}
+
+/* 분할 보기의 빈 옆자리 */
+.empty-split .es {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+}
+.empty-split .es-t {
+  color: var(--ink);
+  font-size: 13px;
+}
+.empty-split .es-h {
+  color: var(--dim);
+  font-size: 12px;
+  margin-bottom: 10px;
+}
+.empty-split .es-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  max-width: 320px;
+  width: 100%;
+}
+.empty-split .es-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.empty-split .es-row:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+.empty-split .es-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wtab.empty {
+  width: 120px;
+  border: 1px dashed var(--line2);
+  border-bottom: 0;
+}
+.wtabs.dragging .wtab {
+  cursor: grabbing;
+}
+/* 파일을 끌 때 칸 가운데의 Shift 안내(VS Code editorGroup.dropIntoPrompt: 편집기 위젯 바탕·글자). */
+.drop-prompt {
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: #202020;
+  color: var(--fg);
+  font-size: 13px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36);
+}
+/* Shift를 누른 채 세션 · 터미널 탭에 끌 때 그 터미널 자리(익스텐션 #terminal-container.drop-active와 같은 모양, 색은 흰 명도). */
+.file-insert-zone {
+  position: fixed;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--fg);
+  font-size: 13px;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+.file-insert-zone.report {
+  border-style: solid;
+}
+/* 워크스페이스 탭을 화면에 끌 때 놓일 쪽(세션 탭 .drop-zone과 같은 색). */
+.ws-drop-zone {
+  position: fixed;
+  z-index: 50;
+  pointer-events: none;
+  background: rgba(83, 89, 93, 0.5);
+  border-radius: 8px;
+  transition: left 0.12s ease-out, top 0.12s ease-out, width 0.12s ease-out, height 0.12s ease-out;
+}
+.wtabs > .lifted.off-strip {
+  opacity: 0.5;
+}
+/* 끄는 탭 묶음은 다른 탭 위로 띄운다. */
+.wtabs > .lifted {
+  position: relative;
+  z-index: 2;
+  opacity: 0.92;
+}

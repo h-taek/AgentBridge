@@ -20,9 +20,9 @@ use crate::ir;
 use crate::paths::Paths;
 use crate::protocol::{
     ContextGetResult, ContextRefineResult, Empty, Event, IrSnapshotEntry, IrSource, NoticeKind,
-    RefineOutcome, WorkspaceRef, methods,
+    RefineOutcome, Text, WorkspaceRef, methods,
 };
-use crate::refine::{self, Dispatch, Headless, Runner};
+use crate::refine::{self, Dispatch, Headless, Runner, SourceChat};
 use crate::registry::Registry;
 use crate::settings::RefinePolicy;
 use crate::turns;
@@ -127,7 +127,7 @@ fn is_stale_journal(paths: &Paths, ws: &str) -> bool {
 }
 
 fn busy() -> CoreError {
-    CoreError::busy("요약이 진행 중입니다. 잠시 뒤 다시 시도하세요.")
+    CoreError::busy("요약이 진행 중입니다. 잠시 뒤 다시 시도하세요.").with_text("refine.busy", [])
 }
 
 fn require_workspace(paths: &Paths, ws: &str) -> Result<(), CoreError> {
@@ -135,7 +135,8 @@ fn require_workspace(paths: &Paths, ws: &str) -> Result<(), CoreError> {
         return Err(CoreError::invalid("워크스페이스 ID가 잘못됐다"));
     }
     if !workspace_store::exists(paths, ws) {
-        return Err(CoreError::not_found("워크스페이스를 찾을 수 없다"));
+        return Err(CoreError::not_found("워크스페이스를 찾을 수 없다")
+            .with_text("workspace.not-found", []));
     }
     Ok(())
 }
@@ -276,7 +277,7 @@ fn automatic_allowed(core: &Core) -> bool {
 
 impl Scheduler {
     fn spawn_automatic(self, core: Core, ws: String, job: Job) {
-        // No OpGuard here: refining waits on an external CLI for up to a minute per
+        // No OpGuard here: refining waits on an external CLI for minutes per
         // batch, and shutdown must not wait for it. The commit takes its own guard.
         tokio::spawn(async move {
             match self.run(&core, &ws, Mode::Automatic, job).await {
@@ -294,6 +295,7 @@ struct Input {
     previous: Option<Ir>,
     path: String,
     trigger: Harness,
+    source: Option<SourceChat>,
 }
 
 impl Scheduler {
@@ -359,6 +361,7 @@ impl Scheduler {
                     prompt: &input.prompt,
                     settings: &settings,
                     trigger: input.trigger,
+                    source: input.source.as_ref(),
                 },
             )
             .await;
@@ -405,6 +408,7 @@ impl Scheduler {
                     NoticeKind::RefineFailed,
                     result.harness,
                     format!("요약 저장에 실패했습니다. {err}"),
+                    Text::new("refine.save-failed", []),
                 );
                 return Err(err);
             }
@@ -482,7 +486,10 @@ fn prepare(paths: &Paths, ws: &str, files: &Files, mode: Mode) -> Result<Option<
     let path = workspace
         .workspace_path()
         .filter(|p| Path::new(p).is_absolute())
-        .ok_or_else(|| CoreError::failed("워크스페이스 절대 경로를 찾을 수 없다"))?;
+        .ok_or_else(|| {
+            CoreError::failed("워크스페이스 절대 경로를 찾을 수 없다")
+                .with_text("workspace.not-found", [])
+        })?;
     let previous = ir::read(&files.current)?;
     let trigger = match mode {
         Mode::Automatic => records.last().expect("turns checked above").model,
@@ -490,19 +497,31 @@ fn prepare(paths: &Paths, ws: &str, files: &Files, mode: Mode) -> Result<Option<
             .as_ref()
             .map_or(Harness::Claude, |ir| ir.meta.last_model),
     };
+    let source = records
+        .iter()
+        .rev()
+        .find(|t| trigger.uses_server() && t.model == trigger)
+        .and_then(|t| {
+            workspace
+                .sessions()
+                .into_iter()
+                .find(|m| m.session_id == t.session_id)
+        })
+        .and_then(|m| SourceChat::of(&m));
     let processed = ir::batch(&records[..records.len().saturating_sub(KEEP_RECENT)]);
     let for_prompt = if processed.is_empty() {
         ir::batch(&records)
     } else {
         processed
     };
-    let prompt = ir::prompt(trigger, path, for_prompt, previous.as_ref());
+    let prompt = ir::prompt(path, for_prompt, previous.as_ref());
     Ok(Some(Input {
         processed: processed.to_vec(),
         prompt,
         previous,
         path: path.into(),
         trigger,
+        source,
     }))
 }
 

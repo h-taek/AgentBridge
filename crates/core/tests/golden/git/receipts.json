@@ -22,7 +22,7 @@
       "untracked": 1,
       "recoverySha": "abc123"
     },
-    "text": "golden-gate을 정리했다 — 파일 3개 변경(+10/-2), 새 파일 1개.\n  폴더 trees/golden-gate와 브랜치 agentbridge/golden-gate를 지웠다.\n  되살리려면: git checkout -b golden-gate-복구 abc123  (마감 커밋을 만들어 두었다)"
+    "text": "golden-gate을 정리했다 — 파일 3개 변경(+10/-2), 새 파일 1개.\n  폴더 trees/golden-gate와 브랜치 ergane/golden-gate를 지웠다.\n  되살리려면: git checkout -b golden-gate-복구 abc123  (마감 커밋을 만들어 두었다)"
   },
   {
     "receipt": {
@@ -37,7 +37,7 @@
       "untracked": 0,
       "recoverySha": "def456"
     },
-    "text": "golden-gate을 정리했다 — 파일 0개 변경(+0/-0).\n  폴더 trees/golden-gate와 브랜치 agentbridge/golden-gate를 지웠다.\n  되살리려면: git checkout -b golden-gate-복구 def456"
+    "text": "golden-gate을 정리했다 — 파일 0개 변경(+0/-0).\n  폴더 trees/golden-gate와 브랜치 ergane/golden-gate를 지웠다.\n  되살리려면: git checkout -b golden-gate-복구 def456"
   },
   {
     "receipt": {
@@ -47,7 +47,7 @@
       "remaining": [],
       "isolated": true
     },
-    "text": "golden-gate을 정리했다 — 변경 내역을 못 읽었다.\n  폴더 trees/golden-gate와 브랜치 agentbridge/golden-gate를 지웠다."
+    "text": "golden-gate을 정리했다 — 변경 내역을 못 읽었다.\n  폴더 trees/golden-gate와 브랜치 ergane/golden-gate를 지웠다."
   },
   {
     "receipt": {
@@ -67,7 +67,7 @@
       "failedAt": "branch",
       "error": "브랜치를 지울 수 없다"
     },
-    "text": "golden-gate을 정리했다 — 파일 1개 변경(+1/-0).\n  폴더 trees/golden-gate와 브랜치 agentbridge/golden-gate를 지웠다.\n  되살리려면: git checkout -b golden-gate-복구 aaa111\n  branch 단계에서 멈췄다: 브랜치를 지울 수 없다\n  남은 것: branch, record. 같은 정리를 다시 부르면 이어서 한다."
+    "text": "golden-gate을 정리했다 — 파일 1개 변경(+1/-0).\n  폴더 trees/golden-gate와 브랜치 ergane/golden-gate를 지웠다.\n  되살리려면: git checkout -b golden-gate-복구 aaa111\n  branch 단계에서 멈췄다: 브랜치를 지울 수 없다\n  남은 것: branch, record. 같은 정리를 다시 부르면 이어서 한다."
   },
   {
     "receipt": {

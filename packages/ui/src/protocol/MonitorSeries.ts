@@ -4,4 +4,4 @@ export type MonitorSeries = { label: string,
 /**
  * `[x, y]` 쌍.
  */
-points: Array<[number, number]>, };
+points: Array<[number, number]>, color?: string, };

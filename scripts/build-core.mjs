@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 // core 실행 파일 빌드.
 //   1. packages/ui 빌드(짚기 스크립트 번들 → packages/ui/dist/picker.js, core가 실행 파일에 넣는다)
-//   2. cargo build --release -p agentbridge (버전 문자열을 AGENTBRIDGE_BUILD_VERSION으로 넘겨 컴파일 시점에 박는다)
-//   3. target/release/agentbridge → apps/extension/bin/agentbridge
-//   4. agentbridge settings-schema > schemas/settings.schema.json (저장소 루트 — 매니페스트 기준 경로)
+//   2. cargo build --release -p ergane (버전 문자열을 ERGANE_BUILD_VERSION으로 넘겨 컴파일 시점에 박는다)
+//   3. target/release/ergane → 대상 자리에 둔다: 익스텐션 apps/extension/bin/ergane, 데스크톱 apps/desktop/src-tauri/bin/ergane
+//   4. (익스텐션 대상만) ergane settings-schema > schemas/settings.schema.json (저장소 루트 — 매니페스트 기준 경로)
 //
-// 버전: 개발 빌드는 '<package.json version>+dev.<빌드 시각 UTC YYYYMMDDHHmmssSSS>.<무작위 4자>'(입력이 바뀔 때만 새로 짓는다),
+// 대상: `--extension`(기본), `--desktop`. 둘을 함께 줄 수 있다. 대상을 주지 않으면 익스텐션이라 익스텐션 패키징 흐름은 그대로다.
+//
+// 버전: core 버전은 Cargo.toml [workspace.package] version이다(spec/03 2.2절, 익스텐션 · 데스크톱 버전과 따로).
+// 개발 빌드는 '<core 버전>+dev.<빌드 시각 UTC YYYYMMDDHHmmssSSS>.<무작위 4자>'(입력이 바뀔 때만 새로 짓는다),
 // `--dist`면 배포 빌드라 semver만. cargo만으로 만든 빌드는 '<version>+dev.local'이다(crates/core/build.rs).
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -15,8 +18,19 @@ import { fileURLToPath } from 'node:url';
 
 const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const dist = process.argv.includes('--dist');
+const wantDesktop = process.argv.includes('--desktop');
+const wantExtension = process.argv.includes('--extension') || !wantDesktop;
 
-const semver = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version;
+/** Cargo.toml의 [workspace.package] version. */
+function coreVersion() {
+  const toml = readFileSync(join(repo, 'Cargo.toml'), 'utf8');
+  const section = toml.split(/^\[/m).find((s) => s.startsWith('workspace.package]'));
+  const v = section?.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+  if (!v) throw new Error('Cargo.toml [workspace.package]에 version이 없다');
+  return v;
+}
+
+const semver = coreVersion();
 
 function run(cmd, args, opts = {}) {
   execFileSync(cmd, args, { cwd: repo, stdio: 'inherit', ...opts });
@@ -48,7 +62,7 @@ function fingerprint() {
 }
 
 function devVersion() {
-  const record = join(repo, 'target/agentbridge-dev-version.json');
+  const record = join(repo, 'target/ergane-dev-version.json');
   const fp = fingerprint();
   try {
     const last = JSON.parse(readFileSync(record, 'utf8'));
@@ -63,22 +77,33 @@ function devVersion() {
 
 const version = dist ? semver : devVersion();
 
-run('cargo', ['build', '--release', '-p', 'agentbridge'], {
-  env: { ...process.env, AGENTBRIDGE_BUILD_VERSION: version },
+run('cargo', ['build', '--release', '-p', 'ergane'], {
+  env: { ...process.env, ERGANE_BUILD_VERSION: version },
 });
 
-const binDir = join(repo, 'apps/extension/bin');
-const exe = join(binDir, 'agentbridge');
-mkdirSync(binDir, { recursive: true });
 // 제자리에서 덮어쓰지 않고 새 파일로 바꿔 넣는다. 도는 개발 core가 같은 파일을 쓰고 있을 때 제자리에 쓰면
-// macOS가 서명 캐시가 어긋난 새 실행을 SIGKILL로 죽인다(다른 창의 F5가 띄운 core가 돌 때).
-const tmp = `${exe}.${process.pid}.tmp`;
-copyFileSync(join(repo, 'target/release/agentbridge'), tmp);
-chmodSync(tmp, 0o755);
-renameSync(tmp, exe);
+// macOS가 서명 캐시가 어긋난 새 실행을 SIGKILL로 죽인다(다른 창의 F5·개발 앱이 띄운 core가 돌 때).
+function place(binDir) {
+  const target = join(binDir, 'ergane');
+  mkdirSync(binDir, { recursive: true });
+  const tmp = `${target}.${process.pid}.tmp`;
+  copyFileSync(join(repo, 'target/release/ergane'), tmp);
+  chmodSync(tmp, 0o755);
+  renameSync(tmp, target);
+  return target;
+}
 
-const schema = execFileSync(exe, ['settings-schema'], { encoding: 'utf8' });
-mkdirSync(join(repo, 'schemas'), { recursive: true });
-writeFileSync(join(repo, 'schemas/settings.schema.json'), schema);
+const placed = [];
+if (wantExtension) {
+  const exe = place(join(repo, 'apps/extension/bin'));
+  const schema = execFileSync(exe, ['settings-schema'], { encoding: 'utf8' });
+  mkdirSync(join(repo, 'schemas'), { recursive: true });
+  writeFileSync(join(repo, 'schemas/settings.schema.json'), schema);
+  placed.push('apps/extension/bin/ergane', 'schemas/settings.schema.json');
+}
+if (wantDesktop) {
+  place(join(repo, 'apps/desktop/src-tauri/bin'));
+  placed.push('apps/desktop/src-tauri/bin/ergane');
+}
 
-console.log(`build-core: ${version} → apps/extension/bin/agentbridge, schemas/settings.schema.json`);
+console.log(`build-core: ${version} → ${placed.join(', ')}`);

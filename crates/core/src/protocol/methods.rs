@@ -46,16 +46,23 @@ methods! {
     SessionFocus => "session.focus": SessionSizeParams => Empty;
     SessionSendPrompt => "session.sendPrompt": SessionSendPromptParams => Empty;
     SessionClosePlan => "session.closePlan": SessionRef => SessionClosePlanResult;
+    SessionEnd => "session.end": SessionRef => Empty;
     SessionRename => "session.rename": SessionRenameParams => Empty;
+    SessionSetPinned => "session.setPinned": SessionSetPinnedParams => Empty;
     SessionDelete => "session.delete": SessionRef => SessionDeleteResult;
     SessionList => "session.list": WorkspaceRef => Vec<SessionListItem>;
 
     AttachmentSave => "attachment.save": AttachmentSaveParams => PathResult;
+    AttachmentImport => "attachment.import": AttachmentImportParams => PathResult;
+    AttachmentList => "attachment.list": Empty => AttachmentListResult;
+    AttachmentDelete => "attachment.delete": AttachmentDeleteParams => Empty;
 
     BoardGet => "board.get": Empty => Board;
     BoardOpen => "board.open": SessionRef => BoardOpenResult;
     BoardSetHidden => "board.setHidden": BoardSetHiddenParams => Empty;
     WorkspaceRename => "workspace.rename": WorkspaceRenameParams => Empty;
+    WorkspaceDelete => "workspace.delete": WorkspaceRef => Empty;
+    WorkspaceList => "workspace.list": Empty => WorkspaceListResult;
 
     ContextGet => "context.get": WorkspaceRef => ContextGetResult;
     ContextRefine => "context.refine": WorkspaceRef => ContextRefineResult;
@@ -64,6 +71,7 @@ methods! {
     MemoryList => "memory.list": WorkspaceRef => MemoryListResult;
     MemoryRead => "memory.read": MemoryReadParams => MemoryDoc;
     MemorySetPinned => "memory.setPinned": MemorySetPinnedParams => Empty;
+    MemoryDelete => "memory.delete": MemoryDeleteParams => Empty;
     MemoryPaths => "memory.paths": WorkspaceRef => MemoryPathsResult;
 
     UsageGet => "usage.get": Empty => UsageResult;
@@ -79,6 +87,7 @@ methods! {
 
     InstallStatus => "install.status": Empty => InstallStatusResult;
     InstallRepair => "install.repair": InstallRepairParams => Empty;
+    InstallHarnesses => "install.harnesses": Empty => InstallHarnessesResult;
 
     ViewerOpen => "viewer.open": ViewerOpenParams => ViewerOpenResult;
     ViewerClose => "viewer.close": ViewerRef => Empty;
@@ -86,9 +95,21 @@ methods! {
 
     SearchQuery => "search.query": SearchQueryParams => SearchQueryResult;
 
+    BrowserResult => "browser.result": BrowserResultParams => Empty;
+
     MonitorList => "monitor.list": WorkspaceRef => MonitorListResult;
+    MonitorOpen => "monitor.open": WorkspaceRef => Empty;
+    MonitorClose => "monitor.close": WorkspaceRef => Empty;
+
+    GraphOpen => "graph.open": WorkspaceRef => Empty;
+    GraphClose => "graph.close": WorkspaceRef => Empty;
+    GraphOverview => "graph.overview": WorkspaceRef => GraphOverviewResult;
+    GraphFile => "graph.file": GraphFileParams => GraphFileResult;
+    GraphSearch => "graph.search": GraphSearchParams => Vec<GraphHit>;
 
     NoticeAction => "notice.action": NoticeActionParams => Empty;
+
+    WhatsNewTake => "whatsNew.take": WhatsNewTakeParams => WhatsNewTakeResult;
 
     CoreReplace => "core.replace": CoreReplaceParams => Empty;
     CorePing => "core.ping": Empty => Empty;
@@ -120,11 +141,18 @@ pub const READ_ONLY: &[&str] = &[
     "settings.get",
     "settings.schema",
     "install.status",
+    "install.harnesses",
     "viewer.open",
     "viewer.close",
     "viewer.resolve",
     "search.query",
     "monitor.list",
+    // 색인은 다시 만들 수 있는 것이라 복구가 실패한 core에서도 만든다.
+    "graph.open",
+    "graph.close",
+    "graph.overview",
+    "graph.file",
+    "graph.search",
     "core.replace",
     "core.ping",
     "cli.run",
@@ -168,21 +196,27 @@ pub(super) fn export_types(cfg: &ts_rs::Config) -> Result<(), ts_rs::ExportError
         SessionClosePlanResult,
         SessionDeleteResult,
         SessionRenameParams,
+        SessionSetPinnedParams,
         WorkspaceRef,
         SessionListItem,
         SessionMeta,
         AttachmentSaveParams,
+        AttachmentImportParams,
+        AttachmentListResult,
+        AttachmentDeleteParams,
         PathResult,
         Board,
         BoardOpenResult,
         BoardSetHiddenParams,
         WorkspaceRenameParams,
+        WorkspaceListResult,
         ContextGetResult,
         ContextRefineResult,
         MemoryListResult,
         MemoryReadParams,
         MemoryDoc,
         MemorySetPinnedParams,
+        MemoryDeleteParams,
         MemoryPathsResult,
         UsageResult,
         ModelsTableParams,
@@ -195,6 +229,7 @@ pub(super) fn export_types(cfg: &ts_rs::Config) -> Result<(), ts_rs::ExportError
         JsonSchema,
         InstallStatusResult,
         InstallRepairParams,
+        InstallHarnessesResult,
         ViewerOpenParams,
         ViewerOpenResult,
         ViewerRef,
@@ -202,8 +237,16 @@ pub(super) fn export_types(cfg: &ts_rs::Config) -> Result<(), ts_rs::ExportError
         ViewerResolveResult,
         SearchQueryParams,
         SearchQueryResult,
+        BrowserResultParams,
         MonitorListResult,
+        GraphOverviewResult,
+        GraphFileParams,
+        GraphFileResult,
+        GraphSearchParams,
+        GraphHit,
         NoticeActionParams,
+        WhatsNewTakeParams,
+        WhatsNewTakeResult,
         CoreReplaceParams,
         CoreInfo,
         CliRunParams,

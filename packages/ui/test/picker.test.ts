@@ -9,7 +9,7 @@ const src = () => readFileSync(out, 'utf8');
 
 describe('viewerPicker 산출물', () => {
   it('빌드가 파일을 낸다', () => {
-    assert.ok(existsSync(out), 'pnpm --filter @agentbridge/ui build를 먼저 돌린다');
+    assert.ok(existsSync(out), 'pnpm --filter @ergane/ui build를 먼저 돌린다');
   });
 
   it('문법 오류 없이 파싱된다', () => {

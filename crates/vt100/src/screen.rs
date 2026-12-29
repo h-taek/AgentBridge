@@ -58,7 +58,7 @@ pub struct Screen {
 
     attrs: crate::attrs::Attrs,
     saved_attrs: crate::attrs::Attrs,
-    // AgentBridge 추가: 대체 화면의 ESC 7은 기본 화면이 `?1049h`로 저장해 둔 속성을 덮지 않는다(xterm은 화면마다 저장).
+    // Ergane 추가: 대체 화면의 ESC 7은 기본 화면이 `?1049h`로 저장해 둔 속성을 덮지 않는다(xterm은 화면마다 저장).
     saved_attrs_alt: crate::attrs::Attrs,
 
     modes: u8,
@@ -1280,7 +1280,7 @@ fn u16_to_u8(i: u16) -> Option<u8> {
     }
 }
 
-// AgentBridge 추가(원본 0.16.2에 없음): 스냅숏(`crate::snapshot`)이 읽는 상태. 원본 동작은 바꾸지 않는다.
+// Ergane 추가(원본 0.16.2에 없음): 스냅숏(`crate::snapshot`)이 읽는 상태. 원본 동작은 바꾸지 않는다.
 impl Screen {
     pub(crate) fn main_grid(&self) -> &crate::grid::Grid {
         &self.grid

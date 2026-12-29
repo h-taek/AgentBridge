@@ -34,7 +34,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "agent start",
-        "서브에이전트를 띄운다 (--title \"...\" --prompt \"...\" [--harness claude,codex,agy] [--model] [--effort] [--isolate])",
+        "서브에이전트를 띄운다 (--title \"...\" --prompt \"...\" [--harness claude,codex,agy,opencode,hermes] [--model] [--effort] [--args \"...\"] [--isolate] [--orchestrator])",
     ),
     ("agent list", "띄운 서브의 목록과 상태"),
     (
@@ -51,7 +51,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "agent send <이름>",
-        "도는 서브에 지침을 더 보낸다 (--prompt \"...\")",
+        "서브에 지침을 더 보낸다. 멈춘 서브는 다시 연다 (--prompt \"...\")",
     ),
     (
         "agent merge <이름>",
@@ -66,21 +66,31 @@ const COMMANDS: &[(&str, &str)] = &[
         "agent close --round",
         "라운드를 정리한다 (머지된 하나만 남기고 전부)",
     ),
-    ("session new [--harness h]", "새 메인 세션 탭을 연다"),
+    (
+        "session new [--harness h] [--args \"...\"]",
+        "새 메인 세션 탭을 연다",
+    ),
+    ("session pin", "이 세션을 목록 맨 위에 고정한다"),
     (
         "monitor set <키>",
         "모니터 항목을 넣거나 바꾼다 (--json '<항목>')",
     ),
+    (
+        "monitor watch <키>",
+        "모니터 항목을 명령으로 갱신한다 (--every <초> --cmd '<명령>')",
+    ),
     ("monitor remove <키>", "모니터 항목을 뺀다"),
     ("monitor list", "이 워크스페이스의 모니터 항목"),
+    ("browser <동작>", "데스크톱 브라우저 탭 열기·읽기·조작"),
+    ("graph <동작>", "코드의 파일 · 함수 관계 묻기"),
 ];
 
 /// 사용법(끝 개행 없음). `uninstall`은 싣지 않는다.
 pub fn usage() -> String {
     let mut lines = vec![
-        "agentbridge — AgentBridge 맥락 읽기".to_owned(),
+        "ergane — Ergane 맥락 읽기".to_owned(),
         String::new(),
-        "사용법: agentbridge <명령>".to_owned(),
+        "사용법: ergane <명령>".to_owned(),
         String::new(),
     ];
     for (name, desc) in COMMANDS {
@@ -95,7 +105,7 @@ pub fn usage_result() -> CliRunResult {
     CliRunResult::err(format!("{}\n", usage()), 2)
 }
 
-/// 세션 신원(`AGENTBRIDGE_WS_SESSION`)이 있어야 하는 명령인가: `agent …`, `session new`.
+/// 세션 신원(`ERGANE_WS_SESSION`)이 있어야 하는 명령인가: `agent …`, `session new`.
 pub fn needs_identity(argv: &[String]) -> bool {
     let w = |i: usize| argv.get(i).map(String::as_str);
     w(0) == Some("agent") || (w(0) == Some("session") && w(1) == Some("new"))
@@ -173,7 +183,7 @@ pub(crate) async fn run(
     };
     if needs_identity(&argv) && session.session_id.is_none() {
         return Ok(CliRunResult::err(
-            "agentbridge: 이 세션의 신원을 알 수 없다\n",
+            "ergane: 이 세션의 신원을 알 수 없다\n",
             2,
         ));
     }

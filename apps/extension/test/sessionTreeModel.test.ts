@@ -7,10 +7,9 @@ import {
   type SessionEntry,
   rowKindOf,
   rootSessions,
-  childSessions,
+  subsBelow,
   iconKey,
   visibleActivity,
-  rowActivity,
   planDeleteConfirm,
 } from '../src/views/sessionTreeModel';
 
@@ -40,7 +39,7 @@ describe('sessionTreeModel — 부모·자식 분류', () => {
 
     assert.deepEqual(rootSessions(all), [main]);
     assert.equal(rowKindOf(sub, all), 'subsession');
-    assert.deepEqual(childSessions(all, 'main'), [sub]);
+    assert.deepEqual(subsBelow(all, 'main'), [sub]);
   });
 
   it('없는 부모를 가리키는 레코드(고아)는 최상위로 승격한다', () => {
@@ -53,7 +52,7 @@ describe('sessionTreeModel — 부모·자식 분류', () => {
     const selfRef = mkSession({ sessionId: 's1', parentSessionId: 's1' });
     assert.deepEqual(rootSessions([selfRef]), [selfRef]);
     assert.equal(rowKindOf(selfRef, [selfRef]), 'session');
-    assert.deepEqual(childSessions([selfRef], 's1'), []);
+    assert.deepEqual(subsBelow([selfRef], 's1'), []);
   });
 
   it('한 부모에 자식이 여럿이면 전부 잡힌다', () => {
@@ -61,7 +60,7 @@ describe('sessionTreeModel — 부모·자식 분류', () => {
     const sub1 = mkSession({ sessionId: 'sub1', parentSessionId: 'main' });
     const sub2 = mkSession({ sessionId: 'sub2', parentSessionId: 'main' });
     const all = [main, sub1, sub2];
-    assert.deepEqual(childSessions(all, 'main'), [sub1, sub2]);
+    assert.deepEqual(subsBelow(all, 'main'), [sub1, sub2]);
     assert.deepEqual(rootSessions(all), [main]);
   });
 });
@@ -93,27 +92,17 @@ describe('sessionTreeModel — 아이콘 키 조합', () => {
   });
 });
 
-describe('sessionTreeModel — 부모 행 집계값', () => {
-  it('서브 행은 자기 활동을 그대로 쓴다(자식 값 무시)', () => {
-    assert.equal(rowActivity('subsession', 'idle', ['unknown', 'running']), 'idle');
-  });
-
-  it('메인 행은 자기 활동과 자식 값을 core aggregateActivity로 모은다', () => {
-    assert.equal(rowActivity('session', 'idle', []), 'idle');
-    assert.equal(rowActivity('session', 'idle', ['done']), 'done');
-    assert.equal(rowActivity('session', 'running', ['unknown']), 'unknown');
-    assert.equal(rowActivity('session', 'unknown', ['idle', 'done']), 'unknown');
-  });
-});
-
 describe('sessionTreeModel — 삭제 확인 문구 조립', () => {
-  it('서브 행은 항상 childCount 0', () => {
-    const sub = mkSession({ sessionId: 'sub', parentSessionId: 'main' });
-    assert.deepEqual(planDeleteConfirm('subsession', [sub]), {
-      kind: 'subsession',
-      childCount: 0,
-      childNames: [],
-    });
+  // 잡는 결함: 메인이나 오케스트레이터를 지울 때 두 단계 아래 서브까지 지워지는 것을 알리지 않는다.
+  it('함께 지워지는 서브를 두 단계 아래까지 싣는다', () => {
+    const all = [
+      mkSession({ sessionId: 'main' }),
+      mkSession({ sessionId: 'orch', parentSessionId: 'main' }),
+      mkSession({ sessionId: 'worker', parentSessionId: 'orch' }),
+    ];
+    const names = (id: string) => planDeleteConfirm('session', subsBelow(all, id)).childNames;
+    assert.deepEqual(names('main'), ['orch', 'worker']);
+    assert.deepEqual(names('orch'), ['worker']);
   });
 
   it('메인 행, 자식 0개', () => {
@@ -189,14 +178,20 @@ describe('sessionTreeModel — session.list 줄 옮기기', () => {
   it('이름이 없으면 하니스 이름을 쓰고, 격리 서브의 cwd를 싣는다', () => {
     const [s] = toSessionEntries([item('a', { cwd: '/repo/.worktrees/sub', parentSessionId: 'p' })]);
     assert.equal(s.name, 'Claude');
+    // 새 core가 더한 하니스는 받은 이름 그대로(spec/03 2.2절).
+    assert.equal(toSessionEntries([item('o', { model: 'newcli' as never })])[0].name, 'newcli');
     assert.equal(s.cwd, '/repo/.worktrees/sub');
     assert.equal(s.parentSessionId, 'p');
   });
 });
 
 describe('sessionTreeModel — aggregateActivity', () => {
-  it('자기와 자식 중 우선순위가 높은 것(unknown > running > done > idle)을 고른다', () => {
+  // 잡는 결함: 실패한 서브가 도는 서브에 가려 부모 줄에 안 보이거나, 새 core가 더한 모르는 값이 맨 앞으로 올라 다른 상태를 가린다.
+  it('자기와 자식 중 우선순위가 높은 것(unknown > failed > running > done > idle, 모르는 값은 가장 낮다)을 고른다', () => {
     assert.equal(aggregateActivity('idle', ['done', 'running']), 'running');
+    assert.equal(aggregateActivity('running', ['failed']), 'failed');
+    assert.equal(aggregateActivity('failed', ['unknown']), 'unknown');
+    assert.equal(aggregateActivity('done', ['later' as never]), 'done');
     assert.equal(aggregateActivity('done', ['idle']), 'done');
     assert.equal(aggregateActivity('running', ['unknown']), 'unknown');
     assert.equal(aggregateActivity('idle', []), 'idle');

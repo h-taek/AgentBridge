@@ -1,0 +1,13 @@
+{
+  "label": "Search",
+  "group.sessions": "Sessions",
+  "group.conversations": "Conversations",
+  "group.files": "Files",
+  "group.recent": "Recently used",
+  "group.commands": "Commands",
+  "cmd.open": "Search",
+  "cmd.open.desc": "Search sessions, conversations, files, and commands",
+  "sessionNotFound": "Session not found",
+  "cmd.commands": "Command palette",
+  "cmd.commands.desc": "Search commands only"
+}

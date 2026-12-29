@@ -1,0 +1,22 @@
+{
+  "kind": "request",
+  "type": "P.RequestParams<\"browser.result\">",
+  "line": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "method": "browser.result",
+    "params": {
+      "requestId": "r1",
+      "exitCode": 2,
+      "stdout": "out",
+      "stderr": "err"
+    }
+  },
+  "integers": [
+    [
+      "exitCode"
+    ]
+  ],
+  "absent": [],
+  "nulls": []
+}

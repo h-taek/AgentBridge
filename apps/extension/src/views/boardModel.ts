@@ -3,9 +3,10 @@
 // 어느 세션이 카드가 되는지, 카드가 어느 순서로 놓이는지는 core의 board.get이 정한다(spec/03 5.3절).
 // 여기서는 받은 판을 웹뷰가 그릴 모양으로 옮기기만 한다.
 
-import type { Board, SessionActivity } from '@agentbridge/ui/protocol';
+import type { Board, SessionActivity } from '@ergane/ui/protocol';
 import type { CliKind } from '../shared/types';
-import { timeAgo } from './sessionsViewModel';
+import { workspaceTitle } from '@ergane/ui/scratchpad';
+import { ENGLISH_RELATIVE_TIME, timeAgo, type RelativeTimeLabels } from './sessionsViewModel';
 
 interface BoardCardView {
   sessionId: string;
@@ -29,10 +30,17 @@ export interface BoardWindowView {
   cards: BoardCardView[];
 }
 
-export function toBoardWindows(board: Board, thisWorkspaceId: string | undefined, now: number): BoardWindowView[] {
+/** `noFolder`: '폴더 없음' 워크스페이스(scratchpad)의 이름표(spec/02 2.9절). */
+export function toBoardWindows(
+  board: Board,
+  thisWorkspaceId: string | undefined,
+  now: number,
+  noFolder?: { scratchpadPath: string | undefined; label: string },
+  timeLabels: RelativeTimeLabels = ENGLISH_RELATIVE_TIME,
+): BoardWindowView[] {
   return board.groups.map((g) => ({
     workspaceId: g.workspaceId,
-    title: g.title,
+    title: noFolder ? workspaceTitle(g.title, g.workspacePath, noFolder.scratchpadPath, noFolder.label) : g.title,
     workspacePath: g.workspacePath,
     isThisWindow: g.workspaceId === thisWorkspaceId,
     cards: g.cards.map((c) => ({
@@ -42,7 +50,7 @@ export function toBoardWindows(board: Board, thisWorkspaceId: string | undefined
       activity: c.running ? c.activity : 'idle',
       closed: !c.running,
       hidden: c.hidden,
-      timeAgo: timeAgo(c.lastActivityAt, now),
+      timeAgo: timeAgo(c.lastActivityAt, now, timeLabels),
     })),
   }));
 }

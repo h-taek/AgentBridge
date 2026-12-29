@@ -3,8 +3,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::core::{Core, NewNotice};
+use crate::error::CoreError;
 use crate::harness::Harness;
-use crate::protocol::NoticeKind;
+use crate::protocol::{NoticeKind, Text};
 use crate::registry::Registry;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,42 +27,167 @@ pub struct FilteredLaunchArgs {
     pub dropped: Vec<String>,
 }
 
-fn deny_rule(harness: Harness, opt: &str) -> Option<ValueKind> {
+/// 옵션의 다른 이름과 긴 이름. 옵션은 늘 긴 이름으로 견준다.
+fn aliases(harness: Harness) -> &'static [(&'static str, &'static str)] {
     match harness {
-        Harness::Claude => match opt {
+        Harness::Claude => &[
+            ("-c", "--continue"),
+            ("-d", "--debug"),
+            ("-n", "--name"),
+            ("-p", "--print"),
+            ("-r", "--resume"),
+            ("-w", "--worktree"),
+            ("--allowed-tools", "--allowedTools"),
+            ("--disallowed-tools", "--disallowedTools"),
+            ("--background", "--bg"),
+        ],
+        Harness::Codex => &[
+            ("-a", "--ask-for-approval"),
+            ("-c", "--config"),
+            ("-C", "--cd"),
+            ("-i", "--image"),
+            ("-m", "--model"),
+            ("-p", "--profile"),
+            ("-s", "--sandbox"),
+            ("--yolo", "--dangerously-bypass-approvals-and-sandbox"),
+        ],
+        Harness::Agy => &[
+            ("-c", "--continue"),
+            ("-i", "--prompt-interactive"),
+            ("-p", "--print"),
+            ("--prompt", "--print"),
+            ("-r", "--conversation"),
+            ("--resume", "--conversation"),
+        ],
+        Harness::Opencode => &[
+            ("-c", "--continue"),
+            ("-p", "--prompt"),
+            ("-s", "--session"),
+        ],
+        Harness::Hermes => &[
+            ("-c", "--continue"),
+            ("-m", "--model"),
+            ("-p", "--profile"),
+            ("-q", "--query"),
+            ("-Q", "--quiet"),
+            ("-r", "--resume"),
+            ("-s", "--skills"),
+            ("-t", "--toolsets"),
+            ("-v", "--verbose"),
+            ("-w", "--worktree"),
+            ("-z", "--oneshot"),
+            ("--tui-native", "--native"),
+        ],
+    }
+}
+
+fn long_name(harness: Harness, name: &str) -> Option<&'static str> {
+    aliases(harness)
+        .iter()
+        .find(|(alias, _)| *alias == name)
+        .map(|(_, long)| *long)
+}
+
+/// `-`로 시작하는 원소의 옵션 이름(긴 이름)과, 원소에 붙어 온 값(`--x=v`, `-xv`).
+fn option_name(harness: Harness, token: &str) -> (String, Option<&str>) {
+    let split = |t| match str::split_once(t, '=') {
+        Some((name, value)) => (name, Some(value)),
+        None => (t, None),
+    };
+    let named = |name: &str| long_name(harness, name).unwrap_or(name).to_owned();
+    // agy(Go flag)는 `-`와 `--`를 가리지 않고 값을 붙여 쓰지 않는다.
+    if harness == Harness::Agy {
+        let (body, value) = split(token.trim_start_matches('-'));
+        let dashes = if body.len() == 1 { "-" } else { "--" };
+        return (named(&format!("{dashes}{body}")), value);
+    }
+    if !token.starts_with("--")
+        && let Some((short, rest)) = token.split_at_checked(2)
+        && !rest.is_empty()
+        && let Some(long) = long_name(harness, short)
+    {
+        return (
+            long.to_owned(),
+            Some(rest.strip_prefix('=').unwrap_or(rest)),
+        );
+    }
+    let (name, value) = split(token);
+    (named(name), value)
+}
+
+fn deny_rule(harness: Harness, name: &str) -> Option<ValueKind> {
+    match harness {
+        Harness::Claude => match name {
             "--session-id" | "--model" | "--effort" => Some(ValueKind::Value),
-            "-r" | "--resume" | "--from-pr" | "--teleport" | "--cloud" | "--remote" | "-w"
-            | "--worktree" => Some(ValueKind::Optional),
-            "-c"
-            | "--continue"
+            "--resume" | "--from-pr" | "--teleport" | "--cloud" | "--remote" | "--worktree" => {
+                Some(ValueKind::Optional)
+            }
+            "--continue"
             | "--fork-session"
             | "--no-session-persistence"
-            | "-p"
             | "--print"
             | "--desktop"
-            | "--bg"
-            | "--background" => Some(ValueKind::None),
+            | "--bg" => Some(ValueKind::None),
             _ => None,
         },
-        Harness::Codex => match opt {
-            "-m" | "--model" | "--local-provider" | "-C" | "--cd" | "--remote" => {
-                Some(ValueKind::Value)
-            }
+        Harness::Codex => match name {
+            "--model" | "--local-provider" | "--cd" | "--remote" => Some(ValueKind::Value),
             "--oss" | "--worktree" => Some(ValueKind::None),
             _ => None,
         },
-        Harness::Agy => match opt {
-            "--conversation"
-            | "-p"
-            | "--print"
-            | "--prompt"
-            | "-i"
-            | "--prompt-interactive"
-            | "--model"
-            | "--effort" => Some(ValueKind::Value),
-            "-c" | "--continue" | "--remote-agent" => Some(ValueKind::None),
+        Harness::Agy => match name {
+            "--conversation" | "--print" | "--prompt-interactive" | "--model" | "--effort" => {
+                Some(ValueKind::Value)
+            }
+            "--continue" | "--remote-agent" => Some(ValueKind::None),
             _ => None,
         },
+        Harness::Opencode => match name {
+            "--session" | "--prompt" | "--server" => Some(ValueKind::Value),
+            "--continue" | "--standalone" => Some(ValueKind::None),
+            _ => None,
+        },
+        Harness::Hermes => match name {
+            "--resume" | "--query" | "--query-file" | "--oneshot" | "--format" | "--in"
+            | "--model" | "--provider" | "--reasoning" | "--toolsets" | "--skills" => {
+                Some(ValueKind::Value)
+            }
+            "--continue" => Some(ValueKind::Optional),
+            "--create-if-missing"
+            | "--quiet"
+            | "--worktree"
+            | "--safe-mode"
+            | "--ignore-user-config"
+            | "--yolo" => Some(ValueKind::None),
+            _ => None,
+        },
+    }
+}
+
+/// 설정에서는 빼지만 `--args`에서는 받는 옵션. 대화를 만들 때 싣는다(`adapter::hermes::split_args`).
+fn session_only(harness: Harness, name: &str) -> bool {
+    harness == Harness::Hermes && matches!(name, "--toolsets" | "--skills" | "--yolo")
+}
+
+/// 두 번 쓰면 값이 쌓이는 옵션. 설정과 `--args`에 둘 다 있으면 둘 다 붙인다.
+fn repeatable(harness: Harness, name: &str) -> bool {
+    match harness {
+        Harness::Claude => matches!(
+            name,
+            "--add-dir"
+                | "--allowedTools"
+                | "--betas"
+                | "--disallowedTools"
+                | "--file"
+                | "--mcp-config"
+                | "--plugin-dir"
+                | "--plugin-url"
+                | "--tools"
+        ),
+        Harness::Codex => matches!(name, "--add-dir" | "--disable" | "--enable" | "--image"),
+        Harness::Agy => name == "--add-dir",
+        Harness::Opencode => false,
+        Harness::Hermes => name == "--skills",
     }
 }
 
@@ -82,96 +208,145 @@ fn extract_config_key(raw_value: &str) -> &str {
     }
 }
 
-/// 사용자 실행 인자에서 AgentBridge가 정하는 옵션·설정 키·위치 인자를 걸러낸다(spec/02 2.3절).
-pub fn filter_launch_args<S: AsRef<str>>(harness: Harness, args: &[S]) -> FilteredLaunchArgs {
-    let mut kept = Vec::new();
-    let mut dropped = Vec::new();
-    let mut prev_kept_opt_without_eq = false;
-    let mut i = 0;
+/// 옵션 하나와 그 값, 또는 옵션에 딸리지 않은 원소(위치 인자, `--`와 그 뒤).
+pub(crate) struct Unit<'a> {
+    /// 긴 이름. 옵션에 딸리지 않으면 `None`.
+    pub name: Option<String>,
+    pub tokens: Vec<&'a str>,
+    inline: Option<&'a str>,
+}
 
+impl<'a> Unit<'a> {
+    pub fn value(&self) -> Option<&'a str> {
+        self.inline.or_else(|| self.tokens.get(1).copied())
+    }
+}
+
+/// 인자 목록을 옵션 단위로 읽는다. 금지 옵션은 정해진 만큼, 그 밖의 옵션은 다음 원소가 `-`로 시작하지 않을 때 값으로
+/// 갖는다.
+pub(crate) fn units<S: AsRef<str>>(harness: Harness, args: &[S]) -> Vec<Unit<'_>> {
+    let mut out = vec![];
+    let mut i = 0;
     while i < args.len() {
         let a = args[i].as_ref();
-
+        i += 1;
         if a == "--" {
-            dropped.extend(args[i..].iter().map(|s| s.as_ref().to_owned()));
+            out.push(Unit {
+                name: None,
+                tokens: args[i - 1..].iter().map(AsRef::as_ref).collect(),
+                inline: None,
+            });
             break;
         }
-
-        if a.starts_with('-') {
-            if harness == Harness::Codex {
-                if a == "-c" || a == "--config" {
-                    if i + 1 < args.len() {
-                        let val = args[i + 1].as_ref();
-                        let target = if is_codex_denied_config_key(extract_config_key(val)) {
-                            &mut dropped
-                        } else {
-                            &mut kept
-                        };
-                        target.push(a.to_owned());
-                        target.push(val.to_owned());
-                        i += 2;
-                    } else {
-                        kept.push(a.to_owned());
-                        i += 1;
-                    }
-                    prev_kept_opt_without_eq = false;
-                    continue;
-                }
-                if (a.starts_with("-c") && a.len() > 2) || a.starts_with("--config=") {
-                    let val = a
-                        .strip_prefix("--config=")
-                        .unwrap_or_else(|| &a["-c".len()..]);
-                    let target = if is_codex_denied_config_key(extract_config_key(val)) {
-                        &mut dropped
-                    } else {
-                        &mut kept
-                    };
-                    target.push(a.to_owned());
-                    i += 1;
-                    prev_kept_opt_without_eq = false;
-                    continue;
-                }
-            }
-
-            let (name, has_eq) = match a.find('=') {
-                Some(eq_idx) => (&a[..eq_idx], true),
-                None => (a, false),
-            };
-
-            if let Some(rule) = deny_rule(harness, name) {
-                dropped.push(a.to_owned());
-                if !has_eq && i + 1 < args.len() {
-                    let next = args[i + 1].as_ref();
-                    if rule == ValueKind::Value
-                        || (rule == ValueKind::Optional && !next.starts_with('-'))
-                    {
-                        dropped.push(next.to_owned());
-                        i += 2;
-                        prev_kept_opt_without_eq = false;
-                        continue;
-                    }
-                }
-                i += 1;
-                prev_kept_opt_without_eq = false;
-                continue;
-            }
-
-            kept.push(a.to_owned());
-            prev_kept_opt_without_eq = !has_eq;
-            i += 1;
+        if !a.starts_with('-') {
+            out.push(Unit {
+                name: None,
+                tokens: vec![a],
+                inline: None,
+            });
             continue;
         }
-
-        if prev_kept_opt_without_eq {
-            kept.push(a.to_owned());
-        } else {
-            dropped.push(a.to_owned());
+        let (name, inline) = option_name(harness, a);
+        let mut tokens = vec![a];
+        if inline.is_none()
+            && let Some(next) = args.get(i).map(AsRef::as_ref)
+        {
+            let plain = !next.starts_with('-');
+            let takes = match deny_rule(harness, &name) {
+                Some(ValueKind::Value) => true,
+                Some(ValueKind::Optional) => plain,
+                Some(ValueKind::None) => false,
+                None => plain || (harness == Harness::Codex && name == "--config"),
+            };
+            if takes {
+                tokens.push(next);
+                i += 1;
+            }
         }
-        prev_kept_opt_without_eq = false;
-        i += 1;
+        out.push(Unit {
+            name: Some(name),
+            tokens,
+            inline,
+        });
     }
+    out
+}
 
-    FilteredLaunchArgs { kept, dropped }
+/// 설정의 실행 인자에서 Ergane가 정하는 옵션·설정 키·위치 인자를 걸러낸다(spec/02 2.3절).
+pub fn filter_launch_args<S: AsRef<str>>(harness: Harness, args: &[S]) -> FilteredLaunchArgs {
+    filter(harness, args, false)
+}
+
+/// `session`이면 `--args`의 인자다.
+fn filter<S: AsRef<str>>(harness: Harness, args: &[S], session: bool) -> FilteredLaunchArgs {
+    let mut out = FilteredLaunchArgs::default();
+    for unit in units(harness, args) {
+        let denied = match &unit.name {
+            None => true,
+            Some(name) => {
+                deny_rule(harness, name).is_some() && !(session && session_only(harness, name))
+                    || (harness == Harness::Codex
+                        && name == "--config"
+                        && unit
+                            .value()
+                            .is_some_and(|v| is_codex_denied_config_key(extract_config_key(v))))
+            }
+        };
+        let target = if denied {
+            &mut out.dropped
+        } else {
+            &mut out.kept
+        };
+        target.extend(unit.tokens.iter().map(|t| (*t).to_owned()));
+    }
+    out
+}
+
+/// 설정과 `--args`가 겹쳤는지 가르는 이름. 여러 번 쓸 수 있는 옵션은 겹치지 않는다. codex의 `-c`는 설정 키까지 본다.
+fn same_as(harness: Harness, unit: &Unit) -> Option<String> {
+    let name = unit.name.as_deref()?;
+    if repeatable(harness, name) {
+        return None;
+    }
+    if harness == Harness::Codex && name == "--config" {
+        let key = unit.value().map(extract_config_key).unwrap_or_default();
+        return Some(format!("{name} {key}"));
+    }
+    Some(name.to_owned())
+}
+
+/// 설정의 인자 뒤에 세션의 인자(`--args`)를 붙인다. 같은 옵션이 두 곳에 있으면 설정의 것을 뺀다(spec/02 2.3절).
+fn merge(harness: Harness, settings: &[String], session: &[String]) -> Vec<String> {
+    let taken: Vec<String> = units(harness, session)
+        .iter()
+        .filter_map(|u| same_as(harness, u))
+        .collect();
+    units(harness, settings)
+        .iter()
+        .filter(|u| same_as(harness, u).is_none_or(|name| !taken.contains(&name)))
+        .flat_map(|u| u.tokens.iter().map(|t| (*t).to_owned()))
+        .chain(session.iter().cloned())
+        .collect()
+}
+
+/// `--args`의 문자열을 인자 목록으로 만든다. 셸처럼 공백으로 나누고 따옴표를 푼다. 치환은 하지 않는다. 금지 인자가
+/// 있으면 빼지 않고 거절한다(spec/02 2.3절).
+pub fn parse_session_args(harness: Harness, raw: &str) -> Result<Vec<String>, CoreError> {
+    let args = shell_words::split(raw)
+        .map_err(|_| CoreError::invalid("--args의 따옴표가 닫히지 않았다"))?;
+    let refused = filter(harness, &args, true).dropped;
+    let Some(first) = refused.first() else {
+        return Ok(args);
+    };
+    let why = if first.starts_with('-') && first != "--" {
+        "Ergane가 정하는 값이라 받지 않는다. 모델과 effort는 agent start의 --model · --effort로 정한다."
+    } else {
+        "옵션에 딸리지 않은 값은 받지 않는다."
+    };
+    Err(CoreError::invalid(format!(
+        "{harness}의 --args에 넣을 수 없는 인자다: {}. {why}",
+        refused.join(" ")
+    )))
 }
 
 /// 제외된 실행 인자가 있으면 로그를 남기고 화면마다 한 번 알림을 보낸다(spec/02 2.3절). 알림은 하니스당 하나이고
@@ -190,7 +365,11 @@ pub fn notify_dropped(core: &Core, harness: Harness, dropped: &[String]) {
             kind: NoticeKind::LaunchArgsDropped,
             harness: Some(harness),
             message: format!(
-                "{harness} 실행 인자 중 {joined}는 AgentBridge가 정하는 값이라 빼고 띄웠다."
+                "{harness} 실행 인자 중 {joined}는 Ergane가 정하는 값이라 빼고 띄웠다."
+            ),
+            text: Text::new(
+                "launch-args.dropped",
+                [("harness", harness.to_string()), ("args", joined)],
             ),
             actions: vec![],
         }),
@@ -213,13 +392,14 @@ pub fn sync_dropped_notices(core: &Core) {
     }
 }
 
-/// 현재 설정의 `launchArgs.<harness>`를 읽어 금지 인자를 거르고, 빠진 인자가 있으면 알린다.
-pub fn filter_for_session(core: &Core, harness: Harness) -> Vec<String> {
+/// 세션에 붙일 사용자 인자: 현재 설정의 `launchArgs.<harness>`에서 금지 인자를 빼고(빠진 것은 알린다) 그 세션의
+/// `--args`를 합친다.
+pub fn filter_for_session(core: &Core, harness: Harness, session: &[String]) -> Vec<String> {
     let settings = core.settings();
-    let raw = settings.launch_args(harness);
-    let filtered = filter_launch_args(harness, raw);
+    let filtered = filter_launch_args(harness, settings.launch_args(harness));
     notify_dropped(core, harness, &filtered.dropped);
-    filtered.kept
+    let session = filter(harness, session, true).kept;
+    merge(harness, &filtered.kept, &session)
 }
 
 pub fn register(_r: &mut Registry) {}
@@ -227,6 +407,31 @@ pub fn register(_r: &mut Registry) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // 잡는 결함: 설정과 `--args`에 같은 옵션이 남아 하니스가 뜨지 않거나(codex는 `-s`가 두 번이면 끝난다), 겹치지 않는
+    // 설정 옵션(`--remote-control`, `--add-dir`, 키가 다른 `-c`)이 함께 사라진다. agy에서 `-`를 하나만 쓴 금지 인자가
+    // 통과한다. 기대값 출처: spec/02 2.3절.
+    #[test]
+    fn session_args_replace_only_the_same_option() {
+        let v = |s: &str| s.split(' ').map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(
+            merge(
+                Harness::Codex,
+                &v("-s read-only --search -c a=1 -c b=1 --add-dir /s"),
+                &v("--sandbox=workspace-write -ca=2 --add-dir /a")
+            ),
+            v("--search -c b=1 --add-dir /s --sandbox=workspace-write -ca=2 --add-dir /a")
+        );
+        assert_eq!(
+            merge(
+                Harness::Claude,
+                &v("--remote-control --permission-mode plan"),
+                &v("--add-dir /a --permission-mode auto")
+            ),
+            v("--remote-control --add-dir /a --permission-mode auto")
+        );
+        assert!(parse_session_args(Harness::Agy, "-model x").is_err());
+    }
 
     // 잡는 결함: 금지 인자를 설정에서 고치거나 지워도 옛 알림이 남고, 고칠 때마다 알림이 하나씩 쌓인다.
     #[tokio::test]
@@ -281,7 +486,7 @@ mod tests {
 
         write(r#"["--model","a"]"#);
         crate::settings::reload(&core).await;
-        filter_for_session(&core, Harness::Claude);
+        filter_for_session(&core, Harness::Claude, &[]);
         assert_eq!(dropped_messages().len(), 1);
 
         write(r#"["--resume","b"]"#);

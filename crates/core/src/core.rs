@@ -21,7 +21,8 @@ use crate::harness::Harness;
 use crate::paths::{HomeEnv, Paths};
 use crate::protocol::codec::encode_event;
 use crate::protocol::{
-    App, CloseReason, CoreClosingParams, Event, NoticeButton, NoticeEvent, NoticeKind, WorkspaceRef,
+    App, CloseReason, CoreClosingParams, Event, NoticeButton, NoticeEvent, NoticeKind, Text,
+    WorkspaceRef,
 };
 use crate::queues::Queues;
 use crate::registry::{
@@ -50,8 +51,15 @@ pub enum Phase {
     Stopped,
 }
 
+/// 다른 기기에서 SSH로 붙은 화면의 신원(`hello`의 `remote` · `clientId`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Remote {
+    pub client_id: Option<String>,
+}
+
 struct HostEntry {
     app: Option<App>,
+    remote: Option<Remote>,
     conn: Arc<ConnShared>,
     attached_seq: u64,
     focus_seq: u64,
@@ -63,6 +71,8 @@ struct HostEntry {
 pub struct HostInfo {
     pub host_id: HostId,
     pub app: Option<App>,
+    /// 다른 기기에서 SSH로 붙었다. 세션과 core의 수명을 정할 때 세지 않는다(spec/03 2.1 · 7.4절).
+    pub remote: bool,
     /// 붙은 순서(작을수록 먼저).
     pub attached_seq: u64,
     /// 마지막 `host.focus` 순서. 0이면 초점을 받은 적이 없다.
@@ -113,26 +123,42 @@ impl Life {
         }
     }
 
+    /// 붙인다. 같은 `clientId`로 먼저 붙어 있던 `remote` 화면이 있으면 그 연결도 돌려준다(부른 쪽이 닫는다).
     fn attach_host(
         &mut self,
         app: Option<App>,
+        remote: Option<Remote>,
         conn: Arc<ConnShared>,
-    ) -> Result<HostId, CoreError> {
+    ) -> Result<(HostId, Option<Arc<ConnShared>>), CoreError> {
         self.running()?;
+        let replaced = remote
+            .as_ref()
+            .filter(|r| r.client_id.is_some())
+            .and_then(|r| self.hosts.values().find(|e| e.remote.as_ref() == Some(r)))
+            .map(|e| e.conn.clone());
+        // 이 기기의 화면이 붙을 때만 걸려 있던 유예를 무른다.
+        if remote.is_none() {
+            self.idle_generation += 1;
+        }
         self.seq += 1;
         let host_id = format!("host-{}", self.seq);
         self.hosts.insert(
             host_id.clone(),
             HostEntry {
                 app,
+                remote,
                 conn,
                 attached_seq: self.seq,
                 focus_seq: 0,
                 workspaces: vec![],
             },
         );
-        self.idle_generation += 1;
-        Ok(host_id)
+        Ok((host_id, replaced))
+    }
+
+    /// 이 기기의 화면(`remote`가 아닌 것)이 붙어 있다.
+    fn has_local_host(&self) -> bool {
+        self.hosts.values().any(|e| e.remote.is_none())
     }
 
     /// 뺐으면 참.
@@ -140,9 +166,9 @@ impl Life {
         self.hosts.remove(host_id).is_some()
     }
 
-    /// 화면이 없고 Running이면 유예 세대를 열어 돌려준다.
+    /// 이 기기의 화면이 없고 Running이면 유예 세대를 열어 돌려준다.
     fn arm_idle(&mut self) -> Option<u64> {
-        if self.phase != Phase::Running || !self.hosts.is_empty() {
+        if self.phase != Phase::Running || self.has_local_host() {
             return None;
         }
         self.idle_generation += 1;
@@ -152,7 +178,7 @@ impl Life {
     /// 유예가 끝났다. 그사이 화면이 붙지 않았으면 Closing으로 넘어가고 참.
     fn idle_fire(&mut self, generation: u64) -> bool {
         if self.phase == Phase::Running
-            && self.hosts.is_empty()
+            && !self.has_local_host()
             && self.idle_generation == generation
         {
             self.phase = Phase::Closing;
@@ -221,6 +247,7 @@ impl Life {
         HostInfo {
             host_id: id.to_owned(),
             app: e.app,
+            remote: e.remote.is_some(),
             attached_seq: e.attached_seq,
             focus_seq: e.focus_seq,
             workspaces: e.workspaces.clone(),
@@ -230,6 +257,7 @@ impl Life {
 
 fn readonly_error(reason: &str) -> CoreError {
     CoreError::failed(format!("복구 실패: {reason}, core.log 참고"))
+        .with_text("recovery.failed", [])
 }
 
 /// 수락된 작업. 떨어지면 수가 준다. core는 내려갈 때 이것이 모두 떨어질 때까지(최대 10초) 기다린다.
@@ -305,6 +333,7 @@ pub struct NewNotice {
     pub kind: NoticeKind,
     pub harness: Option<Harness>,
     pub message: String,
+    pub text: Text,
     pub actions: Vec<NoticeButton>,
 }
 
@@ -461,6 +490,8 @@ pub(crate) struct CoreInner {
     pub(crate) session_jobs: Arc<SessionJobs>,
     notices: Mutex<Notices>,
     settings: Mutex<settings::Loaded>,
+    graph: Arc<crate::graph::jobs::Jobs>,
+    monitors: crate::monitor::Items,
     /// 워크스페이스마다 성공한 최초 초기화 처리기 번호.
     registered_workspaces: Mutex<HashMap<String, HashSet<usize>>>,
     stopped_tx: watch::Sender<bool>,
@@ -535,6 +566,8 @@ impl Core {
             session_jobs: Arc::default(),
             notices: Mutex::default(),
             settings: Mutex::new(loaded),
+            graph: Arc::default(),
+            monitors: Default::default(),
             registered_workspaces: Mutex::default(),
             stopped_tx: watch::channel(false).0,
             lock: Mutex::new(None),
@@ -568,7 +601,7 @@ impl Core {
     pub fn process_env(&self) -> &BTreeMap<String, String> {
         &self.0.env
     }
-    /// 이 core의 실행 파일 경로(지시문의 `AGENTBRIDGE_CLI`). 개발 core는 개발 빌드 실행 파일이다.
+    /// 이 core의 실행 파일 경로(지시문의 `ERGANE_CLI`). 개발 core는 개발 빌드 실행 파일이다.
     pub fn exe_path(&self) -> PathBuf {
         std::env::current_exe().unwrap_or_else(|_| self.0.home.installed_exe())
     }
@@ -590,6 +623,14 @@ impl Core {
         }
         *s = l;
         true
+    }
+
+    pub(crate) fn graph(&self) -> &Arc<crate::graph::jobs::Jobs> {
+        &self.0.graph
+    }
+
+    pub(crate) fn monitors(&self) -> &crate::monitor::Items {
+        &self.0.monitors
     }
 
     // ─── 다른 모듈의 구현 ───
@@ -702,9 +743,28 @@ impl Core {
     pub(crate) fn attach_host(
         &self,
         app: Option<App>,
+        remote: Option<Remote>,
         conn: Arc<ConnShared>,
     ) -> Result<HostId, CoreError> {
-        self.0.life.lock().expect("life").attach_host(app, conn)
+        let (id, replaced) = self
+            .0
+            .life
+            .lock()
+            .expect("life")
+            .attach_host(app, remote, conn)?;
+        if let Some(old) = replaced {
+            old.kill();
+        }
+        Ok(id)
+    }
+
+    /// 이 기기의 데스크톱 앱. 여럿이면 먼저 붙은 것.
+    pub fn local_desktop(&self) -> Option<HostId> {
+        self.hosts()
+            .into_iter()
+            .filter(|h| h.app == Some(App::Desktop) && !h.remote)
+            .min_by_key(|h| h.attached_seq)
+            .map(|h| h.host_id)
     }
 
     /// 연결이 끊긴 화면을 뺀다. 마지막 화면이었으면 내려가기 유예를 건다.
@@ -843,6 +903,15 @@ impl Core {
         for f in self.0.handlers.host_workspaces.clone() {
             f(self.clone(), host_id.to_owned(), workspace_ids.clone()).await;
         }
+    }
+
+    /// 워크스페이스를 지운 뒤(`workspace.delete`) 최초 초기화 기록을 지운다. 같은 폴더를 다시 열면 처리기가 다시 돈다.
+    pub fn forget_workspace_registration(&self, workspace_id: &str) {
+        self.0
+            .registered_workspaces
+            .lock()
+            .expect("registered")
+            .remove(workspace_id);
     }
 
     /// 그 워크스페이스를 연 화면.
@@ -1085,6 +1154,7 @@ impl Core {
             kind: n.kind,
             harness: n.harness,
             message: n.message,
+            text: Some(n.text),
             actions: if n.actions.is_empty() {
                 None
             } else {
@@ -1301,19 +1371,39 @@ mod tests {
     #[test]
     fn idle_and_attach_are_one_transition() {
         let mut l = Life::new();
-        let h = l.attach_host(None, conn()).unwrap();
+        let h = l.attach_host(None, None, conn()).unwrap().0;
         assert!(l.detach_host(&h));
         let g = l.arm_idle().unwrap();
-        let h2 = l.attach_host(None, conn()).unwrap(); // 유예 중에 다시 붙음
+        let h2 = l.attach_host(None, None, conn()).unwrap().0; // 유예 중에 다시 붙음
         assert!(!l.idle_fire(g), "다시 붙은 뒤의 옛 유예는 내려가지 않는다");
         assert!(l.detach_host(&h2));
         let g2 = l.arm_idle().unwrap();
         assert!(l.idle_fire(g2));
         assert_eq!(
-            l.attach_host(None, conn()).unwrap_err().kind,
+            l.attach_host(None, None, conn())
+                .map(|_| ())
+                .unwrap_err()
+                .kind,
             ErrorKind::Closing,
             "내려가기로 정한 뒤에는 붙지 못한다"
         );
+    }
+
+    // 잡는 결함: 이 기기의 화면이 다 꺼졌는데 다른 기기에서 붙은 화면 때문에 core가 남거나, 그 화면이 붙으면서 걸린 유예를 무른다.
+    #[test]
+    fn remote_hosts_do_not_keep_core_alive() {
+        let remote = || {
+            Some(Remote {
+                client_id: Some("laptop".into()),
+            })
+        };
+        let mut l = Life::new();
+        let h = l.attach_host(None, None, conn()).unwrap().0;
+        l.attach_host(None, remote(), conn()).unwrap();
+        assert!(l.detach_host(&h));
+        let g = l.arm_idle().expect("remote만 남으면 유예를 건다");
+        l.attach_host(None, remote(), conn()).unwrap();
+        assert!(l.idle_fire(g), "유예 중에 remote가 붙어도 내려간다");
     }
 
     // 잡는 결함(검토 1): 교체 판정이 기동 예약을 보지 않거나, 교체 뒤에 기동·작업 수락이 된다.
@@ -1349,7 +1439,7 @@ mod tests {
         );
 
         let mut l = Life::new();
-        let h = l.attach_host(None, conn()).unwrap();
+        let h = l.attach_host(None, None, conn()).unwrap().0;
         l.detach_host(&h);
         let g = l.arm_idle().unwrap();
         assert!(l.idle_fire(g));

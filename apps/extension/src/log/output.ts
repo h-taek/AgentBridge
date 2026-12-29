@@ -4,19 +4,19 @@ let channel: vscode.OutputChannel | undefined;
 
 export function getOutputChannel(): vscode.OutputChannel {
   if (!channel) {
-    channel = vscode.window.createOutputChannel('AgentBridge');
+    channel = vscode.window.createOutputChannel('Ergane');
   }
   return channel;
 }
 
 export function log(msg: string): void {
-  getOutputChannel().appendLine(`[AgentBridge] ${msg}`);
+  getOutputChannel().appendLine(`[Ergane] ${msg}`);
 }
 
 export function warn(msg: string): void {
-  getOutputChannel().appendLine(`[AgentBridge WARN] ${msg}`);
+  getOutputChannel().appendLine(`[Ergane WARN] ${msg}`);
 }
 
 export function error(msg: string): void {
-  getOutputChannel().appendLine(`[AgentBridge ERROR] ${msg}`);
+  getOutputChannel().appendLine(`[Ergane ERROR] ${msg}`);
 }

@@ -1,14 +1,14 @@
 // 열린 창 보드의 하니스 캐릭터 (0.10.0). docs/spec/02_requirements.md 2.7절의 캐릭터 정의를
-// 옮겼다 — claude Clawd(감은 눈 2칸), codex 기본 펫, agy A 다리 해파리, 그리고 세션을 구분하는 모자.
+// 옮겼다 — claude Clawd(감은 눈 2칸), codex 기본 펫, agy A 다리 해파리, opencode 외눈 커서, hermes 날개 전령, 그리고 세션을 구분하는 모자.
 //
 // 캐릭터 몸 색은 하니스 고유색이라 여기 박아 둔다. 상태 말풍선 색은 테마에서 오므로 부르는 쪽이 넘긴다.
 
 import { SPRITE_W, SPRITE_H } from './boardLayout.ts';
 import { HAT_ROWS, HAT_POM, type Hat } from './boardHats.ts';
 
-export type SpriteHarness = 'claude' | 'codex' | 'agy';
+export type SpriteHarness = 'claude' | 'codex' | 'agy' | 'opencode' | 'hermes';
 /** 화면 상태. 'quiet'는 코드의 'unknown'이다. 'closed'는 탭이 닫힌 세션이다. */
-export type SpriteState = 'running' | 'waiting' | 'done' | 'quiet' | 'idle' | 'closed';
+export type SpriteState = 'running' | 'waiting' | 'done' | 'failed' | 'quiet' | 'idle' | 'closed';
 
 export interface StatePalette {
   run: string;
@@ -16,6 +16,7 @@ export interface StatePalette {
   done: string;
   quiet: string;
   idle: string;
+  fail: string;
 }
 
 const W = SPRITE_W;
@@ -101,6 +102,7 @@ const GLYPH: Record<string, string[]> = {
   '?': ['###', '..#', '.##', '...', '.#.'],
   z: ['###', '..#', '.#.', '#..', '###'],
   ok: ['....#', '...#.', '#.#..', '.#...'],
+  x: ['#...#', '.#.#.', '..#..', '.#.#.', '#...#'],
 };
 
 function glyph(ctx: Ctx, g: string, ox: number, oy: number, c: string): void {
@@ -113,6 +115,8 @@ function bubble(ctx: Ctx, state: SpriteState, f: number, p: StatePalette): void 
   if (state === 'waiting' && f % 8 < 6) glyph(ctx, '!', W - 4, 2, p.wait);
   if (state === 'quiet') glyph(ctx, '?', W - 5, 2, p.quiet);
   if (state === 'done') glyph(ctx, 'ok', W - 6, 3, p.done);
+  // 실패는 자세를 바꾸지 않고 움직이지 않는다. 말풍선 X만 단다.
+  if (state === 'failed') glyph(ctx, 'x', W - 6, 2, p.fail);
   if (state === 'idle') {
     const t = f % 16;
     glyph(ctx, 'z', W - 5, 8 - Math.floor(t / 4), p.idle);
@@ -316,8 +320,96 @@ function drawJelly(ctx: Ctx, state: SpriteState, f: number, p: StatePalette, col
   bubble(ctx, state, f, p);
 }
 
-/** 한 프레임을 그린다. 캔버스는 SPRITE_W×SPRITE_H 픽셀이어야 한다. */
-export function drawSprite(ctx: Ctx, harness: SpriteHarness, state: SpriteState, frame: number, p: StatePalette, hh?: Hat): void {
+// ── opencode: 외눈 커서 ─────────────────────────────────────────
+// 공식 로고의 네모 틀에 다리를 달았다. 틀 안의 회색 칸이 눈이다(docs/plan/mockups/desktop/13_opencode_character.html).
+const EYE = { frame: '#f4f2f2', edge: '#c9c4c4', inside: '#1a1717', eye: '#a9a4a4', glint: '#ffffff' };
+type EyePalette = typeof EYE;
+const EYE_CLOSED: EyePalette = { ...EYE, frame: '#8b8989', edge: '#757373', eye: '#6a6868', glint: '#a5a3a3' };
+// 밝은 테마는 공식 밝은 로고처럼 틀과 안쪽을 뒤집는다.
+const EYE_LIGHT: EyePalette = { frame: '#17181c', edge: '#3a3b40', inside: '#fdfcfc', eye: '#77747a', glint: '#ffffff' };
+const EYE_LIGHT_CLOSED: EyePalette = { ...EYE_LIGHT, frame: '#9b9a9c', edge: '#b0afb1', eye: '#b0afb1' };
+/** 일하는 중에 눈이 오가는 자리. */
+const EYE_SWEEP = [0, 1, 2, 3, 4, 4, 3, 2, 1, 0];
+
+function drawEye(ctx: Ctx, state: SpriteState, f: number, p: StatePalette, c: EyePalette, hh?: Hat): void {
+  const run = state === 'running';
+  const ox = 6;
+  const oy = H - 4 - 14 - (run && f % 4 >= 2 ? 1 : 0);
+  [ox + 2, ox + 10].forEach((x, i) => {
+    const lifted = run && f % 4 < 2 === (i === 0);
+    px(ctx, x, H - 4, 2, lifted ? 1 : 2, c.edge);
+    px(ctx, x - 1, H - 2, 4, 1, c.edge);
+  });
+  px(ctx, ox, oy, 14, 14, c.frame);
+  px(ctx, ox, oy + 13, 14, 1, c.edge);
+  px(ctx, ox + 3, oy + 3, 8, 8, c.inside);
+  if (state === 'idle') px(ctx, ox + 4, oy + 8, 6, 1, c.eye);
+  else {
+    const x = ox + 3 + (run ? EYE_SWEEP[f % 10] : state === 'quiet' ? (f % 32 < 16 ? 1 : 3) : 2);
+    px(ctx, x, oy + 5, 4, 5, c.eye);
+    px(ctx, x + 1, oy + 6, 2, 2, c.glint);
+  }
+  hat(ctx, hh, ox + 7, oy);
+  bubble(ctx, state, f, p);
+}
+
+// ── hermes: 날개 전령 ───────────────────────────────────────────
+// 흰 날개로 떠 있는 둥근 노란 몸이다(docs/plan/mockups/desktop/16_hermes_character.html).
+const BIRD = { gold: '#ffcf33', low: '#c8961e', high: '#fff0a8', wing: '#ffffff', wingLow: '#cfd6e6', eye: '#2a2118' };
+type BirdPalette = typeof BIRD;
+const BIRD_LIGHT: BirdPalette = { ...BIRD, gold: '#f0b41c', low: '#b98710', wing: '#dfe5f2', wingLow: '#a9b4cc' };
+const BIRD_CLOSED: BirdPalette = { gold: '#9a9a9a', low: '#707070', high: '#b4b4b4', wing: '#a8a8a8', wingLow: '#828282', eye: '#2a2a2a' };
+const BIRD_BODY = [
+  '...gggggg...',
+  '.gghhgggggg.',
+  '.ghhggggggg.',
+  'gggggggggggg',
+  'gggggggggggg',
+  'gggggggggggg',
+  'gggggggggggg',
+  'gggggggggggd',
+  '.gggggggggd.',
+  '.ddggggggdd.',
+  '...dddddd...',
+];
+const WING_UP = ['WW....', 'WWWW..', 'VWWWWW', '.VWWWW', '..VWWW', '....VW'];
+const WING_MID = ['......', 'WWWWWW', 'VWWWWW', '.VVWWW', '...VVW'];
+const WING_DOWN = ['......', '...WWW', '..WWWW', '.WWWWV', '.WWWV.', '.WWV..', '.WV...'];
+const BIRD_BOB = [0, 0, -1, -1, -2, -2, -1, -1];
+
+function drawBird(ctx: Ctx, state: SpriteState, f: number, p: StatePalette, c: BirdPalette, hh?: Hat): void {
+  const resting = state === 'idle';
+  const run = state === 'running';
+  const ox = 7;
+  const lift = run ? BIRD_BOB[f % 8] : state === 'failed' ? 2 : BIRD_BOB[Math.floor(f / 2) % 8];
+  const oy = resting ? H - 13 : H - 19 + lift;
+  const wing =
+    resting || state === 'failed'
+      ? WING_DOWN
+      : run
+        ? [WING_UP, WING_MID, WING_DOWN, WING_MID][f % 4]
+        : [WING_UP, WING_MID, WING_MID, WING_UP][Math.floor(f / 4) % 4];
+  const wy = oy + (wing === WING_UP ? 0 : 2);
+  const feathers = { W: c.wing, V: c.wingLow };
+  grid(ctx, wing, feathers, ox - 5, wy);
+  grid(ctx, wing.map((r) => [...r].reverse().join('')), feathers, ox + 11, wy);
+  grid(ctx, BIRD_BODY, { g: c.gold, d: c.low, h: c.high }, ox, oy);
+  if (resting) {
+    px(ctx, ox + 2, oy + 6, 2, 1, c.eye);
+    px(ctx, ox + 8, oy + 6, 2, 1, c.eye);
+  } else {
+    const look = state === 'done' ? (f % 24 < 12 ? -1 : 1) : state === 'quiet' ? (f % 32 < 16 ? 0 : -1) : 0;
+    px(ctx, ox + 3 + look, oy + 5, 1, 2, c.eye);
+    px(ctx, ox + 8 + look, oy + 5, 1, 2, c.eye);
+    px(ctx, ox + 3, oy + 11, 2, 2, c.low);
+    px(ctx, ox + 7, oy + 11, 2, 2, c.low);
+  }
+  hat(ctx, hh, ox + 6, oy);
+  bubble(ctx, state, f, p);
+}
+
+/** 한 프레임을 그린다. 캔버스는 SPRITE_W×SPRITE_H 픽셀이어야 한다. `light`는 밝은 테마다. */
+export function drawSprite(ctx: Ctx, harness: SpriteHarness, state: SpriteState, frame: number, p: StatePalette, hh?: Hat, light = false): void {
   ctx.clearRect(0, 0, W, H);
   // 닫힌 세션은 쉬는 중 자세를 멈춘 한 장으로, 말풍선 없이 회색으로 그린다. 모자는 세션을 가르므로 색을 둔다.
   const closed = state === 'closed';
@@ -327,6 +419,8 @@ export function drawSprite(ctx: Ctx, harness: SpriteHarness, state: SpriteState,
   const col = closed ? COL_CLOSED : COL;
   if (harness === 'claude') drawClaude(ctx, st, f, pal, col, hh);
   else if (harness === 'codex') drawCodex(ctx, st, f, pal, col, hh);
+  else if (harness === 'opencode') drawEye(ctx, st, f, pal, light ? (closed ? EYE_LIGHT_CLOSED : EYE_LIGHT) : closed ? EYE_CLOSED : EYE, hh);
+  else if (harness === 'hermes') drawBird(ctx, st, f, pal, closed ? BIRD_CLOSED : light ? BIRD_LIGHT : BIRD, hh);
   // agy는 승인 대기가 없다(승인 훅이 없다). 값이 와도 일하는 중으로 그린다.
   else drawJelly(ctx, st === 'waiting' ? 'running' : st, f, pal, col, hh);
 }

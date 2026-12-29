@@ -6,21 +6,21 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 
+use super::{hermes, opencode};
 use crate::error::CoreError;
 use crate::fsutil::{atomic_write_preserving, exclusive_write};
 use crate::harness::Harness;
+use crate::legacy::names;
 use crate::paths::HomeEnv;
 use crate::protocol::InstallItem;
 use crate::shell;
 use crate::templates;
 
-const TOML_MARKER_START: &str = "# AgentBridge BEGIN";
-const TOML_MARKER_END: &str = "# AgentBridge END";
-const LEGACY_TOML_MARKER_START: &str = "# AgentBridge:start";
-const LEGACY_TOML_MARKER_END: &str = "# AgentBridge:end";
+const TOML_MARKER_START: &str = "# Ergane BEGIN";
+const TOML_MARKER_END: &str = "# Ergane END";
 
-const MANAGED_FLAG: &str = "_agentbridge_managed";
-const AGY_GROUP: &str = "agentbridge-memory";
+const MANAGED_FLAG: &str = "_ergane_managed";
+const AGY_GROUP: &str = "ergane-memory";
 
 const BLOCKED_HOME_SUBDIRS: &[&str] = &[
     ".codex",
@@ -38,6 +38,8 @@ pub fn hook_file_path(home: &HomeEnv, harness: Harness) -> PathBuf {
         Harness::Claude => home.claude_dir().join("settings.json"),
         Harness::Codex => home.codex_dir().join("hooks.json"),
         Harness::Agy => home.gemini_dir().join("config").join("hooks.json"),
+        Harness::Opencode => opencode::server_plugin_path(home),
+        Harness::Hermes => hermes::plugin_path(home),
     }
 }
 
@@ -46,9 +48,9 @@ pub fn codex_config_toml_path(home: &HomeEnv) -> PathBuf {
     home.codex_dir().join("config.toml")
 }
 
-/// codex 전역 허용 규칙 파일(`~/.codex/rules/agentbridge.rules`) 경로.
+/// codex 전역 허용 규칙 파일(`~/.codex/rules/ergane.rules`) 경로.
 pub fn codex_rules_path(home: &HomeEnv) -> PathBuf {
-    home.codex_dir().join("rules").join("agentbridge.rules")
+    home.codex_dir().join("rules").join("ergane.rules")
 }
 
 /// 훅 커맨드 문자열(spec/03 10.1절):
@@ -67,7 +69,7 @@ pub fn claude_allow_rule(home: &HomeEnv) -> String {
     format!("Bash({run} *)")
 }
 
-/// codex `~/.codex/rules/agentbridge.rules`의 허용 규칙 한 줄(spec/03 12.2절).
+/// codex `~/.codex/rules/ergane.rules`의 허용 규칙 한 줄(spec/03 12.2절).
 pub fn codex_allow_rule_line(home: &HomeEnv) -> String {
     let cli_json =
         serde_json::to_string(&home.installed_exe().to_string_lossy()).expect("string serializes");
@@ -89,7 +91,7 @@ fn current_epoch_ms() -> u128 {
         .unwrap_or(0)
 }
 
-fn write_if_changed(path: &Path, content: &str) -> Result<bool, CoreError> {
+pub(super) fn write_if_changed(path: &Path, content: &str) -> Result<bool, CoreError> {
     match std::fs::read(path) {
         Ok(existing) if existing == content.as_bytes() => return Ok(false),
         Ok(_) => {}
@@ -154,21 +156,26 @@ fn read_or_backup_json_object(
             "깨진 설정 {}의 백업 {}가 이미 있어 원본을 보존하지 못했다",
             path.display(),
             backup_path.display()
-        ))),
+        ))
+        .with_text(
+            "hook.backup-exists",
+            [("path", backup_path.display().to_string())],
+        )),
         Err(e) => Err(CoreError::failed(format!(
             "깨진 설정 {}을 백업하지 못해 설치를 멈춘다: {e}",
             path.display()
-        ))),
+        ))
+        .with_text("hook.backup-failed", [("path", path.display().to_string())])),
     }
 }
 
 // ─── claude ───
 
-/// claude 훅 항목의 커맨드가 우리 것(새 `agentbridge hook` 또는 옛 `agentbridge-memory.js`)인가.
+/// claude 훅 항목의 커맨드가 우리 것(`ergane hook` 또는 옛 이름의 훅)인가.
 pub fn is_our_claude_hook_command(cmd: &str) -> bool {
-    cmd.contains("agentbridge-memory.js")
-        || cmd.contains("agentbridge hook")
-        || cmd.contains("agentbridge' hook")
+    cmd.contains("ergane hook")
+        || cmd.contains("ergane' hook")
+        || names::HOOK_COMMAND_PARTS.iter().any(|p| cmd.contains(p))
 }
 
 fn is_our_claude_hook_entry(hook: &Value) -> bool {
@@ -217,12 +224,8 @@ fn is_our_claude_allow_rule(entry: &str, current_rule: &str) -> bool {
     else {
         return false;
     };
-    inner.ends_with("/agentbridge/bin/agentbridge.js")
-        || inner.ends_with("/agentbridge/bin/agentbridge.js'")
-        || inner.ends_with("/agentbridge/dev-bin/agentbridge.js")
-        || inner.ends_with("/agentbridge/dev-bin/agentbridge.js'")
-        || inner.ends_with("/agentbridge/bin/agentbridge")
-        || inner.ends_with("/agentbridge/bin/agentbridge'")
+    let path = inner.strip_suffix('\'').unwrap_or(inner);
+    path.ends_with("/ergane/bin/ergane") || names::CLI_PATH_ENDS.iter().any(|e| path.ends_with(e))
 }
 
 fn claude_matcher_value(home: &HomeEnv, event: &str) -> Value {
@@ -237,7 +240,7 @@ fn claude_matcher_value(home: &HomeEnv, event: &str) -> Value {
 }
 
 fn merge_claude_settings(home: &HomeEnv, existing: &Map<String, Value>) -> Map<String, Value> {
-    const OUR_EVENTS: &[&str] = &["UserPromptSubmit", "Stop", "StopFailure"];
+    const OUR_EVENTS: &[&str] = &["UserPromptSubmit", "Stop", "StopFailure", "Interrupt"];
 
     let mut merged = existing.clone();
     let prev_hooks = existing
@@ -327,10 +330,11 @@ fn install_claude_with_clock(
 // ─── codex ───
 
 fn is_managed_entry(v: &Value) -> bool {
-    v.as_object()
-        .and_then(|o| o.get(MANAGED_FLAG))
-        .and_then(Value::as_bool)
-        == Some(true)
+    v.as_object().is_some_and(|o| {
+        [MANAGED_FLAG, names::MANAGED_FLAG]
+            .iter()
+            .any(|k| o.get(*k).and_then(Value::as_bool) == Some(true))
+    })
 }
 
 fn codex_entry_value(home: &HomeEnv, event: &str) -> Value {
@@ -341,12 +345,12 @@ fn codex_entry_value(home: &HomeEnv, event: &str) -> Value {
                 "command": hook_command(home, Harness::Codex, event),
             }
         ],
-        "_agentbridge_managed": true,
+        "_ergane_managed": true,
     })
 }
 
 fn merge_codex_hooks(home: &HomeEnv, existing: &Map<String, Value>) -> Map<String, Value> {
-    const OUR_EVENTS: &[&str] = &["UserPromptSubmit", "Stop"];
+    const OUR_EVENTS: &[&str] = &["UserPromptSubmit", "Stop", "Interrupt"];
 
     let mut merged = existing.clone();
     let prev_hooks = existing
@@ -581,8 +585,8 @@ fn strip_codex_markers(text: &str, path: &Path, edit: MarkerEdit) -> Option<Stri
         let body = line.text.trim();
         if body == TOML_MARKER_START {
             begin = Some((end, TOML_MARKER_END));
-        } else if body == LEGACY_TOML_MARKER_START {
-            begin = Some((end, LEGACY_TOML_MARKER_END));
+        } else if let Some((_, close)) = names::TOML_MARKERS.iter().find(|(s, _)| body == *s) {
+            begin = Some((end, close));
         } else if let Some((start, marker)) = begin
             && body == marker
         {
@@ -734,7 +738,7 @@ fn merge_agy_hooks(home: &HomeEnv, existing: &Map<String, Value>) -> Map<String,
                     "command": hook_command(home, Harness::Agy, "Stop"),
                 }
             ],
-            "_agentbridge_managed": true,
+            "_ergane_managed": true,
         }),
     );
     merged
@@ -757,7 +761,7 @@ fn install_agy_with_clock(
     })
 }
 
-/// 지정한 하니스의 전역 훅과 허용 규칙(claude `permissions.allow`, codex `config.toml`·`agentbridge.rules`)을 설치한다.
+/// 지정한 하니스의 전역 훅과 허용 규칙(claude `permissions.allow`, codex `config.toml`·`ergane.rules`)을 설치한다.
 pub fn install_hooks(home: &HomeEnv, harness: Harness) -> Result<HookInstallReport, CoreError> {
     install_hooks_with_clock(home, harness, None)
 }
@@ -772,6 +776,15 @@ pub fn install_hooks_with_clock(
         Harness::Claude => install_claude_with_clock(home, now_ms),
         Harness::Codex => install_codex_with_clock(home, now_ms),
         Harness::Agy => install_agy_with_clock(home, now_ms),
+        Harness::Opencode => Ok(HookInstallReport {
+            hook_file: hook_file_path(home, harness),
+            hooks_changed: opencode::install(home)?,
+        }),
+        // 설정에서 켜는 일은 `hermes config`를 불러야 해서 `prepare_hermes`가 한다.
+        Harness::Hermes => Ok(HookInstallReport {
+            hook_file: hook_file_path(home, harness),
+            hooks_changed: hermes::write_plugin(home, &home.hermes_dir())?,
+        }),
     }
 }
 
@@ -875,7 +888,7 @@ fn trusted_hooks_state_keys(config_toml: &str) -> Vec<String> {
     trusted
 }
 
-/// codex가 현재 설치된 우리 `UserPromptSubmit`·`Stop` 훅 두 개를 모두 신뢰했는가(research/02 5절, spec/03 5.5절).
+/// codex가 현재 설치된 우리 `UserPromptSubmit`·`Stop`·`Interrupt` 훅 셋을 모두 신뢰했는가(research/02 5절, spec/03 5.5절).
 pub fn is_codex_hooks_trusted(home: &HomeEnv) -> bool {
     let hooks_file = hook_file_path(home, Harness::Codex);
     let Some(root) = read_json_object_quiet(&hooks_file) else {
@@ -883,9 +896,11 @@ pub fn is_codex_hooks_trusted(home: &HomeEnv) -> bool {
     };
     let ups_cmd = hook_command(home, Harness::Codex, "UserPromptSubmit");
     let stop_cmd = hook_command(home, Harness::Codex, "Stop");
-    let (Some(ups_idx), Some(stop_idx)) = (
+    let interrupt_cmd = hook_command(home, Harness::Codex, "Interrupt");
+    let (Some(ups_idx), Some(stop_idx), Some(interrupt_idx)) = (
         find_codex_managed_hook_index(&root, "UserPromptSubmit", &ups_cmd),
         find_codex_managed_hook_index(&root, "Stop", &stop_cmd),
+        find_codex_managed_hook_index(&root, "Interrupt", &interrupt_cmd),
     ) else {
         return false;
     };
@@ -905,7 +920,10 @@ pub fn is_codex_hooks_trusted(home: &HomeEnv) -> bool {
     candidate_paths.iter().any(|p| {
         let ups_key = format!("{p}:user_prompt_submit:{ups_idx}:0");
         let stop_key = format!("{p}:stop:{stop_idx}:0");
-        trusted_keys.contains(&ups_key) && trusted_keys.contains(&stop_key)
+        let interrupt_key = format!("{p}:interrupt:{interrupt_idx}:0");
+        trusted_keys.contains(&ups_key)
+            && trusted_keys.contains(&stop_key)
+            && trusted_keys.contains(&interrupt_key)
     })
 }
 
@@ -1007,12 +1025,16 @@ fn remove_if_blank_file(path: &Path) {
     }
 }
 
-/// 전역 `~/.agents/hooks.json`에 남은 옛 `agentbridge-memory` 그룹만 걷는다.
+/// agy 훅 설정에서 우리 그룹(옛 이름 포함)을 걷는다.
+fn remove_agy_groups(root: &mut Map<String, Value>) -> bool {
+    let ours = root.shift_remove(AGY_GROUP).is_some();
+    root.shift_remove(names::AGY_GROUP).is_some() || ours
+}
+
+/// 전역 `~/.agents/hooks.json`에 남은 옛 `ergane-memory` 그룹만 걷는다.
 pub fn cleanup_global_legacy_hooks(home: &HomeEnv) -> Result<Option<PathBuf>, CoreError> {
     let global_agents = home.agents_dir().join("hooks.json");
-    let changed = modify_json_if_changed(&global_agents, |root| {
-        root.shift_remove(AGY_GROUP).is_some()
-    })?;
+    let changed = modify_json_if_changed(&global_agents, remove_agy_groups)?;
     Ok(changed.then_some(global_agents))
 }
 
@@ -1034,7 +1056,7 @@ pub fn cleanup_legacy_hooks(home: &HomeEnv, cwd: &Path) -> Result<Vec<PathBuf>, 
     let codex_dir_ok = is_real_dir(&codex_dir);
     let agents_dir_ok = is_real_dir(&agents_dir);
 
-    // 1. 프로젝트 `.codex/hooks.json`: `_agentbridge_managed: true` 항목만 제거.
+    // 1. 프로젝트 `.codex/hooks.json`: `_ergane_managed: true` 항목만 제거.
     let project_codex_hooks = codex_dir.join("hooks.json");
     if codex_dir_ok
         && is_real_file(&project_codex_hooks)
@@ -1070,13 +1092,11 @@ pub fn cleanup_legacy_hooks(home: &HomeEnv, cwd: &Path) -> Result<Vec<PathBuf>, 
         cleaned.push(project_codex_hooks.clone());
     }
 
-    // 2. 프로젝트 `.agents/hooks.json` + 전역 `~/.agents/hooks.json`: `agentbridge-memory` 그룹 제거.
+    // 2. 프로젝트 `.agents/hooks.json` + 전역 `~/.agents/hooks.json`: `ergane-memory` 그룹 제거.
     let project_agents_hooks = agents_dir.join("hooks.json");
     if agents_dir_ok
         && is_real_file(&project_agents_hooks)
-        && modify_json_if_changed(&project_agents_hooks, |root| {
-            root.shift_remove(AGY_GROUP).is_some()
-        })?
+        && modify_json_if_changed(&project_agents_hooks, remove_agy_groups)?
     {
         cleaned.push(project_agents_hooks.clone());
     }
@@ -1138,6 +1158,12 @@ fn claude_event_installed(home: &HomeEnv, hooks: &Map<String, Value>, event: &st
 }
 
 pub fn is_hook_installed(home: &HomeEnv, harness: Harness) -> bool {
+    if harness == Harness::Opencode {
+        return opencode::is_installed(home);
+    }
+    if harness == Harness::Hermes {
+        return hermes::is_installed(home);
+    }
     let path = hook_file_path(home, harness);
     let Some(root) = read_json_object_quiet(&path) else {
         return false;
@@ -1147,15 +1173,17 @@ pub fn is_hook_installed(home: &HomeEnv, harness: Harness) -> bool {
             let Some(hooks) = root.get("hooks").and_then(Value::as_object) else {
                 return false;
             };
-            ["UserPromptSubmit", "Stop", "StopFailure"]
+            ["UserPromptSubmit", "Stop", "StopFailure", "Interrupt"]
                 .into_iter()
                 .all(|ev| claude_event_installed(home, hooks, ev))
         }
         Harness::Codex => {
             let ups = hook_command(home, Harness::Codex, "UserPromptSubmit");
             let stop = hook_command(home, Harness::Codex, "Stop");
+            let interrupt = hook_command(home, Harness::Codex, "Interrupt");
             let json_ok = find_codex_managed_hook_index(&root, "UserPromptSubmit", &ups).is_some()
-                && find_codex_managed_hook_index(&root, "Stop", &stop).is_some();
+                && find_codex_managed_hook_index(&root, "Stop", &stop).is_some()
+                && find_codex_managed_hook_index(&root, "Interrupt", &interrupt).is_some();
             if !json_ok {
                 return false;
             }
@@ -1186,6 +1214,7 @@ pub fn is_hook_installed(home: &HomeEnv, harness: Harness) -> bool {
             };
             has_cmd("PreInvocation") && has_cmd("Stop")
         }
+        Harness::Opencode | Harness::Hermes => unreachable!("위에서 답했다"),
     }
 }
 
@@ -1221,7 +1250,7 @@ pub fn is_codex_allow_rule_installed(home: &HomeEnv) -> bool {
         .is_some_and(|raw| raw.lines().any(|l| l.trim() == expected))
 }
 
-/// claude `permissions.allow`와 codex `rules/agentbridge.rules` 설치 상태(spec/02 4.5절, spec/03 12.2절).
+/// claude `permissions.allow`와 codex `rules/ergane.rules` 설치 상태(spec/02 4.5절, spec/03 12.2절).
 pub fn inspect_allow_rules(home: &HomeEnv) -> Vec<InstallItem> {
     vec![
         InstallItem {
@@ -1358,20 +1387,26 @@ pub fn uninstall_hooks_and_rules(home: &HomeEnv) -> Result<Vec<PathBuf>, CoreErr
     }
 
     let codex_rules = codex_rules_path(home);
-    if let Ok(meta) = std::fs::symlink_metadata(&codex_rules)
-        && !meta.is_dir()
-    {
-        std::fs::remove_file(&codex_rules)?;
-        if let Some(rules_dir) = codex_rules.parent() {
-            let _ = std::fs::remove_dir(rules_dir);
+    let old_rules = codex_rules.with_file_name(names::CODEX_RULES_FILE);
+    for rules in [codex_rules, old_rules] {
+        if let Ok(meta) = std::fs::symlink_metadata(&rules)
+            && !meta.is_dir()
+        {
+            std::fs::remove_file(&rules)?;
+            if let Some(rules_dir) = rules.parent() {
+                let _ = std::fs::remove_dir(rules_dir);
+            }
+            touched.push(rules);
         }
-        touched.push(codex_rules);
     }
 
     let agy_hooks = hook_file_path(home, Harness::Agy);
-    if modify_json_if_changed(&agy_hooks, |root| root.shift_remove(AGY_GROUP).is_some())? {
+    if modify_json_if_changed(&agy_hooks, remove_agy_groups)? {
         touched.push(agy_hooks);
     }
+
+    touched.extend(opencode::uninstall(home)?);
+    touched.extend(hermes::uninstall(home)?);
 
     if let Some(legacy_global) = cleanup_global_legacy_hooks(home)? {
         touched.push(legacy_global);
@@ -1393,15 +1428,12 @@ mod tests {
         let user_tables = "[tui]\nnotifications = true\n\n[projects.\"/fixed/workspace\"]\ntrust_level = \"trusted\"\n";
         std::fs::write(
             &path,
-            format!(
-                "# AgentBridge BEGIN\n[features]\nhooks = true\n{user_tables}# AgentBridge END\n"
-            ),
+            format!("# Ergane BEGIN\n[features]\nhooks = true\n{user_tables}# Ergane END\n"),
         )
         .unwrap();
 
-        let expected = format!(
-            "# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n{user_tables}"
-        );
+        let expected =
+            format!("# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n{user_tables}");
         for _ in 0..2 {
             install_hooks(&home, Harness::Codex).unwrap();
             assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
@@ -1417,7 +1449,7 @@ mod tests {
         let tui = "[tui]\nnotifications = true\n";
         std::fs::write(
             &path,
-            format!("{user_features}# AgentBridge BEGIN\n[features]\nhooks = true\n{tui}# AgentBridge END\n"),
+            format!("{user_features}# Ergane BEGIN\n[features]\nhooks = true\n{tui}# Ergane END\n"),
         )
         .unwrap();
 
@@ -1433,8 +1465,8 @@ mod tests {
         let path = tmp.path().join("config.toml");
         let features = "[features]\nhooks = true\nsuppress_unstable_features_warning = true\n";
         let expected = format!("{features}[tui]\nnotifications = true\n");
-        let begin = "# AgentBridge BEGIN\n";
-        let end = "# AgentBridge END\n";
+        let begin = "# Ergane BEGIN\n";
+        let end = "# Ergane END\n";
         let owned = "[features]\nhooks = true\n";
         let user = "suppress_unstable_features_warning = true\n";
         let tui = "[tui]\nnotifications = true\n";
@@ -1462,7 +1494,7 @@ mod tests {
     fn codex_install_leaves_conflicting_features_tables_untouched() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("config.toml");
-        let input = "[features]\nweb_search = true\n# AgentBridge BEGIN\n[features]\nhooks = true\nsuppress_unstable_features_warning = true\n# AgentBridge END\n";
+        let input = "[features]\nweb_search = true\n# Ergane BEGIN\n[features]\nhooks = true\nsuppress_unstable_features_warning = true\n# Ergane END\n";
         std::fs::write(&path, input).unwrap();
 
         assert!(!merge_codex_config_toml(&path).unwrap());
@@ -1475,8 +1507,8 @@ mod tests {
     fn codex_preserves_unpaired_markers_between_independent_blocks() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("config.toml");
-        let orphan_and_user = "# AgentBridge BEGIN\n# User comment after the unpaired marker\n";
-        let block = "# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n";
+        let orphan_and_user = "# Ergane BEGIN\n# User comment after the unpaired marker\n";
+        let block = "# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n";
         let tui = "[tui]\nnotifications = true\n";
         let legacy = "# AgentBridge:start\n[features]\nhooks = true\n# AgentBridge:end\n";
         std::fs::write(&path, format!("{orphan_and_user}{block}{tui}{legacy}")).unwrap();

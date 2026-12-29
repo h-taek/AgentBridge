@@ -18,7 +18,8 @@ import type {
   PROTOCOL,
   RequestParams,
   RequestResult,
-} from '@agentbridge/ui/protocol';
+  Text,
+} from '@ergane/ui/protocol';
 import { compareVersions, type SelfInstallOutcome, type ServeHandle } from './coreInstall';
 
 // protocol 값은 타입으로만 가져온다(packages/ui는 ESM 원본이라 시험 실행기가 값을 읽지 못한다). 생성된 PROTOCOL이 바뀌면
@@ -31,13 +32,20 @@ export type EventParams<M extends EventMethod> = Extract<Event, { method: M }> e
 /** core가 준 오류 종류 + 클라이언트가 내는 셋(시한·끊김·붙을 수 없음). */
 export type ClientErrorKind = ErrorKind | 'timeout' | 'disconnected' | 'unavailable';
 
+/** 오류를 표시 언어의 문장으로 만드는 함수. 활성화할 때 넣는다(이 파일은 vscode에 의존하지 않는다). 넣기 전에는 원문을 쓴다. */
+let describe = (_kind: ClientErrorKind, raw: string, _text?: Text): string => raw;
+export function setErrorSentence(fn: typeof describe): void {
+  describe = fn;
+}
+
 export class CoreRequestError extends Error {
   constructor(
     message: string,
     readonly kind: ClientErrorKind,
     readonly data?: ErrorData,
+    text: Text | undefined = data?.text,
   ) {
-    super(message);
+    super(describe(kind, message, text));
     this.name = 'CoreRequestError';
   }
 }
@@ -53,7 +61,7 @@ export interface Timing {
   connectLimitMs: number;
   /** 띄운 serve가 바로 끝났을 때 다시 띄우기까지. */
   respawnDelayMs: number;
-  /** self-install이 core-running이면 붙기부터 다시 하기까지. */
+  /** self-install이 core-running이나 old-windows면 붙기부터 다시 하기까지. */
   coreRunningRetryMs: number;
   requestTimeoutMs: number;
   /** 하니스를 띄우거나 실행하는 요청(SLOW_METHODS)의 시한. */
@@ -72,6 +80,8 @@ const DEFAULT_TIMING: Timing = {
 export interface CoreClientOptions {
   sockPath: string;
   app: App;
+  /** 익스텐션 버전(hello `appVersion`, spec/03 5.2절). 업데이트 안내 문서를 고르는 데 쓴다. */
+  appVersion: string;
   /** 싣고 온 실행 파일을 정식 위치에 둔다(self-install). 개발 창은 설치하지 않고 'unchanged'를 돌려준다. */
   install(): Promise<SelfInstallOutcome>;
   /** core 서버를 띄운다. */
@@ -80,6 +90,8 @@ export interface CoreClientOptions {
   confirmReplace(runningSessions: number): Promise<boolean>;
   /** 이 화면이 core보다 옛 버전이다(화면 업데이트 안내). core 버전을 모르면 null. */
   updateNeeded(coreVersion: string | null): void;
+  /** 옛 이름(AgentBridge)의 창이 남아 데이터를 옮기지 못했다. 한 번만 부르고, 창이 없어질 때까지 계속 다시 해 본다(spec/03 12.3절). */
+  oldWindows(): void;
   /** 띄우기·붙기가 실패했다. 다음 요청이 다시 붙기를 시작한다. */
   failed(error: Error): void;
   log?(line: string): void;
@@ -133,7 +145,7 @@ interface Pending {
   method: string;
 }
 
-const timedOut = (method: string) => new CoreRequestError(`${method}: core가 시한 안에 답하지 않았다`, 'timeout');
+const timedOut = (method: string) => new CoreRequestError(`${method}: core가 시한 안에 답하지 않았다`, 'timeout', undefined, { code: 'core.unresponsive', args: {} });
 
 /** onFail을 먼저(동기로) 부르고 실패로 돌려준다. onFail이 던져도 실패는 그대로 간다. */
 function failWith(p: { onFail?(e: CoreRequestError): void; reject(e: Error): void }, e: CoreRequestError): void {
@@ -224,7 +236,7 @@ class Connection {
     const line = JSON.stringify({ jsonrpc: '2.0', id, method, params });
     // core는 상한을 넘는 줄을 받으면 연결을 닫는다(spec/03 5.1절). 이 창의 모든 세션이 떨어지지 않게 그 요청만 실패시킨다.
     if (Buffer.byteLength(line, 'utf8') > MAX_LINE_BYTES) {
-      return Promise.reject(new CoreRequestError(`${method}: 요청이 너무 크다(한 줄 16MiB 상한)`, 'invalid'));
+      return Promise.reject(new CoreRequestError(`${method}: 요청이 너무 크다(한 줄 16MiB 상한)`, 'invalid', undefined, { code: 'core.too-large', args: {} }));
     }
     return new Promise((resolve, reject) => {
       const p: Pending = { resolve, reject, onReply: opts.onReply, onFail: opts.onFail, deadline: opts.deadline, method };
@@ -335,8 +347,9 @@ export class CoreClient {
   /** 이 화면이 띄운 serve(기동 한도를 넘겨도 살아 있으면 다시 띄우지 않는다). */
   private serve: ServeHandle | null = null;
   private serveExitedAt: number | null = null;
-  private workspacePaths: string[] = [];
+  private workspacePaths: string[] | 'scratchpad' = [];
   private workspaceResults: HostWorkspace[] = [];
+  private scratchpad: string | undefined;
   private waiters: Waiter[] = [];
   private readonly sleeps = new Set<{ timer: NodeJS.Timeout; wake(): void }>();
   private readonly listeners = new Map<string, Set<(params: unknown) => void>>();
@@ -362,9 +375,17 @@ export class CoreClient {
     this.kick();
   }
 
-  /** 이 화면이 연 워크스페이스 폴더. 붙을 때마다 host.workspaces.set으로 알린다. */
-  setWorkspaces(paths: string[]): void {
+  /**
+   * 이 화면이 연 워크스페이스 폴더. 붙을 때마다 host.workspaces.set으로 알린다. 'scratchpad'면 폴더 없는 창이라
+   * core가 hello로 알려 준 '폴더 없음' 워크스페이스 폴더를 알린다(spec/02 2.9절).
+   */
+  setWorkspaces(paths: string[] | 'scratchpad'): void {
     this.workspacePaths = paths;
+  }
+
+  /** core가 마지막 hello로 알려 준 '폴더 없음' 워크스페이스 폴더. 아직 붙지 않았으면 undefined. */
+  scratchpadPath(): string | undefined {
+    return this.scratchpad;
   }
 
   /** 마지막 host.workspaces.set 답. */
@@ -376,7 +397,7 @@ export class CoreClient {
   request<M extends MethodName>(method: M, params: RequestParams<M>, opts?: RequestOptions<M>): Promise<RequestResult<M>> {
     if (this.stateValue === 'disposed') return Promise.reject(disconnected());
     if (this.stateValue === 'update-needed') {
-      return Promise.reject(new CoreRequestError('화면을 업데이트해야 core에 붙는다', 'unavailable'));
+      return Promise.reject(new CoreRequestError('화면을 업데이트해야 core에 붙는다', 'unavailable', undefined, { code: 'core.update-needed', args: {} }));
     }
     const limit = SLOW_METHODS.has(method) ? this.timing.slowRequestTimeoutMs : this.timing.requestTimeoutMs;
     const deadline = Date.now() + limit;
@@ -412,7 +433,7 @@ export class CoreClient {
       const timer = setTimeout(() => {
         const i = this.waiters.indexOf(waiter);
         if (i >= 0) this.waiters.splice(i, 1);
-        failWith({ onFail, reject }, new CoreRequestError(`${method}: core가 ${limit / 1000}초 안에 답하지 않았다`, 'timeout'));
+        failWith({ onFail, reject }, new CoreRequestError(`${method}: core가 ${limit / 1000}초 안에 답하지 않았다`, 'timeout', undefined, { code: 'core.unresponsive', args: {} }));
       }, limit);
       this.waiters.push(waiter);
       if (this.stateValue === 'failed') this.kick();
@@ -524,14 +545,14 @@ export class CoreClient {
     if (this.disposed) return;
     this.log(`core 연결 실패: ${e.message}`);
     this.setState('failed');
-    for (const w of this.waiters.splice(0)) w.fail(new CoreRequestError(e.message, 'unavailable'));
+    for (const w of this.waiters.splice(0)) w.fail(new CoreRequestError(e.message, 'unavailable', undefined, { code: 'core.start-failed', args: {} }));
     this.opts.failed(e);
   }
 
   private needUpdate(coreVersion: string | null): void {
     this.log(`화면이 core보다 옛 버전이다 (core ${coreVersion ?? '알 수 없음'})`);
     this.setState('update-needed');
-    for (const w of this.waiters.splice(0)) w.fail(new CoreRequestError('화면을 업데이트해야 core에 붙는다', 'unavailable'));
+    for (const w of this.waiters.splice(0)) w.fail(new CoreRequestError('화면을 업데이트해야 core에 붙는다', 'unavailable', undefined, { code: 'core.update-needed', args: {} }));
     this.opts.updateNeeded(coreVersion);
   }
 
@@ -612,6 +633,8 @@ export class CoreClient {
     }
   }
 
+  private toldOldWindows = false;
+
   // core가 없을 때: self-install → serve 띄우기 → 붙을 때까지(spec/03 2.1·12.1절).
   private async bringUp(): Promise<Step> {
     let outcome: SelfInstallOutcome;
@@ -622,11 +645,12 @@ export class CoreClient {
       return 'stop';
     }
     if (this.disposed) return 'stop';
-    if (outcome === 'newer-installed') {
-      this.needUpdate(null);
-      return 'stop';
+    // 설치본이 더 새것이면 그것을 띄워 붙어 본다. 붙을지는 hello가 정한다(spec/03 12.1절).
+    if (outcome === 'old-windows' && !this.toldOldWindows) {
+      this.toldOldWindows = true;
+      this.opts.oldWindows();
     }
-    if (outcome === 'core-running') {
+    if (outcome === 'core-running' || outcome === 'old-windows') {
       await this.sleep(this.timing.coreRunningRetryMs);
       return 'retry';
     }
@@ -668,7 +692,7 @@ export class CoreClient {
     try {
       hello = (await conn.request(
         'hello',
-        { client: 'host', app: this.opts.app, version: this.version!, protocol: PROTOCOL_VERSION },
+        { client: 'host', app: this.opts.app, version: this.version!, protocol: PROTOCOL_VERSION, appVersion: this.opts.appVersion },
         { deadline: this.deadline() },
       )) as HelloResult;
     } catch (e) {
@@ -681,12 +705,14 @@ export class CoreClient {
       return 'stop';
     }
 
+    this.scratchpad = hello.scratchpadPath;
+    const paths = this.workspacePaths === 'scratchpad' ? (hello.scratchpadPath ? [hello.scratchpadPath] : []) : this.workspacePaths;
     let workspaces: HostWorkspace[] = [];
-    if (this.workspacePaths.length > 0) {
+    if (paths.length > 0) {
       try {
         const r = (await conn.request(
           'host.workspaces.set',
-          { workspaces: this.workspacePaths },
+          { workspaces: paths },
           { deadline: this.deadline() },
         )) as HostWorkspacesSetResult;
         workspaces = r.workspaces;

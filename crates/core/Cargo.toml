@@ -1,5 +1,5 @@
 [package]
-name = "agentbridge-core"
+name = "ergane-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,7 @@ publish.workspace = true
 build = "build.rs"
 
 [lib]
-name = "agentbridge_core"
+name = "ergane_core"
 path = "src/lib.rs"
 
 [dependencies]
@@ -23,8 +23,11 @@ rustix.workspace = true
 reqwest.workspace = true
 axum.workspace = true
 sha2.workspace = true
+tokio-tungstenite.workspace = true
+futures-util.workspace = true
 unicode-normalization.workspace = true
 uuid.workspace = true
+trash.workspace = true
 base64.workspace = true
 regex.workspace = true
 time.workspace = true
@@ -33,6 +36,30 @@ anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 libc.workspace = true
+globset.workspace = true
+ignore.workspace = true
+rusqlite.workspace = true
+tree-sitter.workspace = true
+tree-sitter-typescript.workspace = true
+tree-sitter-javascript.workspace = true
+tree-sitter-python.workspace = true
+tree-sitter-rust.workspace = true
+tree-sitter-go.workspace = true
+tree-sitter-java.workspace = true
+tree-sitter-kotlin-ng.workspace = true
+tree-sitter-swift.workspace = true
+tree-sitter-c.workspace = true
+tree-sitter-cpp.workspace = true
+tree-sitter-c-sharp.workspace = true
+tree-sitter-php.workspace = true
+tree-sitter-ruby.workspace = true
+tree-sitter-scala.workspace = true
+tree-sitter-dart.workspace = true
+tree-sitter-lua.workspace = true
+tree-sitter-objc.workspace = true
+tree-sitter-r.workspace = true
+tree-sitter-solidity.workspace = true
+shell-words.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

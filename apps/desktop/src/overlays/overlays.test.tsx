@@ -1,0 +1,133 @@
+// 오버레이 띄우기(계획 3.6절). jsdom에 OverlayHost를 달고 키·클릭으로 고른다.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { render } from 'solid-js/web';
+import { OverlayHost } from './host';
+import { confirm, openMenu, overlayOpen } from '.';
+
+let dispose: () => void;
+beforeEach(() => {
+  dispose = render(() => <OverlayHost />, document.body);
+});
+afterEach(() => dispose());
+
+const key = (k: string) => window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+const item = (label: string) =>
+  [...document.querySelectorAll<HTMLElement>('.mn .it')].find((el) => el.textContent?.includes(label))!;
+
+describe('confirm', () => {
+  // 잡는 결함: Esc가 확인 창을 닫지 않거나 '닫기'(주 단추)로 처리돼 세션이 끝난다. Enter가 주 단추로 가지 않는다.
+  it('resolves null on Escape and the primary action on Enter', async () => {
+    const actions = [
+      { id: 'cancel', label: '취소' },
+      { id: 'close', label: '닫기', primary: true },
+    ];
+    const first = confirm({ title: 'a', actions });
+    key('Escape');
+    expect(await first).toBeNull();
+    expect(overlayOpen()).toBe(false);
+
+    const second = confirm({ title: 'b', actions });
+    document.body.focus();
+    key('Enter');
+    expect(await second).toBe('close');
+  });
+});
+
+describe('menu', () => {
+  // 잡는 결함: 꺼진 항목이 실행되거나, 새 메뉴가 앞 메뉴를 닫지 않아 앞 Promise가 끝나지 않는다(누른 동작이 영영 안 끝남).
+  it('ignores disabled items and settles the previous menu with null', async () => {
+    const first = openMenu(new DOMRect(10, 10, 0, 0), [{ id: 'x', label: 'X' }]);
+    const second = openMenu(new DOMRect(10, 10, 0, 0), [
+      { id: 'off', label: 'Off', disabled: true },
+      { separator: true },
+      { id: 'on', label: 'On' },
+    ]);
+    expect(await first).toBeNull();
+
+    item('Off').click();
+    expect(overlayOpen()).toBe(true);
+    key('ArrowDown');
+    key('Enter');
+    expect(await second).toBe('on');
+  });
+
+  // 잡는 결함: 하위 메뉴 항목을 골라도 바깥 메뉴의 Promise가 그 id로 끝나지 않는다.
+  it('resolves with a child item id', async () => {
+    const picked = openMenu(new DOMRect(10, 10, 0, 0), [{ id: 'more', label: 'More', children: [{ id: 'deep', label: 'Deep' }] }]);
+    item('More').dispatchEvent(new MouseEvent('mouseenter'));
+    await Promise.resolve();
+    item('Deep').click();
+    expect(await picked).toBe('deep');
+  });
+});
+
+describe('confirm placement', () => {
+  // 잡는 결함: 확인 창이 떠 있는 동안 창 높이가 줄면 처음 잰 자리에 남아 창 밖으로 밀려난다.
+  it('places itself again when the window is resized', async () => {
+    const height = (h: number) => Object.defineProperty(window, 'innerHeight', { value: h, configurable: true });
+    height(900);
+    const pending = confirm({ title: 't', actions: [{ id: 'ok', label: 'OK', primary: true }] });
+    await Promise.resolve();
+    const box = document.querySelector<HTMLElement>('.dlg')!;
+    const before = box.style.top;
+    height(400);
+    window.dispatchEvent(new Event('resize'));
+    expect(box.style.top).not.toBe(before);
+    expect(parseFloat(box.style.top)).toBeLessThanOrEqual(400 * 0.32);
+    key('Escape');
+    await pending;
+  });
+});
+
+describe('focus', () => {
+  // 잡는 결함: 메뉴·확인 창이 떠도 초점이 뒤 화면(터미널 입력 칸)에 남아 방향키·Enter·Esc가 그리로 새고, 닫힌 뒤 초점이 돌아오지 않는다.
+  // 확인 창에서 Tab이 창 밖(뒤 화면)으로 나간다.
+  it('moves focus into the top overlay, traps Tab in the dialog and gives it back', async () => {
+    const term = document.createElement('textarea');
+    document.body.appendChild(term);
+    const leaked = vi.fn();
+    term.addEventListener('keydown', leaked);
+    term.focus();
+    const press = (k: string, shiftKey = false) =>
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, shiftKey, bubbles: true, cancelable: true }));
+
+    const menu = openMenu(new DOMRect(10, 10, 0, 0), [{ id: 'a', label: 'A' }]);
+    await Promise.resolve();
+    expect(document.activeElement?.closest('.mn')).not.toBeNull();
+    press('ArrowDown');
+    press('Enter');
+    expect(await menu).toBe('a');
+    expect(document.activeElement).toBe(term);
+
+    const dialog = confirm({
+      title: 't',
+      actions: [
+        { id: 'cancel', label: 'Cancel' },
+        { id: 'ok', label: 'OK', primary: true },
+      ],
+    });
+    await Promise.resolve();
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>('.dlg button')];
+    expect(document.activeElement).toBe(buttons[1]);
+    press('Tab');
+    expect(document.activeElement).toBe(buttons[0]);
+    press('Tab', true);
+    expect(document.activeElement).toBe(buttons[1]);
+    press('Escape');
+    expect(await dialog).toBeNull();
+    expect(document.activeElement).toBe(term);
+    expect(leaked).not.toHaveBeenCalled();
+    term.remove();
+  });
+});
+
+describe('menu highlight', () => {
+  // 잡는 결함: 현재 고른 항목을 미리 짚어 열라고 해도 짚이지 않아, 열자마자 Enter를 눌러도 아무것도 고르지 않는다(메모 세션 고르기).
+  it('opens with the highlighted item ready for Enter', async () => {
+    const picked = openMenu(new DOMRect(10, 10, 0, 0), [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], { highlight: 'b' });
+    await Promise.resolve();
+    expect(document.querySelector('.mn .it.hi')?.textContent).toContain('B');
+    key('Enter');
+    expect(await picked).toBe('b');
+  });
+});

@@ -55,7 +55,7 @@ mod parser;
 mod perform;
 mod row;
 mod screen;
-// AgentBridge 추가(원본 0.16.2에 없음): `Screen::snapshot_formatted`.
+// Ergane 추가(원본 0.16.2에 없음): `Screen::snapshot_formatted`.
 mod snapshot;
 mod term;
 

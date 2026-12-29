@@ -11,7 +11,6 @@ struct Golden {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PromptCase {
-    from_model: Harness,
     workspace_path: String,
     turns: Vec<TurnRecord>,
     #[serde(rename = "currentIR")]
@@ -33,12 +32,7 @@ fn golden() -> Golden {
 fn prompts_match_typescript_reference() {
     for case in golden().prompts {
         assert_eq!(
-            prompt(
-                case.from_model,
-                &case.workspace_path,
-                &case.turns,
-                case.current_ir.as_ref()
-            ),
+            prompt(&case.workspace_path, &case.turns, case.current_ir.as_ref()),
             case.prompt
         );
     }

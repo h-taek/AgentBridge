@@ -1,0 +1,707 @@
+#### 넘긴 람다와 고리가 받는 값의 타입을 안다
+== A.java
+import java.util.*;
+class Car {
+void drive() {}
+}
+class Bike {
+void drive() {}
+}
+class Use {
+  void one(List<Car> c) { c.forEach(x -> x.drive()); }
+  void pair(Map<String, Car> c) { c.forEach((n, x) -> x.drive()); }
+  void stream(List<Car> c) { c.stream().filter(y -> y != null).forEach(x -> x.drive()); }
+  void entry(Map<String, Car> c) { for (Map.Entry<String, Car> e : c.entrySet()) { e.getValue().drive(); } }
+}
+== 기대
+A.java:one -> A.java:3
+A.java:pair -> A.java:3
+A.java:stream -> A.java:3
+A.java:entry -> A.java:3
+
+#### 자기 타입의 것이 인자에 맞지 않으면 상속한 오버로드다
+== Test.java
+class A {
+    void pick(String s) {}
+}
+class B extends A {
+    void pick(int n) {}
+    void use() { pick("hi"); }
+}
+== 기대
+Test.java:use -> Test.java:2
+
+#### 인자 수가 꼭 맞는 것이 가변 인자를 이긴다
+== T.java
+class T {
+    void log(String s) {}
+    void log(String s, Object... args) {}
+    void use() { log("hi"); }
+}
+== 기대
+T.java:use -> T.java:2
+
+#### 형 매개변수는 이름이 같은 타입이 아니다
+== Item.java
+package p;
+class Item { void run() {} }
+class Holder<Item> { void each(Item e) { e.run(); } }
+class Util { static <Item> void go(Item e) { e.run(); } }
+== 기대
+Item.java:each => 
+Item.java:go => 
+
+#### 여러 문법으로 묶은 이름은 바깥의 같은 이름이 아니다
+== p/S.java
+package p;
+class A { void run() {} A next() { return this; } }
+class B { void run() {} }
+class S {
+    B item;
+    void t07(Object o) { if (!(o instanceof A item)) return; item.run(); }
+    void t08(Object o) { if (o instanceof P(A item, int y)) { item.run(); } }
+    void t09(Object o) { if (o instanceof P(var item, var y)) { item.run(); } }
+    void t12(Object o) { switch (o) { case P(var item, var y) -> item.run(); default -> {} } }
+}
+== 기대
+p/S.java:t07 p/S.java:t08 p/S.java:t09 p/S.java:t12 !> p/S.java:3
+p/S.java:t07 p/S.java:t08 +> p/S.java:2
+
+#### 부모의 더 구체적인 것
+== T.java
+class P { void pick(String x) {} }
+class A extends P { void pick(Object x) {} }
+class T {
+  void call(A a) { a.pick("s"); }
+  void call2(A a) { a.pick(1); }
+}
+== 기대
+T.java:call => T.java:1
+T.java:call2 => T.java:2
+
+#### 껍질의 메서드
+== T.java
+import java.util.*;
+import java.util.concurrent.*;
+class Item { boolean complete(Item i) { return true; } boolean offer(Item i) { return true; } }
+class T {
+  void j1(CompletableFuture<Item> f) { f.complete(null); }
+  void j5(Queue<Item> q) { q.offer(null); }
+}
+== 기대
+T.java:j1 !> T.java:3
+T.java:j5 !> T.java:3
+
+#### 다른 메서드 안의 지역 클래스
+== JSpec.java
+package p;
+class JSpec {
+  void m1() { new Config(); }
+  void m2() { class Config {} }
+  static class Config {}
+}
+== 기대
+JSpec.java:m1 => JSpec.java:5
+
+#### 배열을 넘긴 가변 인자
+== T.java
+package p;
+interface I {
+    int varargs(Object... objs);
+    int varargs(String... strs);
+}
+class Test { void go(I mock) { mock.varargs((String[]) null); } }
+== 기대
+T.java:go => T.java:4
+
+#### 백틱 import
+== p/Helper.java
+package p;
+public class Helper {
+    public static Foo when(int x) { return new Foo(); }
+}
+== p/Foo.java
+package p;
+public class Foo { public void done() {} }
+== q/Use.kt
+package q
+import p.Helper.`when`
+fun tick() { `when`(1).done() }
+== 기대
+q/Use.kt:tick => p/Foo.java:2, p/Helper.java:3
+
+#### 제네릭 메서드가 돌려준 것
+== T.java
+class A { void only() {} }
+class B { void only() {} }
+class T {
+  <X> X identity(X x) { return x; }
+  void go(A a) { identity(a).only(); }
+}
+== 기대
+T.java:go +> T.java:1
+
+#### record·switch·메서드 참조
+== T.java
+import java.util.*;
+class A {
+  void run() {}
+}
+class B {
+  void run() {}
+}
+record Box(A item) {}
+class T {
+  void rec(Box b) { b.item().run(); }
+  void sw(int k) { var x = switch (k) { case 1 -> new A(); default -> new B(); }; x.run(); }
+  void mref(List<A> xs) { xs.forEach(this::handle); }
+  void handle(A a) {}
+}
+== 기대
+T.java:rec +> T.java:3
+T.java:sw +> T.java:3, T.java:6
+T.java:mref +> T.java:13
+
+#### 다른 파일의 private에 추정하지 않는다
+== p/A.java
+package p;
+public class A { private void secret() {} }
+== other/Use.java
+package other;
+public class Use { void f(Object x) { x.secret(); } }
+== 기대
+other/Use.java:f ->
+
+#### 문법마다 하나씩
+== p/T.java
+package p;
+import java.util.*;
+import java.util.function.*;
+class A {
+  A() {}
+  A(int n) { this(); }
+  void run() {}
+  A next() { return this; }
+  static A make() { return new A(); }
+  static void eat(A a) {}
+}
+class B extends A {
+  B() { super(1); helper(); }
+  void run() { super.run(); }
+  static void helper() {}
+  static { helper(); }
+}
+enum Color { RED { void paint() {} }, BLUE; void paint() {} }
+interface I { default void def() {} }
+class C implements I {}
+class T {
+  A field = new A();
+  void cast(Object x) { ((A) x).run(); }
+  void pat(Object x) { if (x instanceof A a) a.run(); }
+  void pat2(Object x) { if (x instanceof A) ((A) x).next().run(); }
+  void sw(Object x) { switch (x) { case A a -> a.run(); default -> {} } }
+  void tern(boolean c, A a, A b) { (c ? a : b).run(); }
+  void arr(A[] xs) { xs[0].run(); }
+  void lst(List<A> xs) { xs.get(0).run(); }
+  void mp(Map<String, A> xs) { xs.get("a").run(); }
+  void opt(Optional<A> x) { x.get().run(); }
+  void optm(Optional<A> x) { x.ifPresent(a -> a.run()); }
+  void mref(List<A> xs) { xs.forEach(A::run); }
+  void sref(List<A> xs) { xs.forEach(A::eat); }
+  void tref(List<A> xs) { xs.forEach(this::own); }
+  void own(A a) {}
+  void nref() { Supplier<A> s = A::new; }
+  void sup() { Supplier<A> s = () -> new A(); s.get().run(); }
+  void chain() { A.make().next().run(); }
+  void fld() { field.run(); this.field.run(); }
+  void enm() { Color.RED.paint(); }
+  void dflt(C c) { c.def(); }
+  void tw() throws Exception { try (Res r = new Res()) { r.go(); } }
+  void vr() { var a = new A(); a.run(); }
+  void vrl(List<A> xs) { for (var a : xs) a.run(); }
+  void anon() { new A() { void run() { B.helper(); } }.next(); }
+  <X extends A> void gen(X x) { x.run(); }
+  void wild(List<? extends A> xs) { xs.get(0).run(); }
+  void inner() { class L { void go() {} } new L().go(); }
+  void str(List<A> xs) { xs.stream().map(a -> a.next()).forEach(a -> a.run()); }
+  void lam() { Consumer<A> c = a -> a.run(); }
+  void block(A a) { synchronized (a) { a.run(); } }
+  void swx(int k) { A a = switch (k) { case 1: yield new A(); default: yield new B(); }; a.run(); }
+}
+class Res implements AutoCloseable { void go() {} public void close() {} }
+== 기대
+p/T.java:B +> p/T.java:15
+p/T.java:cast +> p/T.java:7
+p/T.java:pat +> p/T.java:7
+p/T.java:pat2 +> p/T.java:7
+p/T.java:sw +> p/T.java:7
+p/T.java:tern +> p/T.java:7
+p/T.java:arr +> p/T.java:7
+p/T.java:lst +> p/T.java:7
+p/T.java:mp +> p/T.java:7
+p/T.java:opt +> p/T.java:7
+p/T.java:optm +> p/T.java:7
+p/T.java:mref +> p/T.java:7
+p/T.java:sref +> p/T.java:10
+p/T.java:tref +> p/T.java:36
+p/T.java:nref +> p/T.java:4
+p/T.java:sup +> p/T.java:7
+p/T.java:chain +> p/T.java:7
+p/T.java:fld +> p/T.java:7
+p/T.java:enm +> p/T.java:18
+p/T.java:dflt +> p/T.java:19
+p/T.java:tw +> p/T.java:55
+p/T.java:vr +> p/T.java:7
+p/T.java:vrl +> p/T.java:7
+p/T.java:gen +> p/T.java:7
+p/T.java:wild +> p/T.java:7
+p/T.java:inner +> p/T.java:49
+p/T.java:str +> p/T.java:7
+p/T.java:lam +> p/T.java:7
+p/T.java:block +> p/T.java:7
+p/T.java:swx +> p/T.java:7
+
+#### 자바의 long과 코틀린의 Long
+== F.java
+package p;
+public class F implements Src {
+  public long read(Buf b, long n) { return 1; }
+}
+== S.kt
+package p
+interface Src { fun read(b: Buf, n: Long): Long }
+class Buf
+class T { fun go(b: Buf) { val f = F(); f.read(b, 44) } }
+== 기대
+S.kt:go +> F.java:3
+S.kt:go !> S.kt:2
+
+#### new는 이름이 같은 메서드가 아니다
+== a.java
+class Foo { Foo(int a) {} }
+class T {
+  Foo Foo() { return null; }
+  Foo f() { return new Foo(1); }
+  Foo g() { return Foo(); }
+}
+== 기대
+a.java:f => a.java:1
+a.java:g => a.java:3
+
+#### 몸통 없는 오버로드
+== Out.java
+abstract class Out {
+  abstract void write(int b);
+  void write(byte[] bs) { for (byte b : bs) write(b); }
+  void two(String s, int n) { write(n); }
+}
+interface Sink {
+  void put(String s);
+  default void put(String s, int n) { put(s); }
+}
+class User {
+  void a(Out o) { o.write(1); }
+  void b(Sink k) { k.put("a"); }
+  void c(Sink k) { k.put("a", 1); }
+}
+== 기대
+Out.java:two => Out.java:2
+Out.java:write => Out.java:2
+Out.java:put => Out.java:7
+Out.java:a => Out.java:2
+Out.java:b => Out.java:7
+Out.java:c => Out.java:8
+
+#### 더 좁은 오버로드
+== a.java
+class Animal {} class Dog extends Animal {} class Puppy extends Dog {}
+class Over {
+  void take(Animal a) {}
+  void take(Dog a) {}
+  void go(Puppy p) { take(p); }
+}
+== 기대
+a.java:go => a.java:4
+
+#### super의 오버로드
+== a.java
+class A { void f(String s){} }
+class B extends A { void f(int n){} }
+class M extends B {
+ void c1(){super.f("s");}
+ void c2(){super.f(1);}
+}
+== 기대
+a.java:c1 => a.java:1
+a.java:c2 => a.java:2
+
+#### 다시 선언만 한 메서드
+== a.java
+interface Parent { default int hit(){return 1;} }
+interface I extends Parent { int hit(); }
+class C { int go(I i){ return i.hit(); } }
+== 기대
+a.java:go => a.java:2
+
+#### 가변 인자는 마지막이다
+== a.java
+class M {
+ void v(Object x){}
+ void v(String... x){}
+ void one(){ v("s"); }
+ void two(){ v("s", "t"); }
+}
+== 기대
+a.java:one => a.java:2
+a.java:two => a.java:3
+
+#### 람다와 함수형 인터페이스
+== a.java
+interface One {int go(int a);}
+interface Two {int go(int a, int b); default int other(){return 1;}}
+class M {
+ void apply(One f){}
+ void apply(Two f){}
+ void run(){ apply((x,y) -> x+y); }
+}
+== 기대
+a.java:run => a.java:5
+
+#### 수를 넓혀 넘긴 오버로드
+== a.java
+class M {
+ void w(long n){}
+ void w(Integer n){}
+ void run(){ w(1); }
+ void x(int n){}
+ void x(Integer n){}
+ void two(Integer c){ x(c); }
+}
+== 기대
+a.java:run => a.java:2
+a.java:two => a.java:6
+
+#### 이름이 같은 지역 변수에 넣은 것은 필드가 아니다
+== a.java
+class B { void x() {} }
+class C extends B { void x() {} }
+class A {
+ B o = new B();
+ void set() { B o = new C(); o = new C(); }
+ void go() { o.x(); }
+}
+== 기대
+a.java:go => a.java:1
+
+#### 가변 인자와 다른 타입의 고정 인자
+== a.java
+class A {
+ void m(boolean b, String s, Object... v) {}
+ void m(boolean b, java.util.function.Supplier<String> s) {}
+ void p(Object... v) {}
+ void p(Iterable<?> v) {}
+ void run() { m(true, "x"); }
+ void pass(Object... v) { p(v); }
+}
+== 기대
+a.java:run => a.java:2
+a.java:pass => a.java:4
+
+#### 우리 타입을 받는 가변 인자
+== a.java
+class Fact implements java.io.Serializable {}
+class S {
+ void fail(String key, Object v) {}
+ void fail(Fact first, Fact... rest) {}
+ void fail(Iterable<Fact> facts) {}
+ Fact simple() { return null; }
+ void run() { fail(simple()); }
+}
+== 기대
+a.java:run +> a.java:4
+
+#### 이름이 같은 정적 메서드를 두 클래스에서 들여온다
+== p/Truth.java
+package p;
+public class Truth {
+  public static A assertThat(Object o) { return null; }
+  public static A assertThat(String o) { return null; }
+}
+== p/A.java
+package p;
+public class A {}
+== q/Fail.java
+package q;
+public class Fail {
+  public static B assertThat(AssertionError e) { return null; }
+}
+== q/B.java
+package q;
+public class B { public void fact(String s) {} }
+== t/T.java
+package t;
+import static p.Truth.assertThat;
+import static q.Fail.assertThat;
+class T {
+  void a(AssertionError e) { assertThat(e).fact("x"); }
+  void b() { assertThat("s"); }
+}
+== u/U.java
+package u;
+import static q.Fail.assertThat;
+import static p.Truth.assertThat;
+class U {
+  void c(AssertionError e) { assertThat(e).fact("x"); }
+}
+== 기대
+t/T.java:a => q/B.java:2, q/Fail.java:3
+t/T.java:b => p/Truth.java:4
+u/U.java:c => q/B.java:2, q/Fail.java:3
+
+#### 표준 타입의 상위로 오버로드를 고른다
+== A.java
+import java.util.*;
+class T {
+  static Object that(Object o) { return null; }
+  static I that(Iterable<?> o) { return null; }
+  static M that(Map<?, ?> o) { return null; }
+  static S that(String o) { return null; }
+  static Object that(Throwable o) { return null; }
+  static <C extends Comparable<?>> C that(C o) { return null; }
+  void a(List<String> x) { that(x).it(); }
+  void b(Set<String> x) { that(x); }
+  void c(HashMap<String,String> x) { that(x).mp(); }
+  void d() { that(Arrays.asList(1, 2)); }
+  void f(Integer x) { that(x); }
+  void g(IllegalStateException x) { that(x); }
+  void h() { that("x"); }
+  static int col(Iterable<?> o) { return 1; }
+  static int col(Collection<?> o) { return 1; }
+  void k(List<String> x) { col(x); }
+}
+class I { void it() {} }
+class M { void mp() {} }
+class S { void st() {} }
+== 기대
+A.java:a => A.java:20, A.java:4
+A.java:b => A.java:4
+A.java:c => A.java:21, A.java:5
+A.java:d => A.java:4
+A.java:f => A.java:8
+A.java:g => A.java:7
+A.java:h => A.java:6
+A.java:k => A.java:17
+
+#### 수의 종류와 배열, 표준 생성 함수로 오버로드를 고른다
+== A.java
+import com.google.common.collect.*;
+class T {
+  static L that(Long o) { return null; }
+  static D that(Double o) { return null; }
+  static F that(Float o) { return null; }
+  static I that(Integer o) { return null; }
+  static A that(float[] o) { return null; }
+  static B that(double[] o) { return null; }
+  static M that(java.util.Map<?,?> o) { return null; }
+  static N that(Multimap<?,?> o) { return null; }
+  static Q that(Iterable<?> o) { return null; }
+  static O that(Object o) { return null; }
+  void a() { that(2.0f); }
+  void b() { that(2.0); }
+  void c() { that(2L); }
+  void d() { that(-2); }
+  void e() { that(new float[0]); }
+  void f() { that(ImmutableMap.of()); }
+  void g() { that(ImmutableListMultimap.of("a", 1)); }
+  void h() { that(ImmutableList.of()); }
+  void i() { that(new double[] {1.0}); }
+}
+class L {
+  void of(long v) {}
+  void of(double v) {}
+  void of(float v) {}
+  void j() { of(1.0f); }
+  void k() { of(1.0); }
+  void m() { of(1); }
+  void n(Integer x) { of(x); }
+}
+== 기대
+A.java:a => A.java:5
+A.java:b => A.java:4
+A.java:c => A.java:3
+A.java:d => A.java:6
+A.java:e => A.java:7
+A.java:f => A.java:9
+A.java:g => A.java:10
+A.java:h => A.java:11
+A.java:i => A.java:8
+A.java:j => A.java:26
+A.java:k => A.java:25
+A.java:m => A.java:24
+A.java:n => A.java:24
+
+#### 상속하며 채운 형 인자로 자기 타입을 돌려준다
+== A.java
+class Top<F, B extends Top<F, B>> {
+  F made;
+  B enable(int x) { return (B) this; }
+  F build() { return made; }
+}
+class Mid<F, B extends Mid<F, B>> extends Top<F, B> { }
+class JsonB extends Mid<Json, JsonB> {
+  void only() {}
+}
+class Json { void go() {} }
+class U {
+  void a(JsonB b) { b.enable(1).only(); }
+  void b(JsonB b) { b.enable(1).build().go(); }
+  void c(JsonB b) { b.made.go(); }
+}
+class V extends Mid<Json, V> {
+  void d() { made.go(); build().go(); }
+}
+== 기대
+A.java:a => A.java:3, A.java:8
+A.java:b => A.java:10, A.java:3, A.java:4
+A.java:c => A.java:10
+A.java:d => A.java:10, A.java:4
+
+#### 자기 자신에서 얻은 값을 다시 담는 필드
+== A.java
+class N {
+  N go() { return this; }
+}
+class C {
+  N n;
+  void a() { n = n.go(); }
+  void b(Object o) { n = (N) o; n.go(); }
+}
+== 기대
+A.java:a => A.java:2
+A.java:b => A.java:2
+
+#### 하나씩 꺼낼 수 있게 만든 우리 타입
+== A.java
+import java.util.*;
+class Line {
+  void go() {}
+}
+class Lines<T extends Line> extends ArrayList<T> { }
+class U {
+  void a(Lines<Line> x) { x.forEach(l -> l.go()); }
+  void b(Lines<Line> x) { for (var l : x) l.go(); }
+}
+== 기대
+A.java:a => A.java:3
+A.java:b => A.java:3
+
+#### 애너테이션을 낀 배열 타입과 정적으로 들여온 표준 함수
+== A.java
+import static java.util.Arrays.asList;
+import static java.util.Collections.emptyMap;
+import java.util.*;
+class T {
+  static F that(float @Nullable [] o) { return null; }
+  static O that(@Nullable Object o) { return null; }
+  static L that(@Nullable Iterable<?> o) { return null; }
+  static M that(Map<?, ? extends @Nullable Object> o) { return null; }
+  void a() { that(new float[0]).ff(); }
+  void b() { that(asList(1, 2)).ll(); }
+  void c() { that(emptyMap()); }
+  void d() { that(Collections.emptyList()).ll(); }
+}
+class F { void ff() {} }
+class O { void oo() {} }
+class L { void ll() {} }
+class M { }
+== 기대
+A.java:a => A.java:14, A.java:5
+A.java:b => A.java:16, A.java:7
+A.java:c => A.java:8
+A.java:d => A.java:16, A.java:7
+
+#### 자식에 없는 오버로드는 물려받은 것을 부른다
+== A.java
+class Up<T> {
+  void least(T o) {}
+}
+class Lo extends Up<Long> {
+  void least(int o) {}
+}
+class U {
+  void a(Lo x) { x.least(4L); }
+  void b(Lo x) { x.least(4); }
+}
+== 기대
+A.java:a => A.java:2
+A.java:b => A.java:5
+
+#### 기본 타입의 배열과 수 상수로 오버로드를 고른다
+== A.java
+import static java.lang.Float.NaN;
+class B {
+  static P that(float[] a) { return null; }
+  static <T> Q that(T[] a) { return null; }
+  static Q that(byte[] a) { return null; }
+  static Q num(Float a) { return null; }
+  static P num(Double a) { return null; }
+  static Q num(Object a) { return null; }
+  static P num(Integer a) { return null; }
+}
+class P { void x() {} }
+class Q { void x() {} }
+class S {
+  void a(float[] y) { B.that(y).x(); }
+  void b() { B.that(new byte[0]).x(); }
+  void c(String[] y) { B.that(y).x(); }
+  void d() { B.num(NaN).x(); }
+  void e() { B.num(Double.MIN_VALUE).x(); }
+  void g() { B.num(Math.nextAfter(1.0, 2)).x(); }
+  void h() { B.num(Integer.MAX_VALUE).x(); }
+  void i() { B.num(Float.valueOf("1")).x(); }
+}
+== 기대
+A.java:a => A.java:11, A.java:3
+A.java:b => A.java:12, A.java:5
+A.java:c => A.java:12, A.java:4
+A.java:d => A.java:12, A.java:6
+A.java:e => A.java:11, A.java:7
+A.java:g => A.java:11, A.java:7
+A.java:h => A.java:11, A.java:9
+A.java:i => A.java:12, A.java:6
+
+#### 밖의 클래스를 만들어 넘긴다
+== A.java
+class T {
+  static A at(Throwable t) { return null; }
+  static B at(Object t) { return null; }
+}
+class A { void hm() {} }
+class B { void hm() {} }
+class S {
+  void a() { T.at(new NullPointerException()).hm(); }
+  void b() { var e = new IllegalStateException("m"); T.at(e).hm(); }
+  void c() { T.at(new java.util.Date()).hm(); }
+}
+== 기대
+A.java:a => A.java:2, A.java:5
+A.java:b => A.java:2, A.java:5
+
+#### 배열은 Iterable이 아니다
+== A.java
+import java.util.*;
+import java.util.stream.*;
+class U<A, E> {
+  U<A, E> in(Iterable<? extends E> x) { return this; }
+  U<A, E> in(E[] x) { return this; }
+}
+class T {
+  U<String, Integer> u;
+  void a() { Integer[] e = new Integer[] {1}; u.in(e); }
+  void b(List<Integer> e) { u.in(e); }
+  void c(List<Integer> e) { u.in(e.stream().map(x -> x).collect(Collectors.toList())); }
+}
+== 기대
+A.java:a => A.java:5
+A.java:b => A.java:4
+A.java:c => A.java:4

@@ -6,20 +6,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use agentbridge_core::attachments::{attachment_path_for, sanitize_attachment_name};
-use agentbridge_core::error::ErrorKind;
-use agentbridge_core::git_remote;
-use agentbridge_core::guard_dirs::find_blocked_global_cli_config_dir;
-use agentbridge_core::harness::Harness;
-use agentbridge_core::paths::{HomeEnv, Paths};
-use agentbridge_core::types::{FolderMark, SessionKind};
-use agentbridge_core::workspace_id::{
-    canonical_workspace_path, workspace_id, workspace_path_digest,
-};
-use agentbridge_core::workspace_store::{
+use common::{TestCore, kind};
+use ergane_core::attachments::sanitize_attachment_name;
+use ergane_core::error::ErrorKind;
+use ergane_core::git_remote;
+use ergane_core::guard_dirs::find_blocked_global_cli_config_dir;
+use ergane_core::harness::Harness;
+use ergane_core::monitor;
+use ergane_core::paths::{HomeEnv, Paths};
+use ergane_core::types::{FolderMark, SessionKind};
+use ergane_core::workspace_id::{canonical_workspace_path, workspace_id, workspace_path_digest};
+use ergane_core::workspace_store::{
     self, SessionInit, SessionPatch, WorkspaceDoc, new_doc, read_workspace, write_workspace,
 };
-use common::{TestCore, kind};
 use serde_json::{Value, json};
 
 fn golden(name: &str) -> Value {
@@ -86,7 +85,7 @@ fn golden_blocked_folders() {
     }
 }
 
-// 잡는 결함: 첨부 이름 정제·다이제스트 접두가 TS와 달라 같은 첨부가 다른 자리에 떨어진다.
+// 잡는 결함: 첨부 이름 정제가 TS와 달라 같은 첨부가 다른 이름으로 떨어진다.
 #[test]
 fn golden_attachments() {
     let g = golden("attachments.json");
@@ -97,14 +96,6 @@ fn golden_attachments() {
             "{:?}",
             c["raw"]
         );
-    }
-    for c in g["files"].as_array().unwrap() {
-        let p = attachment_path_for(
-            Path::new("/golden-root/attachments"),
-            s(&c["workspacePath"]),
-            s(&c["filename"]),
-        );
-        assert_eq!(p.file_name().unwrap().to_string_lossy(), s(&c["file"]));
     }
 }
 
@@ -409,7 +400,7 @@ async fn digest_collision_is_refused_per_entry() {
 #[tokio::test]
 async fn readonly_core_returns_ids_but_leaves_disk_unchanged() {
     let t = TestCore::start_with(|r| {
-        r.on_startup(|_c| async { Err(agentbridge_core::CoreError::failed("복구 실패")) });
+        r.on_startup(|_c| async { Err(ergane_core::CoreError::failed("복구 실패")) });
     })
     .await;
     assert!(t.core.readonly_reason().is_some());
@@ -439,7 +430,7 @@ async fn readonly_core_returns_ids_but_leaves_disk_unchanged() {
     let e = c
         .request(
             "attachment.save",
-            json!({"workspaceId": "x-1", "name": "a", "dataBase64": ""}),
+            json!({"workspaceId": "x-1", "sessionId": U1, "name": "a", "dataBase64": ""}),
         )
         .await
         .unwrap_err();
@@ -491,39 +482,262 @@ async fn rename_and_attachment_save() {
     assert_eq!(kind(&e), "invalid");
 
     // "hello" = aGVsbG8=
+    add_sess(&t, &id, U1).await;
+    let dir = t.core.paths().attachments_dir().join(U1);
+    let save = |name: &str, data: &str| json!({"workspaceId": id, "sessionId": U1, "name": name, "dataBase64": data});
     let r = c
-        .request(
-            "attachment.save",
-            json!({"workspaceId": id, "name": "../../a b.png", "dataBase64": "aGVsbG8="}),
-        )
+        .request("attachment.save", save("../../a b.png", "aGVsbG8="))
         .await
         .unwrap();
     let p = PathBuf::from(s(&r["path"]));
-    assert_eq!(p.parent().unwrap(), t.core.paths().attachments_dir());
-    let digest = workspace_path_digest(&folder);
-    assert_eq!(
-        p.file_name().unwrap().to_string_lossy(),
-        format!("{digest}-a b.png")
-    );
+    assert_eq!(p, dir.join("a b.png"));
     assert_eq!(std::fs::read(&p).unwrap(), b"hello");
-    // 같은 이름은 같은 자리에 덮어쓴다.
+    // 같은 이름은 덮어쓰지 않고 확장자 앞에 수를 붙인다(spec/03 `attachments`).
     let r2 = c
-        .request(
-            "attachment.save",
-            json!({"workspaceId": id, "name": "a b.png", "dataBase64": "eA=="}),
-        )
+        .request("attachment.save", save("a b.png", "eA=="))
         .await
         .unwrap();
-    assert_eq!(r2["path"], r["path"]);
-    assert_eq!(std::fs::read(&p).unwrap(), b"x");
+    assert_eq!(PathBuf::from(s(&r2["path"])), dir.join("a b-1.png"));
+    assert_eq!(std::fs::read(&p).unwrap(), b"hello");
+    c.request("attachment.save", save("noext", ""))
+        .await
+        .unwrap();
+    let r3 = c
+        .request("attachment.save", save("noext", ""))
+        .await
+        .unwrap();
+    assert_eq!(PathBuf::from(s(&r3["path"])), dir.join("noext-1"));
     let e = c
         .request(
             "attachment.save",
-            json!({"workspaceId": "none-0000", "name": "a", "dataBase64": ""}),
+            json!({"workspaceId": "none-0000", "sessionId": U1, "name": "a", "dataBase64": ""}),
         )
         .await
         .unwrap_err();
     assert_eq!(kind(&e), "not-found");
+    // 그 워크스페이스의 세션이 아니면 거절한다: 다른 워크스페이스의 세션, 없는 세션.
+    let other = mkfolder("att-other");
+    let r = set(
+        &mut c,
+        &[&folder.to_string_lossy(), &other.to_string_lossy()],
+    )
+    .await
+    .unwrap();
+    let id2 = s(&r["workspaces"][1]["workspaceId"]).to_owned();
+    add_sess(&t, &id2, U2).await;
+    for sid in [U2, "33333333-3333-4333-8333-333333333333"] {
+        let e = c
+            .request(
+                "attachment.save",
+                json!({"workspaceId": id, "sessionId": sid, "name": "a", "dataBase64": ""}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(kind(&e), "invalid", "{sid}");
+    }
+}
+
+const U1: &str = "11111111-1111-4111-8111-111111111111";
+const U2: &str = "22222222-2222-4222-8222-222222222222";
+
+async fn add_sess(t: &TestCore, ws: &str, sid: &str) {
+    workspace_store::add_session(
+        &t.core,
+        ws,
+        SessionInit::new(sid, Harness::Claude, SessionKind::Cli),
+    )
+    .await
+    .unwrap();
+}
+
+// 잡는 결함: Finder에서 끌어 놓은 파일을 첨부로 복사할 때 내용이 어긋나거나 그 세션의 첨부 폴더에 두지 않거나,
+// 폴더 · 상대 경로를 받거나, 복사하던 임시 파일을 남긴다. 기대값 출처: spec/03 5.3절 첨부(attachment.import).
+#[tokio::test]
+async fn attachment_import_copies_a_file() {
+    let t = TestCore::start().await;
+    let folder = mkfolder("att-import");
+    let mut c = t.host().await;
+    let r = set(&mut c, &[&folder.to_string_lossy()]).await.unwrap();
+    let id = s(&r["workspaces"][0]["workspaceId"]).to_owned();
+    add_sess(&t, &id, U1).await;
+    let outside = mkfolder("att-import-src");
+    let src = outside.join("화면 캡처.png");
+    std::fs::write(&src, b"\x89PNG data").unwrap();
+    let r = c
+        .request(
+            "attachment.import",
+            json!({"workspaceId": id, "sessionId": U1, "path": src.to_string_lossy()}),
+        )
+        .await
+        .unwrap();
+    let p = PathBuf::from(s(&r["path"]));
+    let dir = t.core.paths().attachments_dir().join(U1);
+    assert_eq!(p, dir.join("화면 캡처.png"));
+    assert_eq!(std::fs::read(&p).unwrap(), b"\x89PNG data");
+    assert!(
+        std::fs::read_dir(&dir).unwrap().all(|e| !e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".import-")),
+        "임시 파일을 남기지 않는다"
+    );
+    for bad in [
+        outside.to_string_lossy().into_owned(),
+        "rel/a.png".to_owned(),
+    ] {
+        let e = c
+            .request(
+                "attachment.import",
+                json!({"workspaceId": id, "sessionId": U1, "path": bad}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(kind(&e), "invalid", "{bad}");
+    }
+}
+
+// 잡는 결함: 한 줄 상한을 넘는 파일을 조각으로 보낼 때 조각을 이어 붙이지 않거나(마지막 조각만 남음), 마지막 조각 전에
+// 제자리에 반쪽 파일을 두거나, 끝난 뒤 이어 붙이던 임시 파일을 남기거나, 폴더를 벗어나는 조각 id를 받는다.
+// 기대값 출처: spec/03 5.4절 첨부(조각 전송), 바이트는 손으로 쓴 base64.
+#[tokio::test]
+async fn attachment_upload_in_parts() {
+    let t = TestCore::start().await;
+    let folder = mkfolder("att-parts");
+    let mut c = t.host().await;
+    let r = set(&mut c, &[&folder.to_string_lossy()]).await.unwrap();
+    let id = s(&r["workspaces"][0]["workspaceId"]).to_owned();
+    add_sess(&t, &id, U1).await;
+    let dir = t.core.paths().attachments_dir();
+    let target = dir.join(U1).join("big.bin");
+    let mut last_path = String::new();
+    for (data, last) in [("aGVs", false), ("bG8g", false), ("d29ybGQ=", true)] {
+        assert!(!target.exists(), "마지막 조각 전에는 제자리에 없다");
+        let r = c
+            .request(
+                "attachment.save",
+                json!({"workspaceId": id, "sessionId": U1, "name": "big.bin", "dataBase64": data,
+                       "upload": {"id": "u1", "last": last}}),
+            )
+            .await
+            .unwrap();
+        last_path = s(&r["path"]).to_owned();
+    }
+    assert_eq!(PathBuf::from(last_path), target);
+    assert_eq!(std::fs::read(&target).unwrap(), b"hello world");
+    assert!(
+        !dir.join(".upload-u1").exists(),
+        "임시 파일을 남기지 않는다"
+    );
+    let e = c
+        .request(
+            "attachment.save",
+            json!({"workspaceId": id, "sessionId": U1, "name": "x", "dataBase64": "",
+                   "upload": {"id": "../u", "last": true}}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(kind(&e), "invalid");
+}
+
+// 잡는 결함: 첨부 목록이 한 워크스페이스의 첨부만 내거나, 워크스페이스를 섞어 최근 순으로 놓지 않거나, 파일의 워크스페이스를
+// 틀리게 적거나(세션 입력에 넣기가 그 워크스페이스를 열지 못한다), 쓰는 중인 조각 · 임시 파일을 내보낸다. 복사 뒤
+// `attachments.changed`가 나가지 않아 열린 라이브러리 화면이 그대로다. 기대값 출처: spec/03 5.3 · 5.5절.
+#[tokio::test]
+async fn attachment_list_is_all_workspaces_newest_first() {
+    let t = TestCore::start().await;
+    let (a, b) = (mkfolder("att-list-a"), mkfolder("att-list-b"));
+    let mut c = t.host().await;
+    let r = set(&mut c, &[&a.to_string_lossy(), &b.to_string_lossy()])
+        .await
+        .unwrap();
+    let (wa, wb) = (
+        s(&r["workspaces"][0]["workspaceId"]).to_owned(),
+        s(&r["workspaces"][1]["workspaceId"]).to_owned(),
+    );
+    add_sess(&t, &wa, U1).await;
+    add_sess(&t, &wb, U2).await;
+    let root = t.core.paths().attachments_dir();
+    let put = |sid: &str, name: &str, age_s: u64| {
+        let p = root.join(sid).join(name);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, b"x").unwrap();
+        let at = std::time::SystemTime::now() - std::time::Duration::from_secs(age_s);
+        std::fs::File::options()
+            .write(true)
+            .open(&p)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+        p
+    };
+    let old = put(U1, "old.png", 300);
+    let new = put(U1, "new.png", 10);
+    let other = put(U2, "other.png", 5);
+    put(U1, ".import-abc", 1);
+    std::fs::write(root.join(".upload-u9"), b"x").unwrap();
+    // 원본의 수정 시각이 옛것이어도 복사한 첨부의 시각은 붙인 시각이다(spec/03 5.3절).
+    let src = a.join("src.txt");
+    std::fs::write(&src, b"y").unwrap();
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    std::fs::File::options()
+        .write(true)
+        .open(&src)
+        .unwrap()
+        .set_modified(long_ago)
+        .unwrap();
+    c.request(
+        "attachment.import",
+        json!({"workspaceId": wa, "sessionId": U1, "path": src.to_string_lossy()}),
+    )
+    .await
+    .unwrap();
+    c.next_event_named("attachments.changed", std::time::Duration::from_secs(2))
+        .await
+        .expect("복사 뒤 알림");
+    let r = c.request("attachment.list", json!({})).await.unwrap();
+    let got: Vec<(&str, &str, &str)> = r["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (s(&f["path"]), s(&f["sessionId"]), s(&f["workspaceId"])))
+        .collect();
+    let copied = root.join(U1).join("src.txt");
+    let want = [
+        (&copied, U1, &wa),
+        (&other, U2, &wb),
+        (&new, U1, &wa),
+        (&old, U1, &wa),
+    ]
+    .map(|(p, sid, ws)| (p.to_str().unwrap(), sid, ws.as_str()));
+    assert_eq!(got, want);
+}
+
+// 잡는 결함: 첨부 삭제가 첨부 폴더 밖 파일을 휴지통으로 보낸다. 기대값 출처: spec/03 5.3절 첨부(`attachment.delete`).
+// 성공 경우는 실제 휴지통을 쓰게 되므로 개발 앱에서 본다.
+#[tokio::test]
+async fn attachment_delete_refuses_outside_files() {
+    let t = TestCore::start().await;
+    let mut c = t.host().await;
+    let root = t.core.paths().attachments_dir();
+    let outside = mkfolder("att-del-outside");
+    let keep = outside.join("keep.txt");
+    std::fs::write(&keep, b"k").unwrap();
+    std::fs::create_dir_all(root.join(U1)).unwrap();
+    std::os::unix::fs::symlink(&keep, root.join(U1).join("link.txt")).unwrap();
+    for bad in [
+        root.join(U1)
+            .join("../../")
+            .join(keep.strip_prefix("/").unwrap()),
+        root.join(U1).join("link.txt"),
+    ] {
+        let e = c
+            .request("attachment.delete", json!({"path": bad.to_string_lossy()}))
+            .await
+            .unwrap_err();
+        assert_eq!(kind(&e), "invalid", "{bad:?}");
+    }
+    assert!(keep.exists() && root.join(U1).join("link.txt").is_symlink());
 }
 
 // 잡는 결함: 세션 명부 구현이 없는 세션도 있다고 하거나, 다른 줄 안에서 부른 쓰기가 줄 순서 위반으로 막힌다.
@@ -605,20 +819,20 @@ async fn startup_copies_legacy_global_once() {
         .join("global/profiles/default");
     std::fs::create_dir_all(&legacy).unwrap();
     std::fs::write(legacy.join("index.md"), "옛").unwrap();
-    let core = agentbridge_core::Core::start_in_process(home.path(), false)
+    let core = ergane_core::Core::start_in_process(home.path(), false)
         .await
         .unwrap();
     let target = core.paths().profile_index();
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "옛");
-    core.shutdown(agentbridge_core::protocol::CloseReason::Idle)
+    core.shutdown(ergane_core::protocol::CloseReason::Idle)
         .await;
     core.wait_stopped().await;
     std::fs::write(&target, "새").unwrap();
-    let core = agentbridge_core::Core::start_in_process(home.path(), false)
+    let core = ergane_core::Core::start_in_process(home.path(), false)
         .await
         .unwrap();
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "새");
-    core.shutdown(agentbridge_core::protocol::CloseReason::Idle)
+    core.shutdown(ergane_core::protocol::CloseReason::Idle)
         .await;
     core.wait_stopped().await;
 }
@@ -652,7 +866,7 @@ async fn startup_backfills_missing_folder_marks_only() {
     std::fs::create_dir_all(paths.workspace_dir(gone)).unwrap();
     write_workspace(&paths, gone, &new_doc(gone, "/nonexistent-zz/gone", now)).unwrap();
 
-    let core = agentbridge_core::Core::start_in_process(home.path(), false)
+    let core = ergane_core::Core::start_in_process(home.path(), false)
         .await
         .unwrap();
     let filled = read_workspace(core.paths(), &id, "x").unwrap();
@@ -673,7 +887,7 @@ async fn startup_backfills_missing_folder_marks_only() {
             .folder_mark()
             .is_none()
     );
-    core.shutdown(agentbridge_core::protocol::CloseReason::Idle)
+    core.shutdown(ergane_core::protocol::CloseReason::Idle)
         .await;
     core.wait_stopped().await;
 }
@@ -798,5 +1012,106 @@ async fn takeover_failure_before_the_move_creates_a_new_workspace() {
             .workspace_path(),
         Some("/nonexistent-zz/old-place"),
         "옛 기록은 그대로다"
+    );
+}
+
+// 잡는 결함: 목록이 화면이 연 워크스페이스만 주거나 지운 것을 남긴다. 프로젝트 삭제가 세션(서브 포함)이나 워크스페이스 폴더를
+// 남기거나 사용자 폴더를 건드린다. 다른 화면이 연
+// 워크스페이스를 지워 그 화면이 지운 폴더를 다시 쓴다. 지운 뒤 같은 폴더를 다시 열 때 최초 초기화가 돌지 않는다.
+#[tokio::test]
+async fn workspace_list_and_delete_cover_every_stored_workspace() {
+    let inits = Arc::new(AtomicUsize::new(0));
+    let i2 = inits.clone();
+    let t = TestCore::start_with(move |r| {
+        r.on_workspace_registered(move |_c, _w| {
+            let i = i2.clone();
+            async move {
+                i.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }
+        });
+    })
+    .await;
+    let folder = mkfolder("지울 폴더");
+    let f = folder.to_string_lossy().into_owned();
+    let mut a = t.host().await;
+    let mut b = t.host().await;
+    let id = s(&set(&mut a, &[&f]).await.unwrap()["workspaces"][0]["workspaceId"]).to_owned();
+    set(&mut b, &[&f]).await.unwrap();
+    let (u1, u2, u3) = (
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+        "33333333-3333-4333-8333-333333333333",
+    );
+    let mut child = SessionInit::new(u2, Harness::Claude, SessionKind::Shell);
+    child.parent_session_id = Some(u1.into());
+    for init in [
+        SessionInit::new(u1, Harness::Claude, SessionKind::Shell),
+        child,
+        SessionInit::new(u3, Harness::Codex, SessionKind::Shell),
+    ] {
+        workspace_store::add_session(&t.core, &id, init)
+            .await
+            .unwrap();
+    }
+    let req = json!({ "workspaceId": id });
+    let listed = |r: Value| {
+        r["workspaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| s(&w["workspaceId"]).to_owned())
+            .collect::<Vec<_>>()
+    };
+    // 목록(workspace.list)은 화면이 열었든 안 열었든 저장소의 워크스페이스를 모두 준다.
+    set(&mut a, &[]).await.unwrap();
+    assert_eq!(
+        listed(a.request("workspace.list", json!({})).await.unwrap()),
+        std::slice::from_ref(&id)
+    );
+    set(&mut a, &[&f]).await.unwrap();
+
+    let e = a
+        .request("workspace.delete", req.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(kind(&e), "busy", "다른 화면이 열고 있으면 거절");
+    assert_eq!(
+        workspace_store::list_sessions(t.core.paths(), &id)
+            .unwrap()
+            .len(),
+        3
+    );
+
+    let item = r#"{"kind":"text","title":"t","text":"x"}"#;
+    let item = monitor::parse_item("k", item, "2026-01-02T03:04:05.000Z").unwrap();
+    monitor::set_item(&t.core, &id, item).await.unwrap();
+    set(&mut b, &[]).await.unwrap();
+    a.request("workspace.delete", req.clone()).await.unwrap();
+    assert!(
+        !t.core.paths().workspace_dir(&id).exists(),
+        "워크스페이스 폴더가 지워진다"
+    );
+    assert!(folder.is_dir(), "사용자 폴더는 그대로");
+    let e = a.request("workspace.delete", req).await.unwrap_err();
+    assert_eq!(kind(&e), "not-found");
+    assert!(listed(a.request("workspace.list", json!({})).await.unwrap()).is_empty());
+
+    assert_eq!(inits.load(Ordering::SeqCst), 1);
+    let again = set(&mut a, &[&f]).await.unwrap();
+    assert_eq!(again["workspaces"][0]["workspaceId"], id.as_str());
+    assert!(
+        monitor::list_items(&t.core, &id).await.unwrap().is_empty(),
+        "지운 프로젝트의 모니터 항목이 되살아나지 않는다"
+    );
+    assert!(
+        workspace_store::list_sessions(t.core.paths(), &id)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        inits.load(Ordering::SeqCst),
+        2,
+        "다시 열면 최초 초기화가 다시 돈다"
     );
 }

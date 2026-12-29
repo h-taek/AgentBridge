@@ -45,7 +45,7 @@ pub enum WriteRequest {
     },
 }
 
-/// 부른 세션: CLI 연결의 `AGENTBRIDGE_WS_DIR`·`AGENTBRIDGE_WS_SESSION`.
+/// 부른 세션: CLI 연결의 `ERGANE_WS_DIR`·`ERGANE_WS_SESSION`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WriteCaller {
     pub workspace_dir: PathBuf,

@@ -18,7 +18,7 @@ import type {
   SessionCreateResult,
   SessionOpenParams,
   SessionOpenResult,
-} from '@agentbridge/ui/protocol';
+} from '@ergane/ui/protocol';
 import type { ConnectedInfo, ConnectionId, CoreClient, Disposable, EventMethod, EventParams } from './coreClient';
 
 type Call<M extends MethodName> = (params: RequestParams<M>) => Promise<RequestResult<M>>;
@@ -31,6 +31,8 @@ interface SnapshotOptions<R> {
 export interface CoreApi {
   /** 이 창의 첫 폴더(host.workspaces.set 답). 폴더가 없거나 아직 붙지 않았으면 undefined. */
   workspace(): HostWorkspace | undefined;
+  /** '폴더 없음' 워크스페이스 폴더(core가 hello로 알려 준 값, spec/02 2.9절). 아직 붙지 않았으면 undefined. */
+  scratchpadPath(): string | undefined;
   /** 붙을 때마다. 다시 붙었으면(reconnect) 화면은 목록·보드·맥락을 새로 받고 열린 세션 탭을 session.open으로 다시 연다(spec/03 2.3절). */
   onConnected(handler: (info: ConnectedInfo) => void): Disposable;
   /**
@@ -44,6 +46,7 @@ export interface CoreApi {
   on<M extends EventMethod>(method: M, handler: (params: EventParams<M>) => void): Disposable;
 
   host: { focus: Call<'host.focus'> };
+  whatsNew: { take: Call<'whatsNew.take'> };
   session: {
     create(params: SessionCreateParams, opts?: SnapshotOptions<SessionCreateResult>): Promise<SessionCreateResult>;
     open(params: SessionOpenParams, opts?: SnapshotOptions<SessionOpenResult>): Promise<SessionOpenResult>;
@@ -54,6 +57,7 @@ export interface CoreApi {
     sendPrompt: Call<'session.sendPrompt'>;
     closePlan: Call<'session.closePlan'>;
     rename: Call<'session.rename'>;
+    setPinned: Call<'session.setPinned'>;
     delete: Call<'session.delete'>;
     list: Call<'session.list'>;
   };
@@ -96,6 +100,7 @@ export function createCoreApi(client: CoreClient): CoreApi {
 
   return {
     workspace: () => client.workspaces()[0],
+    scratchpadPath: () => client.scratchpadPath(),
     onConnected: (handler) => client.onConnected(handler),
     onDisconnected: (handler) => client.onDisconnected(handler),
     currentConnection: () => client.currentConnection(),
@@ -108,6 +113,7 @@ export function createCoreApi(client: CoreClient): CoreApi {
     },
 
     host: { focus: call('host.focus') },
+    whatsNew: { take: call('whatsNew.take') },
     session: {
       create: (params, opts) =>
         client.request('session.create', params, {
@@ -143,6 +149,7 @@ export function createCoreApi(client: CoreClient): CoreApi {
       sendPrompt: call('session.sendPrompt'),
       closePlan: call('session.closePlan'),
       rename: call('session.rename'),
+      setPinned: call('session.setPinned'),
       delete: call('session.delete'),
       list: call('session.list'),
     },

@@ -1,7 +1,7 @@
 // 가짜 화면으로 core 하나를 끝까지 돌려 본다 — 실제 하니스 세션 하나로 한 턴 → 턴 기록 → 수동 요약 →
 // CLI context·turns → 세션 삭제.
 // 사용: node scripts/probe-core-host.mjs <core.sock> <core 버전> <워크스페이스 폴더> [하니스] [프롬프트]
-//   CLI 단계는 PROBE_CLI=<agentbridge 실행 파일>과 PROBE_HOME=<core를 띄운 HOME>이 있을 때만 돈다.
+//   CLI 단계는 PROBE_CLI=<ergane 실행 파일>과 PROBE_HOME=<core를 띄운 HOME>이 있을 때만 돈다.
 //   PROBE_KEEP=1이면 세션을 지우지 않는다. PROBE_HOLD=<초>면 끝내기 전에 세션을 그만큼 띄워 둔다.
 import net from 'node:net';
 import { execFileSync } from 'node:child_process';
@@ -133,8 +133,8 @@ async function main() {
     const env = {
       HOME: process.env.PROBE_HOME,
       PATH: '/usr/bin:/bin',
-      AGENTBRIDGE_WS_DIR: `${process.env.PROBE_HOME}/agentbridge/dev/workspaces/${ws}`,
-      AGENTBRIDGE_WS_SESSION: sessionId,
+      ERGANE_WS_DIR: `${process.env.PROBE_HOME}/ergane/dev/workspaces/${ws}`,
+      ERGANE_WS_SESSION: sessionId,
     };
     for (const args of [['context'], ['turns', '--last', '2']]) {
       step(`CLI ${args.join(' ')}`);

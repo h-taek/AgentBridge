@@ -33,7 +33,7 @@ fn strip_at(line: &str) -> Value {
 fn exception(scene: &str, argv: &[String]) -> Option<fn(&str) -> bool> {
     match (scene, argv.join(" ").as_str()) {
         // 값이 없는 `--last`는 정수 오류가 아니라 '값이 없다'(spec/02 4.1절).
-        (_, "turns --last") => Some(|out| out == "agentbridge: --last에 값이 없다\n"),
+        (_, "turns --last") => Some(|out| out == "ergane: --last에 값이 없다\n"),
         // 요약이 없고 스냅샷만 있으면 스냅샷의 요약을 보인다(spec/03 5.3절 irSource 'snapshot').
         ("snapshot-only", "context") => Some(|out| {
             out.starts_with("## 작업 상태 (압축된 맥락)\n\n2026-01-01T00:05:00.000Z까지의 대화를 압축한 상태다. 그 뒤 쌓인 턴은 없다.\n\n### Intent\ngoal: (unset)\n")

@@ -2,7 +2,7 @@
 //! 이것 하나다. 순서가 고정이다: PTY 끝내기 → (worktree가 있으면) 마감 커밋 → worktree 폴더 → 브랜치 → 기록 → 영수증.
 //!
 //! 중간에 실패하면 되돌리지 않고 멈춘 단계와 남은 단계를 영수증에 적는다. 같은 정리를 다시 부르면 남은 단계부터 이어간다:
-//! 격리 여부는 worktree 폴더, `agentbridge/<이름>` 브랜치, 정리 진행 기록 가운데 하나라도 남아 있는가로 본다. 진행 기록은
+//! 격리 여부는 worktree 폴더, `ergane/<이름>` 브랜치, 정리 진행 기록 가운데 하나라도 남아 있는가로 본다. 진행 기록은
 //! worktree 폴더를 지우기 전에 영수증 재료(변경 요약·되살리기 SHA·마감 커밋 여부)를 담아 쓴다 — 폴더와 브랜치를 지운 뒤
 //! 멈췄거나 core가 죽어도 다시 부른 정리가 같은 되살리기 SHA를 내고, 저장소를 못 읽으면 브랜치를 확인할 때까지 멈춘다.
 //! 진행 기록은 `run`이 지우지 않는다. 부르는 쪽이 영수증을 core 로그에 남긴 뒤 `finish_progress`로 지운다 — 기록에 정리
@@ -218,7 +218,7 @@ pub async fn run(t: Target<'_>, hooks: Hooks<'_>) -> Receipt {
                 r.recovery_sha = Some(s.head);
                 if s.dirty
                     && let Some(sha) =
-                        git::commit_all(t.tree, &format!("agentbridge: {} 마감", t.name)).await?
+                        git::commit_all(t.tree, &format!("ergane: {} 마감", t.name)).await?
                 {
                     r.recovery_sha = Some(sha);
                     r.sealed = true;
@@ -535,7 +535,7 @@ mod tests {
                 "add",
                 "-f",
                 other.to_str().unwrap(),
-                "agentbridge/t1",
+                "ergane/t1",
             ],
         );
         let recorded = std::sync::atomic::AtomicBool::new(false);
@@ -652,7 +652,7 @@ mod tests {
                 "add",
                 "-f",
                 other.to_str().unwrap(),
-                "agentbridge/t1",
+                "ergane/t1",
             ],
         );
         let progress = d.path().join("sessions/s1.cleanup.json");
@@ -688,7 +688,7 @@ mod tests {
         assert!(r.ok && r.isolated && r.sealed, "{r:?}");
         assert_eq!(r.recovery_sha, first.recovery_sha);
         assert_eq!(r.changed_files, Some(1));
-        assert!(!branches_contain(&repo, "agentbridge/t1"));
+        assert!(!branches_contain(&repo, "ergane/t1"));
         // 정리가 끝나도 `run`은 진행 기록을 지우지 않는다 — 부르는 쪽이 영수증을 로그에 남긴 뒤 `finish_progress`로 지운다.
         assert!(progress.exists());
         finish_progress(&progress, &r);
@@ -742,14 +742,14 @@ mod tests {
     }
 
     // 잡는 결함: worktree 폴더가 없고 원본의 `.git`을 권한 오류로 못 읽을 때 '없음'으로 보아 격리 아님으로 정리 표시를 하고
-    // 남은 `agentbridge/<이름>` 브랜치를 놓친다.
+    // 남은 `ergane/<이름>` 브랜치를 놓친다.
     // 기대값 출처: F1-1 지시 '부재가 확인된 경우(NotFound)만 건너뛴다'.
     #[tokio::test]
     async fn unreadable_repo_stops_cleanup() {
         use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
         let (repo, tree) = repo_with_tree(d.path());
-        sh(&repo, &["branch", "agentbridge/t1"]);
+        sh(&repo, &["branch", "ergane/t1"]);
         std::fs::set_permissions(&repo, std::fs::Permissions::from_mode(0o600)).unwrap();
         let recorded = std::sync::atomic::AtomicBool::new(false);
         let r = run(
@@ -767,6 +767,6 @@ mod tests {
             !r.ok && !recorded.load(std::sync::atomic::Ordering::SeqCst),
             "{r:?}"
         );
-        assert!(branches_contain(&repo, "agentbridge/t1"));
+        assert!(branches_contain(&repo, "ergane/t1"));
     }
 }

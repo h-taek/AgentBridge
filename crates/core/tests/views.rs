@@ -3,11 +3,13 @@
 mod common;
 mod fake_harness;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use agentbridge_core::contracts::{NewSession, PtyHandle};
-use agentbridge_core::types::SessionKind;
 use base64::Engine;
+use ergane_core::contracts::{NewSession, PtyHandle};
+use ergane_core::types::SessionKind;
 use fake_harness::{Rig, until};
 use serde_json::{Value, json};
 
@@ -113,7 +115,7 @@ async fn close_plan_late_attach_and_reserved_viewer_keep_session() {
             NewSession {
                 workspace_id: ws.clone(),
                 kind: SessionKind::Cli,
-                harness: Some(agentbridge_core::harness::Harness::Codex),
+                harness: Some(ergane_core::harness::Harness::Codex),
                 model: None,
                 effort: None,
                 title: Some("서브".into()),
@@ -123,6 +125,8 @@ async fn close_plan_late_attach_and_reserved_viewer_keep_session() {
                 isolated: false,
                 parent_session_id: Some(parent),
                 agent_name: Some("n".into()),
+                agent_role: None,
+                launch_args: vec![],
                 size: None,
                 open_tab_hosts: vec![b.host_id.clone().unwrap()],
             },
@@ -152,7 +156,8 @@ async fn close_plan_late_attach_and_reserved_viewer_keep_session() {
 }
 
 // 잡는 결함: 크기 주인이 입력·초점을 따라가지 않거나, 주인 아닌 화면의 resize가 PTY를 바꾸거나, 주인이 떠난 뒤 남은 화면
-// 크기로 돌아가지 않는다. 겹친 크기 요청 중 마지막 것이 이기지 않는다.
+// 크기로 돌아가지 않는다. 겹친 크기 요청 중 마지막 것이 이기지 않는다. 주인 아닌 화면이 크기를 바꿔 달라고 했을 때 지금
+// 크기를 돌려받지 못해, 자기 창 크기로 먼저 그린 채 남는다(spec/03 7.3절).
 #[tokio::test(flavor = "multi_thread")]
 async fn size_owner_follows_input_focus_and_hands_over() {
     let rig = Rig::start().await;
@@ -173,6 +178,14 @@ async fn size_owner_follows_input_focus_and_hands_over() {
     .await
     .unwrap();
     assert_eq!(h.fake().size(), (100, 30), "주인 아닌 화면의 resize");
+    let ev = b
+        .next_event_named("session.size", Duration::from_secs(2))
+        .await
+        .expect("바꾸지 않은 크기 요청에도 지금 크기를 알린다");
+    assert_eq!(
+        (ev["params"]["cols"].clone(), ev["params"]["rows"].clone()),
+        (json!(100), json!(30))
+    );
     b.request(
         "session.input",
         json!({ "sessionId": sid, "dataBase64": B64.encode("x") }),
@@ -221,7 +234,7 @@ async fn sub_session(rig: &Rig, ws: &str, open_tab_hosts: Vec<String>) -> String
             NewSession {
                 workspace_id: ws.to_owned(),
                 kind: SessionKind::Cli,
-                harness: Some(agentbridge_core::harness::Harness::Claude),
+                harness: Some(ergane_core::harness::Harness::Claude),
                 model: None,
                 effort: None,
                 title: None,
@@ -231,6 +244,8 @@ async fn sub_session(rig: &Rig, ws: &str, open_tab_hosts: Vec<String>) -> String
                 isolated: false,
                 parent_session_id: None,
                 agent_name: None,
+                agent_role: None,
+                launch_args: vec![],
                 size: None,
                 open_tab_hosts,
             },
@@ -259,25 +274,40 @@ async fn slow_host_overflow_resyncs_only_it() {
     open(&mut b, &sid, 100, 30).await;
     let h = rig.pty.last();
     const N: u64 = 100;
+    // B가 받은 마지막 `seq`. 보내는 쪽이 B보다 이만큼 이상 앞서가지 않게 해(시간이 아니라 B의 진행으로 속도를 맞춘다),
+    // CPU가 바쁜 기계에서 B의 읽기가 늦어져 B까지 넘치는 일이 없게 한다. 앞서가는 양(32개 × 약 87KB)은 넘침 한도(4MiB)보다 작다.
+    const AHEAD: u64 = 32;
+    let received = Arc::new(AtomicU64::new(0));
     let sid_b = sid.clone();
     // B는 계속 읽는다.
+    let progress = Arc::clone(&received);
     let reader = tokio::spawn(async move {
         let mut got = vec![];
         while got.last() != Some(&N) {
             let ev = b
-                .next_event(Duration::from_secs(10))
+                .next_event(Duration::from_secs(30))
                 .await
                 .expect("B 출력이 멈췄다");
             assert_ne!(ev["method"], "session.resync", "B는 넘치지 않았다");
             got.extend(outputs(&[ev], &sid_b));
+            if let Some(last) = got.last() {
+                progress.store(*last, Ordering::SeqCst);
+            }
         }
         got
     });
     // A는 읽지 않는다. 64KiB씩 N개(약 6.4MiB, base64로 더 크다).
     let chunk = vec![b'a'; 64 * 1024];
-    for _ in 0..N {
+    for i in 1..=N {
+        let started = std::time::Instant::now();
+        while i > received.load(Ordering::SeqCst) + AHEAD {
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "B가 따라오지 않는다"
+            );
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
         h.fake().emit(&chunk);
-        tokio::time::sleep(Duration::from_millis(3)).await;
     }
     assert_eq!(
         reader.await.unwrap(),
@@ -443,4 +473,106 @@ async fn output_pump_retries_subscription() {
             break;
         }
     }
+}
+
+// 잡는 결함: 다른 기기의 화면이 탭을 닫거나 끊기면 이 기기의 세션이 끝난다. 거꾸로 이 기기가 마지막 탭을 닫아도 다른 기기가
+// 보고 있다는 이유로 세션이 남거나, 닫기 확인이 그 화면을 '다른 화면'으로 센다.
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_viewer_neither_ends_nor_keeps_a_session() {
+    let rig = Rig::start().await;
+    let (mut main, _) = rig.host(true).await;
+    let mut laptop = rig.remote_host("laptop").await;
+    let (sid, _) = rig.create(&mut main, "claude", json!({})).await;
+    let h = rig.pty.last();
+    open(&mut laptop, &sid, 100, 30).await;
+    let r = laptop
+        .request("session.detach", json!({ "sessionId": sid }))
+        .await
+        .unwrap();
+    assert_eq!(r["ended"], false);
+    open(&mut laptop, &sid, 100, 30).await;
+    // 같은 앱이 다시 붙으면 옛 연결은 닫힌다(끊김).
+    let mut again = rig.remote_host("laptop").await;
+    until("옛 연결이 떠남", || {
+        rig.core.hosts().iter().filter(|h| h.remote).count() == 1
+    })
+    .await;
+    open(&mut again, &sid, 100, 30).await;
+    assert!(!h.fake().was_terminated());
+
+    let p = main
+        .request("session.closePlan", json!({ "sessionId": sid }))
+        .await
+        .unwrap();
+    assert_eq!(p["otherViewers"], 0);
+    let r = main
+        .request("session.detach", json!({ "sessionId": sid }))
+        .await
+        .unwrap();
+    assert_eq!(r["ended"], true);
+    let ev = again
+        .next_event_named("session.exit", Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert_eq!(ev["params"]["sessionId"], sid);
+    // 다시 붙는 화면이 이 기기에서 닫은 세션을 되살리지 않는다.
+    let p = json!({ "sessionId": sid, "cols": 80, "rows": 24, "resume": false });
+    let r = again.request("session.open", p).await.unwrap();
+    assert_eq!(r["running"], false);
+    assert_eq!(rig.pty.plans().len(), 1);
+}
+
+// 잡는 결함: 다른 기기의 화면이 끝내라고 해도 이 기기의 탭이 보고 있다는 이유로 세션이 남거나, 끝난 화면이 이 기기에 탭으로 남는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_viewer_can_end_a_session_and_its_tab_here() {
+    let rig = Rig::start().await;
+    let (mut main, _) = rig.host(true).await;
+    let mut laptop = rig.remote_host("laptop").await;
+    let (sid, _) = rig.create(&mut main, "claude", json!({})).await;
+    let h = rig.pty.last();
+    open(&mut laptop, &sid, 100, 30).await;
+    laptop
+        .request("session.end", json!({ "sessionId": sid }))
+        .await
+        .unwrap();
+    assert!(h.fake().was_terminated());
+    let ev = main
+        .next_event_named("session.closeTab", Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert_eq!(ev["params"]["sessionId"], sid);
+}
+
+// 잡는 결함: 다른 기기에서 띄운 세션이 이 기기에 탭 없이 돌아 끝낼 곳이 없다. 데스크톱 앱이 없는데도 띄워 바로 끝나거나 떠돈다.
+#[tokio::test(flavor = "multi_thread")]
+async fn session_started_remotely_opens_a_tab_on_this_desktop() {
+    let rig = Rig::start().await;
+    let (_vscode, ws) = rig.host(true).await;
+    let mut laptop = rig.remote_host("laptop").await;
+    let params = json!({ "workspacePath": rig.workspace_json(&ws)["workspacePath"], "kind": "cli", "harness": "claude", "cols": 80, "rows": 24 });
+    let e = laptop
+        .request("session.create", params.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(common::kind(&e), "failed");
+    assert_eq!(rig.pty.plans().len(), 0, "띄우지 않는다");
+
+    let (mut desktop, _) = rig.host_app("desktop", false).await;
+    let sid = laptop.request("session.create", params).await.unwrap()["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let ev = desktop
+        .next_event_named("session.openTab", Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert_eq!(ev["params"]["sessionId"], sid);
+    // 데스크톱이 아직 붙기 전에 노트북이 떠나도 돈다. 데스크톱이 닫으면 끝난다.
+    drop(laptop);
+    open(&mut desktop, &sid, 80, 24).await;
+    let r = desktop
+        .request("session.detach", json!({ "sessionId": sid }))
+        .await
+        .unwrap();
+    assert_eq!(r["ended"], true);
 }

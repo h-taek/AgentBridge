@@ -3,4 +3,16 @@ import type { App } from "./App";
 import type { ClientKind } from "./ClientKind";
 import type { HelloSession } from "./HelloSession";
 
-export type HelloParams = { client: ClientKind, app?: App, version: string, protocol: number, session?: HelloSession, };
+export type HelloParams = { client: ClientKind, app?: App, version: string, protocol: number,
+/**
+ * 화면의 제품 버전(익스텐션 · 데스크톱 버전, spec/03 5.2절). `host` 연결만 싣는다.
+ */
+appVersion?: string,
+/**
+ * 다른 기기에서 SSH로 붙은 화면(spec/03 5.2 · 7.4절). `host` 연결만 싣는다.
+ */
+remote?: boolean,
+/**
+ * 그 앱의 고정 id. 같은 id로 다시 붙으면 옛 연결을 닫는다. `remote`인 연결만 싣는다.
+ */
+clientId?: string, session?: HelloSession, };

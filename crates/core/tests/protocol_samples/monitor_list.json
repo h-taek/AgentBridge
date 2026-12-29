@@ -22,11 +22,16 @@
                   1.0,
                   2.5
                 ]
-              ]
+              ],
+              "color": "#4fc1ff"
             }
           ],
           "yLabel": "%",
-          "updatedAt": "2026-12-16T00:00:00.000Z"
+          "updatedAt": "2026-12-16T00:00:00.000Z",
+          "watch": {
+            "cmd": "uptime-json",
+            "every": 2
+          }
         },
         {
           "key": "dl",
@@ -48,8 +53,23 @@
     ],
     [
       "items",
+      "0",
+      "error"
+    ],
+    [
+      "items",
       "1",
       "label"
+    ],
+    [
+      "items",
+      "1",
+      "color"
+    ],
+    [
+      "items",
+      "1",
+      "watch"
     ]
   ],
   "nulls": []

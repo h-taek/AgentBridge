@@ -2,12 +2,12 @@ import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
 import * as path from 'path';
 import * as fs from 'fs';
-import type { PickedElement } from '@agentbridge/ui/payload';
+import type { PickedElement } from '@ergane/ui/payload';
 import type { CoreApi } from '../core/coreApi';
 import { assetRootUri } from '../core/assetRoot';
 import * as output from '../log/output';
 import { candidateSessions, docRelativePath, toViewerSessions, type ViewerSession } from './viewerSessions';
-import { navStep, navCan, zoomStep, parseZoom } from '@agentbridge/ui/viewerNav';
+import { navStep, navCan, zoomStep, parseZoom } from '@ergane/ui/viewerNav';
 
 // HTML 뷰어 (0.7.0 spec 3.1·3.4). 에이전트가 만든 로컬 HTML을 앱 안에서 보고, 요소를 짚어
 // 고른 세션에 되돌려준다.
@@ -101,11 +101,13 @@ export interface ViewerAssets {
   claude: string;
   codex: string;
   agy: string;
+  opencode: string;
+  hermes: string;
   brand: string;
 }
 
 export class HtmlViewerProvider implements vscode.CustomReadonlyEditorProvider, vscode.Disposable {
-  static readonly viewType = 'agentbridge.htmlViewer';
+  static readonly viewType = 'ergane.htmlViewer';
 
   // 패널 하나에 뷰어 하나. VS Code가 같은 패널로 resolve를 다시 부르면(탭 이동·복원) 뷰어가
   // 둘이 되고, 메시지 수신기도 둘이 되어 보낸 것이 두 번 간다.
@@ -232,7 +234,7 @@ class Viewer {
     this.post({ t: 'ack' });
     output.log(`viewer: origin=${origin} uri=${this.uri.fsPath}`);
     if (!origin || origin === 'null') {
-      this.setState('serverError', vscode.l10n.t('Could not read the webview origin.'));
+      this.setState('serverError', vscode.l10n.t('Couldn’t determine the webview origin.'));
       return;
     }
 
@@ -245,7 +247,7 @@ class Viewer {
     if (!target) {
       this.setState(
         'serverError',
-        vscode.l10n.t('The viewer serves files inside the workspace folder only.'),
+        vscode.l10n.t('Only files inside the project folder can be opened.'),
       );
       return;
     }
@@ -258,7 +260,7 @@ class Viewer {
     } catch (err) {
       // 화면에는 한 줄만 띄우고 원인은 출력 채널에 남긴다.
       output.error(`viewer: 뷰어 열기 실패 — ${String(err)}`);
-      this.setState('serverError', vscode.l10n.t('Failed to start viewer server'));
+      this.setState('serverError', vscode.l10n.t('Couldn’t start the viewer server.'));
       return;
     }
     if (this.disposed) {
@@ -324,7 +326,9 @@ class Viewer {
       claude: uri('media', 'logos', 'claude.svg'),
       codex: uri('media', 'logos', 'codex.svg'),
       agy: uri('media', 'logos', 'agy.svg'),
-      brand: uri('media', light ? 'icon-light.svg' : 'icon-dark.svg'),
+      opencode: uri('media', 'logos', 'opencode.svg'),
+      hermes: uri('media', 'logos', 'hermes.svg'),
+      brand: uri('media', light ? 'mark-light.svg' : 'mark-dark.svg'),
     };
   }
 
@@ -361,6 +365,12 @@ class Viewer {
       }
       case 'pickerClosed':
         this.stopPick();
+        return;
+      case 'blocked':
+        // 보는 페이지의 링크·양식이 이 뷰어 서버 밖으로 가려 해서 짚기 스크립트가 막았다. 말없이 막으면 눌러도 아무 일이 없는 것으로 보인다.
+        void vscode.window.showWarningMessage(
+          vscode.l10n.t('Blocked navigation outside the viewer: {0}', String(msg.url ?? '').slice(0, 120)),
+        );
         return;
       case 'send':
         await this.send(msg);
@@ -457,7 +467,7 @@ class Viewer {
     }
     const session = this.sessions.find((s) => s.sessionId === sessionId);
     if (!session || !session.alive) {
-      this.post({ t: 'sent', req, ok: false, error: vscode.l10n.t('Session is not running') });
+      this.post({ t: 'sent', req, ok: false, error: vscode.l10n.t('The session isn’t running.') });
       return;
     }
     // 문서 경로는 고른 세션의 작업 디렉터리 기준이다. 세션마다 답이 다를 수 있어 고른 뒤에 센다.
@@ -473,7 +483,7 @@ class Viewer {
     this.post(
       ok
         ? { t: 'sent', req, ok: true }
-        : { t: 'sent', req, ok: false, error: vscode.l10n.t('Could not send to that session') },
+        : { t: 'sent', req, ok: false, error: vscode.l10n.t('Couldn’t send to the session.') },
     );
   }
 
@@ -519,9 +529,9 @@ export function buildViewerHtml(
   const text = {
     agent: vscode.l10n.t('Agent mode'),
     noSession: vscode.l10n.t('No running sessions'),
-    noSessionHere: vscode.l10n.t('No running sessions in current folder'),
-    pick: vscode.l10n.t('Select session'),
-    note: vscode.l10n.t('Describe changes'),
+    noSessionHere: vscode.l10n.t('No running sessions in this folder'),
+    pick: vscode.l10n.t('Select a session'),
+    note: vscode.l10n.t('Describe the change'),
     info: vscode.l10n.t('Element info'),
     send: vscode.l10n.t('Send'),
     fresh: vscode.l10n.t('New version available'),
@@ -531,13 +541,14 @@ export function buildViewerHtml(
     close: vscode.l10n.t('Close'),
     line: vscode.l10n.t('Line'),
     ancestor: vscode.l10n.t('(ancestor)'),
-    noBridge: vscode.l10n.t('The viewer could not reach the extension.'),
+    noBridge: vscode.l10n.t('Couldn’t connect the viewer to the extension.'),
     back: vscode.l10n.t('Back'),
     fwd: vscode.l10n.t('Forward'),
     reload: vscode.l10n.t('Reload'),
     zoomOut: vscode.l10n.t('Zoom out'),
     zoomIn: vscode.l10n.t('Zoom in'),
-    zoom: vscode.l10n.t('Zoom: click to enter'),
+    zoom: vscode.l10n.t('Enter zoom level'),
+    preview: vscode.l10n.t('Preview'),
   };
   return /*html*/ `<!DOCTYPE html>
 <html lang="en">
@@ -701,11 +712,11 @@ export function buildViewerHtml(
 </head>
 <body>
 <div id="stage">
-  ${port ? `<iframe id="frame" src="${src}" title="preview"></iframe>` : ''}
+  ${port ? `<iframe id="frame" src="${src}" title="${escapeHtml(text.preview)}"></iframe>` : ''}
 
   <div id="state">
     <img src="${assets.brand}" alt=""/>
-    <div class="bname">AgentBridge</div>
+    <div class="bname">Ergane</div>
     <div id="load">${escapeHtml(text.loading)}<i>.</i><i>.</i><i>.</i></div>
     <div id="msg" hidden></div>
     <button id="again" class="btn sec" hidden>${escapeHtml(text.retry)}</button>
@@ -760,7 +771,7 @@ export function buildViewerHtml(
 const vs = acquireVsCodeApi();
 const SERVER_ORIGIN = ${port ? JSON.stringify(`http://127.0.0.1:${port}`) : "''"};
 const TEXT = ${JSON.stringify(text)};
-const LOGO = ${JSON.stringify({ claude: assets.claude, codex: assets.codex, agy: assets.agy })};
+const LOGO = ${JSON.stringify({ claude: assets.claude, codex: assets.codex, agy: assets.agy, opencode: assets.opencode, hermes: assets.hermes })};
 
 const $ = (id) => document.getElementById(id);
 const state = $('state'), load = $('load'), msg = $('msg'), again = $('again');
@@ -917,6 +928,7 @@ if (!SERVER_ORIGIN) {
       picked = null; pendingReq = 0; note.value = ''; warn.hidden = true; closePicker();
       detail.hidden = true; more.classList.remove('open');
       send.disabled = false;
+      if (agent) toFrame({ ab: 'mode', mode: 'agent' }); // 짚은 요소의 테두리를 지운다
     }
     drawBar();
   };
@@ -1167,6 +1179,8 @@ if (!SERVER_ORIGIN) {
       // 다시 그린 페이지 안의 스크립트는 읽기 모드로 시작한다. 밖이 에이전트 모드면 다시
       // 말해 줘야 한다 — 안 하면 모드는 켜져 보이는데 오버레이가 안 뜬다.
       if (agent) toFrame({ ab: 'mode', mode: 'agent' });
+    } else if (d.ab === 'blocked') {
+      vs.postMessage({ t: 'blocked', url: typeof d.url === 'string' ? d.url : '' });
     } else if (d.ab === 'hash') {
       step({ k: 'at', url: typeof d.url === 'string' ? d.url : '', full: false });
     } else if (d.ab === 'leave') {

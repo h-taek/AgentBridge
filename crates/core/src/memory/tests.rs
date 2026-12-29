@@ -304,6 +304,7 @@ async fn panel_requests_list_pin_and_read() {
                 kind: ClientKind::Host,
                 host_id: None,
                 app: None,
+                app_version: None,
                 session: None,
             },
             None,

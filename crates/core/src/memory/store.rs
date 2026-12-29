@@ -276,8 +276,10 @@ pub fn update(
     name: &str,
     patch: &Patch,
 ) -> Result<(Side, String), CoreError> {
-    let (side, rec) = find(paths, sides, name)
-        .ok_or_else(|| CoreError::not_found(format!("\"{name}\"에 해당하는 기억이 없다")))?;
+    let (side, rec) = find(paths, sides, name).ok_or_else(|| {
+        CoreError::not_found(format!("\"{name}\"에 해당하는 기억이 없다"))
+            .with_text("memory.not-found", [("name", name.to_string())])
+    })?;
     let next = MemoryFields {
         name: patch
             .name
@@ -318,8 +320,10 @@ pub fn update(
 
 /// 기억을 지우고 목차를 맞춘다. 지운 자리.
 pub fn delete(paths: &Paths, sides: &[Side], name: &str) -> Result<Side, CoreError> {
-    let (side, rec) = find(paths, sides, name)
-        .ok_or_else(|| CoreError::not_found(format!("\"{name}\"에 해당하는 기억이 없다")))?;
+    let (side, rec) = find(paths, sides, name).ok_or_else(|| {
+        CoreError::not_found(format!("\"{name}\"에 해당하는 기억이 없다"))
+            .with_text("memory.not-found", [("name", name.to_string())])
+    })?;
     match std::fs::remove_file(&rec.path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
         _ => {}
@@ -330,8 +334,10 @@ pub fn delete(paths: &Paths, sides: &[Side], name: &str) -> Result<Side, CoreErr
 
 /// 고정 토글. 머리말의 `pinned`만 바꾸고 목차를 맞춘다. 바꿨으면 참.
 pub fn set_pinned(paths: &Paths, side: &Side, name: &str, pinned: bool) -> Result<bool, CoreError> {
-    let (_, rec) = find(paths, std::slice::from_ref(side), name)
-        .ok_or_else(|| CoreError::not_found(format!("\"{name}\"에 해당하는 기억이 없다")))?;
+    let (_, rec) = find(paths, std::slice::from_ref(side), name).ok_or_else(|| {
+        CoreError::not_found(format!("\"{name}\"에 해당하는 기억이 없다"))
+            .with_text("memory.not-found", [("name", name.to_string())])
+    })?;
     let changed = rec.fields.pinned != pinned;
     if changed {
         let next = MemoryFields {

@@ -7,24 +7,26 @@
 //   - registerSessionTabs: 세션 탭 명령·serializer·core 이벤트 배선.
 import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
-import * as path from 'path';
 import type {
-  AttachmentSaveParams,
+  AttachmentUpload,
   Harness,
   SessionExitParams,
   SessionListItem,
   SessionOutputParams,
   SessionSizeParams,
   Snapshot,
-} from '@agentbridge/ui/protocol';
-import modelColors from '@agentbridge/assets/colors.json';
+} from '@ergane/ui/protocol';
+import modelColors from '@ergane/assets/colors.json';
+import lightColors from '@ergane/assets/colors.light.json';
+import { insertion } from '@ergane/ui/mention';
 import * as output from '../log/output';
 import type { CoreApi } from '../core/coreApi';
 import { CoreRequestError, type Disposable } from '../core/coreClient';
 import { assetRootUri } from '../core/assetRoot';
 import { syncIsolatedTrees } from '../core/scmView';
-import { CLI_DISPLAY_NAME } from '../shared/types';
+import { cliDisplayName } from '../shared/types';
 import { createGroupLocker, type GroupLocker } from './groupLock';
+import { timeAgo as relativeTimeAgo, relativeTimeLabels } from './sessionsViewModel';
 import { closeNeedsPlan, decideClose } from './closeConfirm';
 import {
   locate,
@@ -46,24 +48,11 @@ function tabTitle(title: string): string {
 
 /** 탭과 목록에 보일 이름: 세션 이름, 없으면 하니스 이름(spec/02 2.5절). */
 function sessionLabel(item: Pick<SessionListItem, 'title' | 'model'>): string {
-  return item.title || (item.model ? CLI_DISPLAY_NAME[item.model] : 'Terminal');
+  return item.title || (item.model ? cliDisplayName(item.model) : vscode.l10n.t('Terminal'));
 }
 
 const noop = (): void => undefined;
 
-// ─── 첨부 크기 ───
-
-// core가 받는 한 줄의 상한(줄바꿈 제외, spec/03 5.1절). 넘는 줄을 보내면 core가 연결을 닫아 이 창이 모든 세션에서 떨어진다.
-const MAX_LINE_BYTES = 16 * 1024 * 1024;
-
-/** 끌어 놓은 파일 원본의 상한. base64(4/3배)에 요청의 나머지(이름·id 등)를 더해도 한 줄에 들게 64KiB를 남긴다. */
-export const MAX_ATTACHMENT_BYTES = Math.floor(((MAX_LINE_BYTES - 64 * 1024) / 4) * 3);
-
-/** 이 attachment.save 요청이 core의 한 줄 상한을 넘는가. 실제로 보낼 줄의 바이트로 잰다. */
-function attachmentTooLarge(params: AttachmentSaveParams): boolean {
-  const line = JSON.stringify({ jsonrpc: '2.0', id: Number.MAX_SAFE_INTEGER, method: 'attachment.save', params });
-  return Buffer.byteLength(line, 'utf8') > MAX_LINE_BYTES;
-}
 
 // 클라이언트가 내는 오류 — core가 그 입력을 받았는지 알 수 없다.
 const CLIENT_ERROR_KINDS: ReadonlySet<string> = new Set(['timeout', 'disconnected', 'unavailable']);
@@ -93,7 +82,7 @@ export type ToWebview =
   | { type: 'size'; cols: number; rows: number }
   | { type: 'state'; state: RestoreState };
 
-const HARNESSES: readonly Harness[] = ['claude', 'codex', 'agy'];
+const HARNESSES: readonly Harness[] = ['claude', 'codex', 'agy', 'opencode', 'hermes'];
 
 /**
  * serializer가 받은 웹뷰 상태를 읽는다. 세션 id가 없으면 null. 0.12.0 전 상태(`model`·`terminalName`)도 읽는다 —
@@ -107,7 +96,7 @@ export function parseRestoreState(raw: unknown): RestoreState | null {
   const harness = HARNESSES.includes(h as Harness) ? (h as Harness) : null;
   const title =
     typeof s.title === 'string' ? s.title : typeof s.terminalName === 'string' ? s.terminalName : '';
-  return { sessionId: s.sessionId, harness, title: title || (harness ? CLI_DISPLAY_NAME[harness] : 'Terminal') };
+  return { sessionId: s.sessionId, harness, title: title || (harness ? cliDisplayName(harness) : vscode.l10n.t('Terminal')) };
 }
 
 /**
@@ -226,16 +215,25 @@ export interface CloseContext {
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+/** 웹뷰 없이 붙을 때 쓰는 크기. 웹뷰가 서면 잰 크기로 다시 연다. */
+const HELD_SIZE: Size = { cols: 80, rows: 24 };
+
 export class SessionTab {
   sessionId: string | undefined;
   harness: Harness | null;
   title: string;
   /** 세션의 작업 폴더(session.list). 첨부 경로를 줄여 쓰는 데 쓴다. */
   cwd: string | undefined;
+  /** 고정된 세션이다. 탭을 닫으면 묻지 않고 다시 연다(spec/02 2.2절). */
+  pinned = false;
   /** 하니스 프로세스가 돈다. session.exit을 받으면 거짓. */
   running = false;
   /** 세션이 삭제·정리됐다. */
   removed = false;
+  /** core가 세션을 끝내려 해 탭을 닫으라고 했다(session.closeTab). 묻지 않고 닫는다. */
+  closeOrdered = false;
+  /** 웹뷰 없이 세션에만 붙어 있다(아직 보지 않은, 고정된 세션의 탭). 그 탭의 웹뷰가 서면 새 SessionTab이 이어받는다. */
+  held = false;
   /** 이 화면이 세션에서 떨어졌다(탭을 닫음). */
   ended = false;
   /** 웹뷰가 알린 자기 창 크기(글자 크기 기본값 기준). PTY 크기가 아니다. */
@@ -278,7 +276,7 @@ export class SessionTab {
   /** 웹뷰가 섰다. 그 사이 세션이 지워졌으면 로딩 화면을 남기지 않고 닫는다. */
   attachView(view: TabView): void {
     this.view = view;
-    if (this.removed) view.close();
+    if (this.removed || this.closeOrdered) view.close();
   }
 
   /** 패널이 닫혔다. 다시 붙기 전까지 출력을 버리고, 다시 붙으면 open으로 snapshot부터 그린다. */
@@ -326,7 +324,7 @@ export class SessionTab {
     } catch (e) {
       // 시한으로 실패했으면 core에서는 늦게 세션이 생겼을 수 있지만 이 탭은 그 세션을 알아볼 길이 없다.
       this.text(
-        `\r\n[AgentBridge] Failed to start the session: ${errorText(e)}\r\nClose this tab and start a new session.\r\n`,
+        `\r\n${vscode.l10n.t('[Ergane] Couldn’t start the session: {0}', errorText(e))}\r\n${vscode.l10n.t('Close this tab and start a new session.')}\r\n`,
       );
     } finally {
       this.creating = false;
@@ -341,7 +339,7 @@ export class SessionTab {
     this.stopRetry();
     const sessionId = this.sessionId;
     const fit = this.fit;
-    if (!sessionId || !fit || this.ended || this.removed || !this.view) return;
+    if (!sessionId || !fit || this.ended || this.removed || !(this.view || this.held)) return;
     const gen = ++this.openGen;
     const lostAt = this.lostGen;
     this.drawn = false;
@@ -371,7 +369,7 @@ export class SessionTab {
         this.view?.close();
         return;
       }
-      if (this.openFailures === 0) this.text(`\r\n[AgentBridge] Could not open the session: ${errorText(e)}. Retrying.\r\n`);
+      if (this.openFailures === 0) this.text(`\r\n${vscode.l10n.t('[Ergane] Couldn’t open the session: {0}. Retrying.', errorText(e).replace(/\.$/, ''))}\r\n`);
       this.openFailures += 1;
       if (e instanceof CoreRequestError && e.kind === 'disconnected') {
         this.hub.connected = false;
@@ -413,11 +411,18 @@ export class SessionTab {
 
   onExit(p: SessionExitParams): void {
     this.running = false;
-    this.text(`\r\n[AgentBridge] Process exited (code=${p.code}). Close this tab when ready.\r\n`);
+    this.text(`\r\n${vscode.l10n.t('[Ergane] Process exited with code {0}. You can close this tab.', p.code)}\r\n`);
   }
 
   onRemoved(): void {
     this.removed = true;
+    if (this.held) this.leave(false);
+    this.view?.close();
+  }
+
+  onCloseTab(): void {
+    this.closeOrdered = true;
+    if (this.held) this.leave();
     this.view?.close();
   }
 
@@ -430,6 +435,7 @@ export class SessionTab {
   /** 세션 목록의 이 세션 줄로 이름·작업 폴더를 맞춘다. */
   applyListItem(item: SessionListItem): void {
     this.cwd = item.cwd;
+    this.pinned = !!item.pinnedAt;
     if (item.model) this.harness = item.model;
     const title = sessionLabel(item);
     if (title === this.title) return;
@@ -496,17 +502,15 @@ export class SessionTab {
   }
 
   /**
-   * 끌어 놓은 파일을 core에 저장하고 입력에 넣을 경로를 돌려준다(spec/03 13.1절). 작업 폴더 안이면 상대 경로로 줄인다.
-   * 요청 한 줄이 core 상한을 넘으면 보내지 않고 'too-large'.
+   * 끌어 놓은 파일(조각 하나)을 core에 저장하고 저장한 절대 경로를 돌려준다(spec/03 13.1절). 웹뷰가 파일을 조각으로 나눠 같은
+   * `upload.id`로 차례로 보낸다(5.4절 첨부).
    */
-  async saveAttachment(name: string, dataBase64: string): Promise<string | 'too-large'> {
+  async saveAttachment(name: string, dataBase64: string, upload?: AttachmentUpload): Promise<string> {
     const workspaceId = this.hub.api.workspace()?.workspaceId;
     if (!workspaceId) throw new Error('워크스페이스가 없다');
-    const params = { workspaceId, name, dataBase64 };
-    if (attachmentTooLarge(params)) return 'too-large';
-    const { path: absPath } = await this.hub.api.attachment.save(params);
-    const rel = this.cwd ? path.relative(this.cwd, absPath) : '';
-    return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : absPath;
+    const sessionId = this.sessionId;
+    if (!sessionId) throw new Error('세션이 아직 시작되지 않았다');
+    return (await this.hub.api.attachment.save({ workspaceId, sessionId, name, dataBase64, ...(upload ? { upload } : {}) })).path;
   }
 
   /** 이 탭에 초점이 왔다. 이 화면이 크기 주인이 되고 core가 열람 시각을 남긴다(spec/03 7.3·7.5절). */
@@ -522,7 +526,7 @@ export class SessionTab {
   }
 
   /**
-   * 패널이 닫혔을 때(spec/02 2.2절). 'kept'면 사용자가 취소했다 — 화면은 탭을 다시 열고 open으로 다시 붙인다.
+   * 패널이 닫혔을 때(spec/02 2.2절). 'kept'면 사용자가 취소했거나 고정된 세션이다 — 화면은 탭을 다시 열고 open으로 다시 붙인다.
    * 확인 창은 core가 '진행 중'이라 하고 다른 화면이 없을 때만 띄운다. 판정할 수 없으면 묻지 않는다.
    */
   async requestClose(ctx: CloseContext): Promise<'closed' | 'kept'> {
@@ -534,6 +538,12 @@ export class SessionTab {
       this.ended = true;
       return 'closed';
     }
+    // core가 끝내는 중이다. 묻지 않고 평소처럼 뗀다 — 끝내기가 실패해도 아무도 보지 않는 세션으로 남지 않게.
+    if (this.closeOrdered && !this.removed) {
+      this.leave(!ctx.shuttingDown);
+      return 'closed';
+    }
+    if (this.pinned && !this.removed && !ctx.shuttingDown) return 'kept';
     const state = {
       shuttingDown: ctx.shuttingDown,
       removed: this.removed,
@@ -581,7 +591,20 @@ export class TabHub {
   constructor(readonly api: CoreApi) {}
 
   add(tab: SessionTab): void {
-    if (tab.sessionId) this.tabs.set(tab.sessionId, tab);
+    if (!tab.sessionId) return;
+    const old = this.tabs.get(tab.sessionId);
+    if (old?.held) old.leave(false);
+    this.tabs.set(tab.sessionId, tab);
+  }
+
+  /** 웹뷰 없이 세션에 붙어 둔다. 같은 세션의 탭이 add되면 떼지 않고 넘겨준다. */
+  hold(item: SessionListItem): void {
+    if (this.tabs.has(item.sessionId)) return;
+    const tab = new SessionTab(this, { sessionId: item.sessionId, harness: item.model ?? null, title: sessionLabel(item) });
+    tab.held = true;
+    tab.fit = HELD_SIZE;
+    this.add(tab);
+    void tab.open();
   }
 
   remove(tab: SessionTab): void {
@@ -605,6 +628,7 @@ export class TabHub {
       api.on('session.resync', (p) => void this.tabs.get(p.sessionId)?.open()),
       api.on('session.exit', (p) => this.tabs.get(p.sessionId)?.onExit(p)),
       api.on('session.removed', (p) => this.tabs.get(p.sessionId)?.onRemoved()),
+      api.on('session.closeTab', (p) => this.tabs.get(p.sessionId)?.onCloseTab()),
       api.on('session.reveal', (p) => h.reveal(p.sessionId)),
       api.on('session.openTab', (p) => h.openTab(p.sessionId)),
       api.on('sessions.changed', (p) => {
@@ -829,7 +853,7 @@ export class ChatPanel implements TabView {
     preserveFocus: boolean,
   ): vscode.WebviewPanel {
     return vscode.window.createWebviewPanel(
-      'agentbridge.chat',
+      'ergane.chat',
       tabTitle(title),
       { viewColumn, preserveFocus },
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: ChatPanel.localRoots(assets) },
@@ -855,7 +879,7 @@ export class ChatPanel implements TabView {
     return { columns, empty };
   }
 
-  // 편집 영역 크기를 어림할 탭 하나. 크기를 알린, 열려 있는 AgentBridge 탭이면 아무것이나 된다.
+  // 편집 영역 크기를 어림할 탭 하나. 크기를 알린, 열려 있는 Ergane 탭이면 아무것이나 된다.
   private static measure(): PaneMeasure | undefined {
     for (const c of ChatPanel.tracked) {
       const fit = c.tab.fit;
@@ -879,6 +903,7 @@ export class ChatPanel implements TabView {
       vscode.Uri.joinPath(assets, 'out', 'vendor', '@xterm', 'addon-fit', 'lib'),
       vscode.Uri.joinPath(assets, 'out', 'vendor', '@xterm', 'addon-webgl', 'lib'),
       vscode.Uri.joinPath(assets, 'out', 'vendor', '@xterm', 'addon-unicode11', 'lib'),
+      vscode.Uri.joinPath(assets, 'out', 'terminal'),
       vscode.Uri.joinPath(assets, 'media'),
     ];
   }
@@ -918,7 +943,7 @@ export class ChatPanel implements TabView {
       column: g.viewColumn,
       tabs: g.tabs.map((t) => ({
         label: t.label,
-        chat: t.input instanceof vscode.TabInputWebview && t.input.viewType.includes('agentbridge.chat'),
+        chat: t.input instanceof vscode.TabInputWebview && t.input.viewType.includes('ergane.chat'),
       })),
     }));
   }
@@ -977,28 +1002,29 @@ export class ChatPanel implements TabView {
           output.log(`[webview] ${msg.data}`);
           break;
         case 'attachSave':
-          void this.handleAttachSave(msg.reqId, msg.name, msg.base64);
-          break;
-        case 'attachTooLarge':
-          warnAttachmentTooLarge(String(msg.name));
+          void this.handleAttachSave(msg.reqId, msg.name, msg.base64, msg.upload);
           break;
         case 'input':
           this.tab.input(msg.data);
+          break;
+        case 'dropPaths':
+          // 끌어 놓은 경로(절대)를 `@경로`로 넣는다. 작업 폴더 안이면 상대 경로(데스크톱과 같은 mention).
+          this.tab.input((msg.paths as string[]).map((p) => insertion(p, this.tab.cwd, this.tab.harness)).join(''));
           break;
         case 'getSessions':
           void this.handleGetSessions();
           break;
         case 'openSession':
-          void this.runSessionCommand('agentbridge.openSession', msg.workspaceId, msg.sessionId);
+          void this.runSessionCommand('ergane.openSession', msg.workspaceId, msg.sessionId);
           break;
         case 'renameSession':
-          void this.runSessionCommand('agentbridge.renameSession', msg.workspaceId, msg.sessionId);
+          void this.runSessionCommand('ergane.renameSession', msg.workspaceId, msg.sessionId);
           break;
         case 'deleteSession':
-          void this.runSessionCommand('agentbridge.deleteSession', msg.workspaceId, msg.sessionId);
+          void this.runSessionCommand('ergane.deleteSession', msg.workspaceId, msg.sessionId);
           break;
         case 'newSessionWithModel':
-          void vscode.commands.executeCommand('agentbridge.newSessionWithModel', msg.model);
+          void vscode.commands.executeCommand('ergane.newSessionWithModel', msg.model);
           break;
       }
     });
@@ -1062,15 +1088,15 @@ export class ChatPanel implements TabView {
     if (this.disposed) return;
     const result = await this.tab.requestClose({
       shuttingDown,
-      askDisabled: !vscode.workspace.getConfiguration('agentbridge').get<boolean>('session.confirmClose', true),
+      askDisabled: !vscode.workspace.getConfiguration('ergane').get<boolean>('session.confirmClose', true),
       ask: async (title) => {
         // '닫기'를 첫 단추로 둬 IDE의 기본 단추 색을 받는다. '취소'는 IDE가 붙이는 취소 자리를
         // 대신해 Esc와 창 닫기도 '취소'가 된다.
         const closeItem: vscode.MessageItem = { title: vscode.l10n.t('Close') };
         const cancelItem: vscode.MessageItem = { title: vscode.l10n.t('Cancel'), isCloseAffordance: true };
         const answer = await vscode.window.showWarningMessage(
-          vscode.l10n.t('"{0}" is still working. Close it anyway?', title),
-          { modal: true, detail: vscode.l10n.t('Closing ends the session and the turn in progress is lost.') },
+          vscode.l10n.t('"{0}" is still working. Close it?', title),
+          { modal: true, detail: vscode.l10n.t('Closing ends the session and stops the work in progress.') },
           closeItem,
           cancelItem,
         );
@@ -1086,7 +1112,7 @@ export class ChatPanel implements TabView {
     await this.reattach();
   }
 
-  // 취소를 고른 경우. 닫히기 직전 자리에 새 탭을 열고, 웹뷰가 서면 open으로 snapshot부터 다시 그린다.
+  // 취소를 골랐거나 고정된 세션인 경우. 닫히기 직전 자리에 새 탭을 열고, 웹뷰가 서면 open으로 snapshot부터 다시 그린다.
   // 확인 창이 떠 있던 동안 그룹 수는 이미 줄어 있다 — 닫힌 직후에는 아직 안 줄었을 때가 있다.
   private async reattach(): Promise<void> {
     const assets = env!.assets;
@@ -1125,16 +1151,11 @@ export class ChatPanel implements TabView {
 
   // ─── 웹뷰 요청 ───
 
-  // 끌어 놓은 파일을 core에 저장하고 돌려받은 경로를 입력에 넣게 한다(spec/03 13.1절).
-  private async handleAttachSave(reqId: string, name: string, base64: string): Promise<void> {
+  // 끌어 놓은 파일을 core에 저장하고 돌려받은 경로를 웹뷰에 알린다. 웹뷰가 모아 dropPaths로 넣는다(spec/03 13.1절).
+  private async handleAttachSave(reqId: string, name: string, base64: string, upload?: AttachmentUpload): Promise<void> {
     try {
-      const insertPath = await this.tab.saveAttachment(name, base64);
-      if (insertPath === 'too-large') {
-        warnAttachmentTooLarge(name);
-        void this.panel.webview.postMessage({ type: 'attachSaved', reqId, path: null });
-        return;
-      }
-      output.log(`attachment saved: "${insertPath}"`);
+      const insertPath = await this.tab.saveAttachment(name, base64, upload);
+      if (!upload || upload.last) output.log(`attachment saved: "${insertPath}"`);
       void this.panel.webview.postMessage({ type: 'attachSaved', reqId, path: insertPath });
     } catch (err) {
       output.warn(`attachment save failed: ${errorText(err)}`);
@@ -1178,7 +1199,7 @@ export class ChatPanel implements TabView {
       return;
     }
     await vscode.commands.executeCommand(command, item);
-    if (command !== 'agentbridge.openSession' && this.panelOpen) await this.handleGetSessions();
+    if (command !== 'ergane.openSession' && this.panelOpen) await this.handleGetSessions();
   }
 
   private buildHtml(): string {
@@ -1190,22 +1211,34 @@ export class ChatPanel implements TabView {
     const fitJs = vendor('addon-fit', 'lib', 'addon-fit.js');
     const webglJs = vendor('addon-webgl', 'lib', 'addon-webgl.js');
     const unicode11Js = vendor('addon-unicode11', 'lib', 'addon-unicode11.js');
+    const terminalJs = webview.asWebviewUri(vscode.Uri.joinPath(assets, 'out', 'terminal', 'terminalWebview.js'));
     const nonce = getNonce();
     const harness = this.tab.harness ?? 'claude';
-    const modelLabel = this.tab.harness ? CLI_DISPLAY_NAME[this.tab.harness] : 'CLI';
-    // TUI 부팅 대기 화면용 에셋 — 하니스 로고 + AgentBridge 마크(데스크톱과 공통 디자인).
+    const modelLabel = this.tab.harness ? cliDisplayName(this.tab.harness) : 'CLI';
+    // TUI 부팅 대기 화면용 에셋 — 하니스 로고 + Ergane 마크(데스크톱과 공통 디자인).
     const loadingLogo = webview.asWebviewUri(vscode.Uri.joinPath(assets, 'media', 'logos', `${harness}.svg`));
     // 브랜드 마크는 테마에 맞춰 변형 선택 — 컬러(주황/보라/파랑)는 유지, 계단 회색만 명/암 적응.
     const isLightTheme =
       vscode.window.activeColorTheme.kind === vscode.ColorThemeKind.Light ||
       vscode.window.activeColorTheme.kind === vscode.ColorThemeKind.HighContrastLight;
     const brandMark = webview.asWebviewUri(
-      vscode.Uri.joinPath(assets, 'media', isLightTheme ? 'icon-light.svg' : 'icon-dark.svg'),
+      vscode.Uri.joinPath(assets, 'media', isLightTheme ? 'mark-light.svg' : 'mark-dark.svg'),
     );
 
     // 창을 다시 열 때 탭을 되살리는 상태. 세션 id는 새 세션이면 create 답 뒤에 'state' 메시지로 온다.
     // '<'를 유니코드 이스케이프로 바꿔 값이 script 블록을 벗어나지 못하게 한다.
     const restoreState = JSON.stringify(this.tab.restoreState()).replace(/</g, '\\u003c');
+    // 세션 목록 스크립트가 쓰는 문구. 웹뷰 JS는 vscode.l10n을 못 부르므로 번역본을 JSON으로 넘긴다.
+    const l10nScript = JSON.stringify({
+      noSessions: vscode.l10n.t('No sessions found'),
+      rename: vscode.l10n.t('Rename'),
+      remove: vscode.l10n.t('Delete'),
+      active: vscode.l10n.t('Running'),
+      readFailed: vscode.l10n.t('Couldn’t read the dropped file'),
+      noPath: vscode.l10n.t('No file path found in this drop'),
+      skippedOne: vscode.l10n.t('Skipped {0} file that couldn’t be read'),
+      skippedMany: vscode.l10n.t('Skipped {0} files that couldn’t be read'),
+    }).replace(/</g, '\\u003c');
 
     return /*html*/ `<!DOCTYPE html>
 <html lang="en">
@@ -1227,6 +1260,10 @@ export class ChatPanel implements TabView {
     :root { --accent: ${modelColors.claude}; }
     body[data-model="codex"] { --accent: ${modelColors.codex}; }
     body[data-model="agy"] { --accent: ${modelColors.agy}; }
+    body[data-model="opencode"] { --accent: ${modelColors.opencode}; }
+    body[data-model="opencode"]:is(.vscode-light, .vscode-high-contrast-light) { --accent: ${lightColors.opencode}; }
+    body[data-model="hermes"] { --accent: ${modelColors.hermes}; }
+    body[data-model="hermes"]:is(.vscode-light, .vscode-high-contrast-light) { --accent: ${lightColors.hermes}; }
     .title { font-weight: 500; font-size: 12px; color: #fff; }
     .header {
       display: flex;
@@ -1405,6 +1442,10 @@ export class ChatPanel implements TabView {
     .mp-item[data-model="claude"] .mp-item-dot { background: ${modelColors.claude}; }
     .mp-item[data-model="codex"] .mp-item-dot { background: ${modelColors.codex}; }
     .mp-item[data-model="agy"] .mp-item-dot { background: ${modelColors.agy}; }
+    .mp-item[data-model="opencode"] .mp-item-dot { background: ${modelColors.opencode}; }
+    body:is(.vscode-light, .vscode-high-contrast-light) .mp-item[data-model="opencode"] .mp-item-dot { background: ${lightColors.opencode}; }
+    .mp-item[data-model="hermes"] .mp-item-dot { background: ${modelColors.hermes}; }
+    body:is(.vscode-light, .vscode-high-contrast-light) .mp-item[data-model="hermes"] .mp-item-dot { background: ${lightColors.hermes}; }
     .mp-item-name { flex: 1; }
     .mp-item-desc {
       font-size: 11px;
@@ -1419,7 +1460,7 @@ export class ChatPanel implements TabView {
     }
     #terminal-container.drop-active::after,
     #terminal-container.drop-report::after {
-      content: 'Drop with Shift to insert paths';
+      content: ${JSON.stringify(vscode.l10n.t('Hold Shift and drop to insert paths'))};
       position: absolute;
       inset: 8px;
       border: 2px dashed var(--vscode-focusBorder, #007acc);
@@ -1512,20 +1553,20 @@ export class ChatPanel implements TabView {
 <body data-model="${harness}">
   <div class="sp-overlay" id="spOverlay"></div>
   <div class="header">
-    <span class="title">AgentBridge</span>
+    <span class="title">Ergane</span>
     <span class="badge">${escapeHtml(modelLabel)}</span>
     <span class="sp"></span>
-    <button id="btnSelectSession" class="hbtn" title="History">
+    <button id="btnSelectSession" class="hbtn" title="${escapeHtml(vscode.l10n.t('History'))}">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
     </button>
-    <button id="btnNewSession" class="btn-new hbtn" title="New session">
+    <button id="btnNewSession" class="btn-new hbtn" title="${escapeHtml(vscode.l10n.t('New session'))}">
       <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
     </button>
     <div class="session-panel" id="sessionPanel">
       <div class="sp-search">
         <div class="sp-search-wrap">
           <svg viewBox="0 0 16 16"><path d="M11.742 10.344a6.5 6.5 0 1 0-1.397 1.398h-.001l3.85 3.85a1 1 0 0 0 1.415-1.414l-3.85-3.85zm-5.242.156a5 5 0 1 1 0-10 5 5 0 0 1 0 10z"/></svg>
-          <input type="text" id="spSearchInput" placeholder="Search sessions..." />
+          <input type="text" id="spSearchInput" placeholder="${escapeHtml(vscode.l10n.t('Search sessions'))}" />
         </div>
       </div>
       <div class="sp-list" id="spList"></div>
@@ -1546,13 +1587,23 @@ export class ChatPanel implements TabView {
         <span class="mp-item-name">Antigravity</span>
         <span class="mp-item-desc">Google</span>
       </div>
+      <div class="mp-item" data-model="opencode">
+        <span class="mp-item-dot"></span>
+        <span class="mp-item-name">OpenCode</span>
+        <span class="mp-item-desc"></span>
+      </div>
+      <div class="mp-item" data-model="hermes">
+        <span class="mp-item-dot"></span>
+        <span class="mp-item-name">Hermes</span>
+        <span class="mp-item-desc"></span>
+      </div>
     </div>
   </div>
   <div id="terminal-container">
     <div id="ab-loading">
       <div class="ab-loading-brand">
         <img src="${brandMark}" alt="" />
-        <span>AgentBridge</span>
+        <span>Ergane</span>
       </div>
       <div class="ab-loading-center">
         <div class="ab-loading-mark">
@@ -1560,7 +1611,7 @@ export class ChatPanel implements TabView {
           <img class="ab-loading-logo" src="${loadingLogo}" alt="" />
         </div>
         <div class="ab-loading-label">${escapeHtml(modelLabel)}</div>
-        <div class="ab-loading-sub">${escapeHtml(modelLabel)} running on AgentBridge</div>
+        <div class="ab-loading-sub">${escapeHtml(vscode.l10n.t('Starting {0}', modelLabel))}</div>
       </div>
     </div>
   </div>
@@ -1569,9 +1620,12 @@ export class ChatPanel implements TabView {
   <script nonce="${nonce}" src="${fitJs}"></script>
   <script nonce="${nonce}" src="${webglJs}"></script>
   <script nonce="${nonce}" src="${unicode11Js}"></script>
+  <script nonce="${nonce}" src="${terminalJs}"></script>
   <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
     const restored = ${restoreState};
+    const L = ${l10nScript};
+    const fmt = (s, v) => String(s).split('{0}').join(String(v));
     if (restored) vscode.setState(restored);
     let ownSessionId = restored ? restored.sessionId : '';
 
@@ -1647,35 +1701,10 @@ export class ChatPanel implements TabView {
       console.warn('WebGL addon failed, using canvas renderer', e);
     }
 
-    // Shift+Enter → Option+Enter(\\x1b\\r) 매핑. 한글 IME race 회피 상태 머신 — 원본 AgentBridge
-    // (02_AgentBridge_App/src/renderer/src/components/XtermView.tsx)에서 그대로 포팅.
-    // 한글 조합 중에는 newline을 보류하고 composition commit이 PTY로 빠져나간 직후 송신해야
-    // 한글이 다음 줄로 밀리지 않는다. 50ms dedupe, 200ms fallback.
-    const SHIFT_ENTER_LOCK_MS = 50;
-    const SHIFT_ENTER_FALLBACK_MS = 200;
-    let isComposingState = false;
-    let pendingShiftEnter = false;
-    let lastShiftEnterAt = 0;
-    let pendingFallbackTimer = null;
+    // 입력 규칙(Shift+Enter → ESC CR, 한글 조합 중 Shift+Enter는 조합 글자가 나간 직후)은 데스크톱 앱과 같은 코드다
+    // (packages/ui/src/terminal/input.ts → out/terminal/terminalWebview.js).
+    ErganeTerminal.attachInputRules(term, (data) => vscode.postMessage({ type: 'input', data }));
 
-    const emitShiftEnterNewline = () => {
-      if (pendingFallbackTimer) {
-        clearTimeout(pendingFallbackTimer);
-        pendingFallbackTimer = null;
-      }
-      pendingShiftEnter = false;
-      vscode.postMessage({ type: 'input', data: '\\x1b\\r' });
-    };
-
-    term.onData((data) => {
-      vscode.postMessage({ type: 'input', data });
-      // composition commit된 글자가 PTY로 흘러나간 직후 pending \\x1b\\r 처리.
-      if (pendingShiftEnter) {
-        emitShiftEnterNewline();
-      }
-    });
-
-    const xtermTextarea = container.querySelector('textarea');
     // 키보드 포커스 위치를 확장에 알린다 — 서브 칸을 끼운 뒤 포커스를 돌려줄 탭을 고르는 데 쓴다.
     // 포커스를 받았는데 쥔 요소가 없으면 터미널에 넘긴다. IDE가 탭에 포커스를 줘도 웹뷰 안에서는
     // 본문이 쥐고 있을 때가 있어, 그대로 두면 입력이 어디에도 안 들어간다.
@@ -1686,67 +1715,20 @@ export class ChatPanel implements TabView {
     window.addEventListener('blur', () => {
       vscode.postMessage({ type: 'focus', focused: false });
     });
-    if (xtermTextarea) {
-      xtermTextarea.addEventListener('compositionstart', () => { isComposingState = true; });
-      xtermTextarea.addEventListener('compositionend', () => { isComposingState = false; });
-    }
-
-    term.attachCustomKeyEventHandler((e) => {
-      if (e.type !== 'keydown' || e.key !== 'Enter' || !e.shiftKey) return true;
-      e.preventDefault();
-      const now = performance.now();
-      if (now - lastShiftEnterAt < SHIFT_ENTER_LOCK_MS) {
-        // IME가 한 번의 사용자 입력에 keydown을 두 번 발사 — 50ms 안 두 번째는 무시.
-        return false;
-      }
-      lastShiftEnterAt = now;
-      if (isComposingState) {
-        pendingShiftEnter = true;
-        pendingFallbackTimer = setTimeout(() => {
-          if (pendingShiftEnter) emitShiftEnterNewline();
-        }, SHIFT_ENTER_FALLBACK_MS);
-      } else {
-        emitShiftEnterNewline();
-      }
-      return false;
-    });
 
 
-    // PTY 크기로 그린다(spec/03 7.3절). 창이 더 크면 남는 자리를 비우고(왼쪽 위에 붙인다), 더 작으면 글자를
-    // 줄여 전체를 넣는다. 창 크기(기본 글자 크기로 들어가는 열·행)는 따로 호스트에 알린다 — core가 크기 주인을
-    // 정해 PTY 크기를 바꾸고 session.size로 알려 준다.
+    // PTY 크기로 그린다(spec/03 7.3절, 규칙은 데스크톱과 같은 packages/ui/src/terminal/layout.ts). 창 크기(기본 글자
+    // 크기로 들어가는 열·행)는 따로 호스트에 알린다 — core가 크기 주인을 정해 PTY 크기를 바꾸고 session.size로 알려 준다.
+    // 받은 PTY 크기가 마지막으로 알린 크기(lastFit)면 이 화면이 주인이라, 창이 바뀌면 창 크기로 바로 그린다.
     const BASE_FONT_SIZE = 13;
-    const MIN_FONT_SIZE = 6;
-    let ptyCols = 0;
-    let ptyRows = 0;
-    function baseFit() {
-      if (term.options.fontSize !== BASE_FONT_SIZE) term.options.fontSize = BASE_FONT_SIZE;
-      const d = fitAddon.proposeDimensions();
-      return d && d.cols > 0 && d.rows > 0 ? { cols: d.cols, rows: d.rows } : null;
-    }
+    let pty = null;
+    let owned = false;
     function layout() {
-      const fit = baseFit();
-      if (!ptyCols || !ptyRows) {
-        if (fit && (term.cols !== fit.cols || term.rows !== fit.rows)) term.resize(fit.cols, fit.rows);
-        return fit;
-      }
-      if (fit && (ptyCols > fit.cols || ptyRows > fit.rows)) {
-        // 글자 크기를 바꾸면 xterm이 그 자리에서 칸 크기를 다시 잰다. 어림한 크기에서 시작해 들어갈 때까지 줄인다.
-        let size = Math.max(MIN_FONT_SIZE, Math.floor(BASE_FONT_SIZE * Math.min(fit.cols / ptyCols, fit.rows / ptyRows) * 2) / 2);
-        term.options.fontSize = size;
-        for (;;) {
-          const d = fitAddon.proposeDimensions();
-          if (!d || (d.cols >= ptyCols && d.rows >= ptyRows) || size <= MIN_FONT_SIZE) break;
-          size = Math.max(MIN_FONT_SIZE, size - 0.5);
-          term.options.fontSize = size;
-        }
-      }
-      if (term.cols !== ptyCols || term.rows !== ptyRows) term.resize(ptyCols, ptyRows);
-      return fit;
+      return ErganeTerminal.layoutToPty(term, fitAddon, BASE_FONT_SIZE, pty, owned);
     }
     function setPtySize(cols, rows) {
-      ptyCols = cols;
-      ptyRows = rows;
+      pty = { cols, rows };
+      owned = ErganeTerminal.ownsPty(pty, lastFit);
       layout();
     }
 
@@ -1776,10 +1758,6 @@ export class ChatPanel implements TabView {
       }
       return t.startsWith('/') ? t : '';
     }
-    // @ 멘션 표기 — 공백이 있는 경로만 큰따옴표로 감싸고, 없으면 그대로 쓴다.
-    function quoteMentionPath(p) {
-      return /\\s/.test(p) ? '"' + p.replace(/"/g, '\\\\"') + '"' : p;
-    }
     function hasFileLikeType(types) {
       if (!types) return false;
       for (let i = 0; i < types.length; i++) {
@@ -1789,6 +1767,43 @@ export class ChatPanel implements TabView {
         if (t.includes('resource-urls') || t.includes('codeeditors') || t.indexOf('application/vnd.code') === 0) return true;
       }
       return false;
+    }
+
+    // 첨부 조각 하나를 base64로 읽는다.
+    function readPart(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = reader.result;
+          const comma = typeof result === 'string' ? result.indexOf(',') : -1;
+          if (comma < 0) reject(new Error('read'));
+          else resolve(result.slice(comma + 1));
+        };
+        reader.onerror = () => reject(new Error('read'));
+        reader.readAsDataURL(blob);
+      });
+    }
+    // 조각 하나를 익스텐션에 보내고 저장 경로를 받는다. 조각마다 답을 기다리므로 시한도 조각마다다.
+    function sendPart(name, part) {
+      return new Promise((resolve, reject) => {
+        const reqId = 'attach-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+        let settled = false;
+        const finish = (p) => {
+          if (settled) return;
+          settled = true;
+          window.removeEventListener('message', handler);
+          clearTimeout(timer);
+          if (p) resolve(p);
+          else reject(new Error('save'));
+        };
+        const handler = (ev) => {
+          const m = ev.data;
+          if (m && m.type === 'attachSaved' && m.reqId === reqId) finish(m.path);
+        };
+        window.addEventListener('message', handler);
+        const timer = setTimeout(() => finish(null), 30_000);
+        vscode.postMessage({ type: 'attachSave', reqId, name, base64: part.dataBase64, upload: part.upload });
+      });
     }
 
     // Shift 래치 — 커서가 이 화면 안에 있는 동안 Shift가 한 번이라도 눌리면 그 드래그를 우리 것으로
@@ -1865,47 +1880,17 @@ export class ChatPanel implements TabView {
           if (f.path) paths.add(f.path);
         }
       }
-      // 1b. Sandboxed webview — 파일 내용을 읽어 익스텐션으로 보낸 뒤 임시 디스크 경로 받음.
+      // 1b. Sandboxed webview — 파일을 조각으로 읽어 익스텐션에 차례로 보내고(core가 이어 붙인다) 저장 경로를 받는다.
+      // 크기 상한이 없다(packages/ui/src/terminal/attach.ts).
       if (dt.files && paths.size === 0) {
         for (let i = 0; i < dt.files.length; i++) {
           const f = dt.files[i];
-          // core가 받는 한 줄에 들지 않는 파일은 읽지 않는다. 호스트가 이유를 알린다.
-          if (f.size > MAX_ATTACHMENT_BYTES) {
-            failed++;
-            vscode.postMessage({ type: 'attachTooLarge', name: f.name });
-            continue;
-          }
-          pending.push(new Promise((resolve) => {
-            const reader = new FileReader();
-            reader.onload = () => {
-              const result = reader.result;
-              if (typeof result !== 'string') { failed++; resolve(); return; }
-              const comma = result.indexOf(',');
-              const base64 = comma >= 0 ? result.slice(comma + 1) : '';
-              if (!base64) { failed++; resolve(); return; }
-              const reqId = 'attach-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
-              let settled = false;
-              const finish = (ok) => {
-                if (settled) return;
-                settled = true;
-                window.removeEventListener('message', handler);
-                if (!ok) failed++;
-                resolve();
-              };
-              const handler = (ev) => {
-                const m = ev.data;
-                if (m && m.type === 'attachSaved' && m.reqId === reqId) {
-                  if (m.path) paths.add(m.path);
-                  finish(!!m.path);
-                }
-              };
-              window.addEventListener('message', handler);
-              vscode.postMessage({ type: 'attachSave', reqId, name: f.name, base64 });
-              setTimeout(() => finish(false), 10_000);
-            };
-            reader.onerror = () => { failed++; resolve(); };
-            reader.readAsDataURL(f);
-          }));
+          pending.push(
+            ErganeTerminal.sendInParts(
+              ErganeTerminal.partsOf(f.size, (offset, length) => readPart(f.slice(offset, offset + length))),
+              (part) => sendPart(f.name, part),
+            ).then((p) => { paths.add(p); }, () => { failed++; }),
+          );
         }
       }
 
@@ -1952,17 +1937,16 @@ export class ChatPanel implements TabView {
 
       Promise.all(pending).then(() => {
         if (paths.size === 0) {
-          reportDrop(failed > 0 ? 'Could not read the dropped file' : 'No file path found in this drop');
+          reportDrop(failed > 0 ? L.readFailed : L.noPath);
           vscode.postMessage({ type: 'log', data: 'DnD: no paths extracted — failed=' + failed + ' types=' + JSON.stringify(types) });
           return;
         }
         if (failed > 0) {
-          reportDrop('Skipped ' + failed + ' file' + (failed > 1 ? 's' : '') + ' that could not be read');
+          reportDrop(fmt(failed > 1 ? L.skippedMany : L.skippedOne, failed));
           vscode.postMessage({ type: 'log', data: 'DnD: ' + failed + ' file(s) failed, ' + paths.size + ' inserted' });
         }
-        // @<path> mention 형식 — claude/codex/agy 모두 지원.
-        const insertion = Array.from(paths).map(p => '@' + quoteMentionPath(p)).join(' ') + ' ';
-        vscode.postMessage({ type: 'input', data: insertion });
+        // @<path> mention 형식(claude/codex/agy 모두 지원) — 작업 폴더를 아는 익스텐션 쪽이 mention으로 만든다.
+        vscode.postMessage({ type: 'dropPaths', paths: Array.from(paths) });
       });
     }, true);
 
@@ -1989,17 +1973,17 @@ export class ChatPanel implements TabView {
 
     function renderSessions(sessions) {
       if (sessions.length === 0) {
-        spList.innerHTML = '<div class="sp-empty">No sessions found</div>';
+        spList.innerHTML = '<div class="sp-empty">' + esc(L.noSessions) + '</div>';
         return;
       }
       spList.innerHTML = sessions.map(s => {
-        const desc = s.active ? 'active' : (s.lastActiveAt || '');
+        const desc = s.active ? L.active : (s.lastActiveAt || '');
         return '<div class="sp-item' + (s.sessionId === ownSessionId ? ' active' : '') + '" data-sid="' + esc(s.sessionId) + '" data-wid="' + esc(s.workspaceId) + '" data-model="' + esc(s.model) + '">'
           + '<span class="sp-item-name">' + esc(s.name) + '</span>'
           + '<span class="sp-item-desc">' + esc(desc) + '</span>'
           + '<div class="sp-item-actions">'
-          + '<button class="sp-rename" title="Rename"><svg viewBox="0 0 16 16"><path d="M13.23 1h-1.46L3.52 9.25l-.16.22L1 13.59 2.41 15l4.12-2.36.22-.16L15 4.23V2.77L13.23 1zM2.41 13.59l1.51-3 1.45 1.45-2.96 1.55zm3.83-2.06L4.47 9.76l6.69-6.69 1.77 1.77-6.69 6.69z"/></svg></button>'
-          + '<button class="sp-delete" title="Delete"><svg viewBox="0 0 16 16"><path d="M10 3h3v1h-1v9l-1 1H5l-1-1V4H3V3h3l1-1h2l1 1zM9 3H7l-.5.5h3L9 3zm0 4v5H8V7h1zm-3 0v5h1V7H6z"/></svg></button>'
+          + '<button class="sp-rename" title="' + esc(L.rename) + '"><svg viewBox="0 0 16 16"><path d="M13.23 1h-1.46L3.52 9.25l-.16.22L1 13.59 2.41 15l4.12-2.36.22-.16L15 4.23V2.77L13.23 1zM2.41 13.59l1.51-3 1.45 1.45-2.96 1.55zm3.83-2.06L4.47 9.76l6.69-6.69 1.77 1.77-6.69 6.69z"/></svg></button>'
+          + '<button class="sp-delete" title="' + esc(L.remove) + '"><svg viewBox="0 0 16 16"><path d="M10 3h3v1h-1v9l-1 1H5l-1-1V4H3V3h3l1-1h2l1 1zM9 3H7l-.5.5h3L9 3zm0 4v5H8V7h1zm-3 0v5h1V7H6z"/></svg></button>'
           + '</div></div>';
       }).join('');
     }
@@ -2067,7 +2051,6 @@ export class ChatPanel implements TabView {
     ${TERM_QUEUE_JS}
     // 쓰기가 실패하면 그린 화면을 믿을 수 없다. 호스트가 session.open으로 새 snapshot을 받아 다시 그린다.
     const termQueue = createTermQueue(term, () => vscode.postMessage({ type: 'redraw' }));
-    const MAX_ATTACHMENT_BYTES = ${MAX_ATTACHMENT_BYTES};
 
     // PTY 출력은 base64 바이트다. 바이트 그대로 넘기면 xterm이 조각 사이에 걸친 UTF-8 글자를 이어 읽는다.
     function b64ToBytes(s) {
@@ -2137,13 +2120,6 @@ function escapeHtml(s: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function warnAttachmentTooLarge(name: string): void {
-  const limitMb = (Math.floor((MAX_ATTACHMENT_BYTES / 1024 / 1024) * 10) / 10).toString();
-  void vscode.window.showWarningMessage(
-    vscode.l10n.t('AgentBridge: "{0}" is too large to attach. Files up to {1} MB can be attached.', name, limitMb),
-  );
-}
-
 // ─── 등록 ───
 
 interface ModelChoice extends vscode.QuickPickItem {
@@ -2154,16 +2130,12 @@ const MODEL_CHOICES: ModelChoice[] = [
   { label: 'Claude', description: 'Anthropic Claude Code', model: 'claude' },
   { label: 'Codex', description: 'OpenAI Codex CLI', model: 'codex' },
   { label: 'Antigravity', description: 'Antigravity CLI', model: 'agy' },
+  { label: 'OpenCode', description: 'OpenCode CLI', model: 'opencode' },
+  { label: 'Hermes', description: 'Hermes Agent', model: 'hermes' },
 ];
 
 function timeAgo(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime();
-  const mins = Math.floor(diff / 60_000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
+  return relativeTimeAgo(iso, Date.now(), relativeTimeLabels((m) => vscode.l10n.t(m)));
 }
 
 /** 세션 탭 명령·serializer와 core 이벤트(spec/03 5.5절)를 잇는다. */
@@ -2212,62 +2184,108 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
     return run;
   };
 
+  // 창을 열 때 고정된 세션의 탭을 연다(spec/02 2.2절). VS Code가 되살린 탭은 보이기 전에는 웹뷰가 서지 않는다. 그런 탭은 자리를
+  // 그대로 두고 세션에만 먼저 붙는다. 어느 세션의 탭인지는 제목으로만 알 수 있다.
+  const showPinned = async (item: SessionListItem): Promise<void> => {
+    if (getActivePanel(item.sessionId)) return;
+    const label = tabTitle(sessionLabel(item));
+    const restored = vscode.window.tabGroups.all
+      .flatMap((g) => g.tabs)
+      .some((t) => t.input instanceof vscode.TabInputWebview && t.input.viewType.includes('ergane.chat') && t.label === label);
+    if (restored) hub.hold(item);
+    else await showSession(item.sessionId, true, item);
+  };
+  let pinnedShown = false;
+  const showAllPinned = async (items: SessionListItem[]): Promise<void> => {
+    if (pinnedShown) return;
+    pinnedShown = true;
+    const pinned = items.filter((i) => i.pinnedAt).sort((a, b) => a.pinnedAt!.localeCompare(b.pinnedAt!));
+    for (const item of pinned) await showPinned(item);
+  };
+  // 아직 보지 않은 탭을 닫으면 패널이 없어 닫힘이 오지 않는다. 고정된 세션이면 다시 연다. 다른 칸으로 옮길 때도 닫힘이 먼저 오므로
+  // 잠깐 뒤에 본다.
+  const reopenHeld = async (): Promise<void> => {
+    await new Promise((r) => setTimeout(r, 300));
+    for (const item of await listSessions().catch(() => [])) if (item.pinnedAt && hub.get(item.sessionId)?.held) await showPinned(item);
+  };
+
+  // 새 세션을 띄울 폴더: 이 창의 폴더, 폴더 없는 창이면 '폴더 없음' 워크스페이스(spec/02 2.9절). 그 폴더는 core가 붙을 때
+  // 알려 주므로 아직 붙지 않았으면 붙기를 기다린다.
+  const sessionFolder = async (): Promise<string | undefined> => {
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? api.workspace()?.path;
+    if (folder) return folder;
+    return new Promise((resolve) => {
+      const sub = api.onConnected((info) => {
+        sub.dispose();
+        resolve(info.workspaces[0]?.path);
+      });
+    });
+  };
+
   const startNew = async (harness: Harness): Promise<void> => {
-    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const folder = await sessionFolder();
     if (!folder) {
-      void vscode.window.showWarningMessage(vscode.l10n.t('AgentBridge: Open a workspace folder first.'));
+      void vscode.window.showWarningMessage(vscode.l10n.t('Ergane: No folder is open.'));
       return;
     }
     output.log(`New session [${harness}]: cwd=${folder}`);
-    await ChatPanel.open({ harness, title: CLI_DISPLAY_NAME[harness], preserveFocus: false, createIn: folder });
+    await ChatPanel.open({ harness, title: cliDisplayName(harness), preserveFocus: false, createIn: folder });
   };
 
   context.subscriptions.push(
     ...hub.wire({
       reveal: (sessionId) => void showSession(sessionId, false),
       openTab: (sessionId) => void showSession(sessionId, true),
-      listed: (items) => void syncIsolatedTrees(items),
+      listed: (items) => {
+        void syncIsolatedTrees(items);
+        void showAllPinned(items);
+      },
+    }),
+    vscode.window.tabGroups.onDidChangeTabs((e) => {
+      if (e.closed.length > 0 && hub.all().some((t) => t.held)) void reopenHeld();
     }),
 
-    vscode.commands.registerCommand('agentbridge.newSession', async () => {
+    vscode.commands.registerCommand('ergane.newSession', async () => {
       const picked = await vscode.window.showQuickPick<ModelChoice>(MODEL_CHOICES, {
-        placeHolder: vscode.l10n.t('Select a model to start'),
+        placeHolder: vscode.l10n.t('Select a harness to start'),
       });
       if (picked) await startNew(picked.model);
     }),
 
-    // 탭 머리 아이콘의 고르기 창은 모델 셋 아래에 '보드 열기'를 둔다. 왼쪽 목록 머리에는 보드 열기
-    // 단추가 따로 있어 ＋의 창(agentbridge.newSession)에는 넣지 않는다.
-    vscode.commands.registerCommand('agentbridge.newSessionFromTab', async () => {
-      const openBoard: vscode.QuickPickItem = { label: `$(robot) ${vscode.l10n.t('Open Board')}` };
+    // 탭 머리 아이콘의 고르기 창은 모델 목록 아래에 '보드 열기'를 둔다. 왼쪽 목록 머리에는 보드 열기
+    // 단추가 따로 있어 ＋의 창(ergane.newSession)에는 넣지 않는다.
+    vscode.commands.registerCommand('ergane.newSessionFromTab', async () => {
+      const openBoard: vscode.QuickPickItem = {
+        label: vscode.l10n.t('Open board'),
+        iconPath: {
+          light: vscode.Uri.joinPath(context.extensionUri, 'apps/extension/media/board-light.svg'),
+          dark: vscode.Uri.joinPath(context.extensionUri, 'apps/extension/media/board-dark.svg'),
+        },
+      };
       const picked = await vscode.window.showQuickPick<ModelChoice | vscode.QuickPickItem>(
         [...MODEL_CHOICES, { label: '', kind: vscode.QuickPickItemKind.Separator }, openBoard],
-        { placeHolder: vscode.l10n.t('Select a model to start') },
+        { placeHolder: vscode.l10n.t('Select a harness to start') },
       );
       if (!picked) return;
       if (picked === openBoard) {
-        void vscode.commands.executeCommand('agentbridge.openBoard');
+        void vscode.commands.executeCommand('ergane.openBoard');
         return;
       }
       await startNew((picked as ModelChoice).model);
     }),
 
     // 탭 머리의 모델 고르기 창이 부르는 내부 명령(매니페스트에 없다).
-    vscode.commands.registerCommand('agentbridge.newSessionWithModel', async (model: Harness) => {
+    vscode.commands.registerCommand('ergane.newSessionWithModel', async (model: Harness) => {
       if (HARNESSES.includes(model)) await startNew(model);
     }),
 
     // 인자는 `{ sessionId }`면 된다. 세션 목록 줄(SessionListItem)을 그대로 넘겨도 된다.
-    vscode.commands.registerCommand('agentbridge.openSession', async (arg?: Partial<SessionListItem>) => {
+    vscode.commands.registerCommand('ergane.openSession', async (arg?: Partial<SessionListItem>) => {
       if (!arg?.sessionId) return;
       await showSession(arg.sessionId, false, arg);
     }),
 
-    vscode.commands.registerCommand('agentbridge.selectSession', async () => {
-      if (!vscode.workspace.workspaceFolders?.[0]) {
-        void vscode.window.showWarningMessage(vscode.l10n.t('AgentBridge: Open a workspace folder first.'));
-        return;
-      }
+    vscode.commands.registerCommand('ergane.selectSession', async () => {
       let sessions: SessionListItem[];
       try {
         sessions = await listSessions();
@@ -2284,7 +2302,7 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
       }
       const items: SessionChoice[] = sessions.map((s) => ({
         label: sessionLabel(s),
-        description: `${s.model ? CLI_DISPLAY_NAME[s.model] : 'Terminal'} · ${s.running ? 'active' : timeAgo(s.lastChattedAt ?? s.createdAt)}`,
+        description: `${s.model ? cliDisplayName(s.model) : vscode.l10n.t('Terminal')} · ${s.running ? vscode.l10n.t('Running') : timeAgo(s.lastChattedAt ?? s.createdAt)}`,
         session: s,
       }));
       const picked = await vscode.window.showQuickPick(items, { placeHolder: vscode.l10n.t('Select a session') });
@@ -2293,10 +2311,10 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
 
     // 창을 다시 열 때 열려 있던 탭을 되살린다. 웹뷰가 서면 session.open으로 붙는다 — 살아 있으면 다시 붙고,
     // 끝났으면 core가 이어 연다(spec/03 7.4절). 그 사이 지워진 세션은 not-found로 탭을 닫는다.
-    vscode.window.registerWebviewPanelSerializer('agentbridge.chat', {
+    vscode.window.registerWebviewPanelSerializer('ergane.chat', {
       async deserializeWebviewPanel(panel: vscode.WebviewPanel, raw: unknown): Promise<void> {
         const state = parseRestoreState(raw);
-        if (!state || !vscode.workspace.workspaceFolders?.[0] || getActivePanel(state.sessionId)) {
+        if (!state || getActivePanel(state.sessionId)) {
           panel.dispose();
           return;
         }

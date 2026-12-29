@@ -25,6 +25,7 @@
 pub mod increment;
 pub mod js;
 pub mod reader;
+mod served;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -34,6 +35,7 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::{Map, Value};
 
+use crate::chat_server::ServerKey;
 use crate::contracts::{TurnEvents, TurnSignal, TurnTarget};
 use crate::core::Core;
 use crate::error::CoreError;
@@ -44,6 +46,7 @@ use crate::registry::{BoxFuture, Registry};
 use crate::types::{SessionKind, SessionMeta, TurnRecord};
 use crate::workspace_store::{self, SessionPatch};
 use reader::{Carry, ReaderCtx};
+pub use served::switch_served_record;
 
 /// 종료 신호 하나에 대한 다시 읽기 간격(spec/03 8.1절).
 pub const SIGNAL_RETRY_DELAYS: [Duration; 4] = [
@@ -280,7 +283,7 @@ fn current_record(core: &Core, target: &TurnTarget, given: Option<&Path>) -> Opt
         .or_else(|| crate::harness_name::find_claude_transcript(core.home(), &now))
 }
 
-/// claude 종료·시작 신호의 하니스 세션 id를 세션의 지금 id와 견준 결과(`switch_claude_record`).
+/// 종료·시작 신호의 하니스 세션 id를 세션의 지금 id와 견준 결과(`switch_claude_record`·`switch_opencode_record`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClaudeRecord {
     /// 지금 기록의 신호다.
@@ -341,7 +344,10 @@ pub async fn switch_claude_record(
                 .sessions()
                 .into_iter()
                 .find(|m| m.session_id == *sid)
-                .ok_or_else(|| CoreError::not_found(format!("세션이 없다: {sid}")))?;
+                .ok_or_else(|| {
+                    CoreError::not_found(format!("세션이 없다: {sid}"))
+                        .with_text("session.not-found", [])
+                })?;
             let old = meta.model_session_id.clone().unwrap_or_else(|| sid.clone());
             let mut prior = meta.prior_model_session_ids.unwrap_or_default();
             if old == new_id {
@@ -434,7 +440,10 @@ pub async fn adopt_claude_id(
             .sessions()
             .into_iter()
             .find(|m| m.session_id == sid)
-            .ok_or_else(|| CoreError::not_found(format!("세션이 없다: {sid}")))?;
+            .ok_or_else(|| {
+                CoreError::not_found(format!("세션이 없다: {sid}"))
+                    .with_text("session.not-found", [])
+            })?;
         let old = meta.model_session_id.unwrap_or_else(|| sid.clone());
         if old == new_id {
             return Ok(());
@@ -466,6 +475,10 @@ async fn tick(
     last_chatted: &LastChattedFn,
 ) {
     if core.readonly_reason().is_some() {
+        return;
+    }
+    if target.harness.uses_server() {
+        served::tick(core, target, false, finalize, last_chatted).await;
         return;
     }
     let sub = target.parent_session_id.is_some();
@@ -620,6 +633,36 @@ impl Recorder {
     }
 }
 
+impl Recorder {
+    /// 서버를 쓰는 하니스는 읽을 자리가 파일이 아니라 지금 대화다. 종료 신호가 오면 대개 턴의 끝이 이미 적혀 있어 한 번에
+    /// 끝난다.
+    fn served_ended(
+        &self,
+        core: Core,
+        target: TurnTarget,
+    ) -> BoxFuture<'static, Result<(), CoreError>> {
+        let entry = self.entry(&target);
+        let weak = core.downgrade();
+        let delays = self.delays.clone();
+        let last_chatted = self.last_chatted.clone();
+        tokio::spawn(async move {
+            let start = tokio::time::Instant::now();
+            for d in delays {
+                tokio::time::sleep_until(start + d).await;
+                if entry.ended.load(Ordering::SeqCst) {
+                    return;
+                }
+                let Some(core) = weak.upgrade() else { return };
+                let target = entry.target.lock().expect("target").clone();
+                if served::tick(&core, &target, true, false, &last_chatted).await {
+                    return;
+                }
+            }
+        });
+        Box::pin(async { Ok(()) })
+    }
+}
+
 impl TurnEvents for Recorder {
     fn turn_started(
         &self,
@@ -649,6 +692,9 @@ impl TurnEvents for Recorder {
     ) -> BoxFuture<'static, Result<(), CoreError>> {
         if core.readonly_reason().is_some() {
             return Box::pin(async { Ok(()) });
+        }
+        if target.harness.uses_server() {
+            return self.served_ended(core, target);
         }
         let Some(path) = signal
             .transcript_path
@@ -755,8 +801,18 @@ pub async fn catch_up_with(core: Core, last_chatted: LastChattedFn) {
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
         .collect();
     ws_ids.sort();
+    let mut down: Vec<ServerKey> = vec![];
     for ws in ws_ids {
-        for (target, path, closed) in catch_up_targets(&core, &ws) {
+        for (target, path, closed, server) in catch_up_targets(&core, &ws) {
+            if let Some(key) = server {
+                if down.contains(&key) {
+                    continue;
+                }
+                if key.connected(&core).await.is_none() {
+                    down.push(key);
+                    continue;
+                }
+            }
             tick(
                 &core,
                 &target,
@@ -766,6 +822,23 @@ pub async fn catch_up_with(core: Core, last_chatted: LastChattedFn) {
                 &last_chatted,
             )
             .await;
+        }
+    }
+}
+
+/// 꺼져 있던 하니스 서버를 켠 뒤, 그동안 읽지 못한 턴을 따라잡는다(spec/03 8.1절).
+pub async fn catch_up_server(core: Core, harness: Harness) {
+    let Ok(rd) = std::fs::read_dir(core.paths().workspaces_dir()) else {
+        return;
+    };
+    for ws in rd
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+    {
+        for (target, ..) in catch_up_targets(&core, &ws) {
+            if target.harness == harness {
+                served::tick(&core, &target, false, false, &default_last_chatted()).await;
+            }
         }
     }
 }
@@ -785,7 +858,10 @@ fn started_after(start: &Value, signal: &Value) -> bool {
     }
 }
 
-fn catch_up_targets(core: &Core, ws: &str) -> Vec<(TurnTarget, Option<PathBuf>, bool)> {
+/// 대상, transcript 경로, 열린 턴을 닫아도 되는가, 읽을 서버.
+type CatchUp = (TurnTarget, Option<PathBuf>, bool, Option<ServerKey>);
+
+fn catch_up_targets(core: &Core, ws: &str) -> Vec<CatchUp> {
     let paths = core.paths();
     let Some(doc) = read_json(&paths.workspace_json(ws)) else {
         return vec![];
@@ -820,7 +896,9 @@ fn catch_up_targets(core: &Core, ws: &str) -> Vec<(TurnTarget, Option<PathBuf>, 
             && m.prior_model_session_ids
                 .as_ref()
                 .is_some_and(|p| !p.is_empty());
-        if path.is_none() && !cleared {
+        // 서버를 쓰는 하니스는 읽을 자리가 지금 대화다.
+        let server = ServerKey::of(&m).filter(|_| m.model_session_id.is_some());
+        if path.is_none() && !cleared && server.is_none() {
             continue;
         }
         let complete = signal.get("complete").and_then(Value::as_bool) == Some(true);
@@ -837,6 +915,7 @@ fn catch_up_targets(core: &Core, ws: &str) -> Vec<(TurnTarget, Option<PathBuf>, 
             },
             path,
             complete && !began_later,
+            server,
         ));
     }
     out

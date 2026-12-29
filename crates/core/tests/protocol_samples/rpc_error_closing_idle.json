@@ -9,7 +9,11 @@
       "message": "core가 내려가는 중이다",
       "data": {
         "kind": "closing",
-        "reason": "idle"
+        "reason": "idle",
+        "text": {
+          "code": "kind.closing",
+          "args": {}
+        }
       }
     }
   },

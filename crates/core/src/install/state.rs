@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use crate::core::{Core, NewNotice, WeakCore};
 use crate::harness::Harness;
-use crate::protocol::{Event, NoticeButton, NoticeKind, notice_action_id};
+use crate::protocol::{Event, NoticeButton, NoticeKind, Text, notice_action_id};
 use crate::types::{HookIssue, HookIssueKind};
 
 const CODEX_HOOKS_TRUST_KEY: &str = "codex-hooks-trust";
@@ -21,11 +21,14 @@ fn issue_order(kind: HookIssueKind) -> u8 {
     }
 }
 
+/// 종류, 로그의 국문, 화면의 문구.
+type Issue = (HookIssueKind, String, Text);
+
 #[derive(Default)]
 pub(crate) struct CoreInstallState {
     /// 전역 설정 파일(훅·스킬·규칙) 설치·수리를 직렬화한다. `Queues`와 독립이라 어느 줄에서든 부를 수 있다.
     pub install_lock: tokio::sync::Mutex<()>,
-    issues: Mutex<BTreeMap<(Harness, u8), (HookIssueKind, String)>>,
+    issues: Mutex<BTreeMap<(Harness, u8), Issue>>,
     codex_trust_notified: AtomicBool,
 }
 
@@ -57,7 +60,30 @@ fn hook_failed_standing_key(harness: Harness) -> String {
     format!("hook-failed:{harness}")
 }
 
-fn build_hook_failed_notice(harness: Harness, kind: HookIssueKind, reason: &str) -> NewNotice {
+/// 화면이 보일 문장. 이유는 실패한 오류의 문구를 안에 넣고, 문구가 없으면 로그를 보라고 한다.
+fn issue_text(harness: Harness, kind: HookIssueKind, cause: Option<Text>) -> Text {
+    let mut args = BTreeMap::from([("reason".to_owned(), "@hook.see-log".to_owned())]);
+    if let Some(cause) = cause {
+        args.extend(cause.args);
+        args.insert("reason".to_owned(), format!("@{}", cause.code));
+    }
+    args.insert("harness".to_owned(), harness.to_string());
+    Text {
+        code: match kind {
+            HookIssueKind::Install => "hook.install-failed",
+            HookIssueKind::Runtime => "hook.run-failed",
+        }
+        .to_owned(),
+        args,
+    }
+}
+
+fn build_hook_failed_notice(
+    harness: Harness,
+    kind: HookIssueKind,
+    reason: &str,
+    text: Text,
+) -> NewNotice {
     let stage = match kind {
         HookIssueKind::Install => "설치",
         HookIssueKind::Runtime => "실행",
@@ -66,6 +92,7 @@ fn build_hook_failed_notice(harness: Harness, kind: HookIssueKind, reason: &str)
         kind: NoticeKind::HookFailed,
         harness: Some(harness),
         message: format!("{harness} 훅 {stage}에 실패했다: {reason}"),
+        text,
         actions: vec![NoticeButton {
             id: notice_action_id::REINSTALL.into(),
             label: "다시 설치".into(),
@@ -83,8 +110,11 @@ fn sync_hook_failed_notice(core: &Core, state: &CoreInstallState, harness: Harne
     };
     let key = hook_failed_standing_key(harness);
     match active {
-        Some((kind, reason)) => {
-            core.set_standing_notice(&key, Some(build_hook_failed_notice(harness, kind, &reason)));
+        Some((kind, reason, text)) => {
+            core.set_standing_notice(
+                &key,
+                Some(build_hook_failed_notice(harness, kind, &reason, text)),
+            );
         }
         None => {
             core.set_standing_notice(&key, None);
@@ -98,11 +128,13 @@ pub(crate) fn set_issue_quiet(
     harness: Harness,
     kind: HookIssueKind,
     reason: String,
+    cause: Option<Text>,
 ) -> bool {
+    let text = issue_text(harness, kind, cause);
     let state = state_for(core);
     let mut issues = state.issues.lock().expect("hook issues");
-    let prev = issues.insert((harness, issue_order(kind)), (kind, reason.clone()));
-    prev.as_ref().map(|(_, r)| r.as_str()) != Some(reason.as_str())
+    let prev = issues.insert((harness, issue_order(kind)), (kind, reason.clone(), text));
+    prev.as_ref().map(|(_, r, _)| r.as_str()) != Some(reason.as_str())
 }
 
 /// 훅 문제 기록 하나를 지우기만 한다. 지운 것이 있으면 `true`.
@@ -145,7 +177,7 @@ pub fn record_hook_issue(
     kind: HookIssueKind,
     reason: impl Into<String>,
 ) {
-    if set_issue_quiet(core, harness, kind, reason.into()) {
+    if set_issue_quiet(core, harness, kind, reason.into(), None) {
         emit_hooks_changed(core);
     }
     sync_hook_failed_notice_for(core, harness);
@@ -173,10 +205,11 @@ pub fn hook_issues(core: &Core) -> Vec<HookIssue> {
     let issues = state.issues.lock().expect("hook issues");
     issues
         .iter()
-        .map(|(&(harness, _), (kind, reason))| HookIssue {
+        .map(|(&(harness, _), (kind, reason, text))| HookIssue {
             harness,
             kind: *kind,
             reason: reason.clone(),
+            text: Some(text.clone()),
         })
         .collect()
 }
@@ -194,6 +227,7 @@ pub fn emit_codex_hooks_trust_once(core: &Core) -> bool {
             kind: NoticeKind::CodexHooksTrust,
             harness: Some(Harness::Codex),
             message: CODEX_HOOKS_TRUST_MESSAGE.into(),
+            text: Text::new("codex.trust-hooks", []),
             actions: vec![NoticeButton {
                 id: notice_action_id::MUTE.into(),
                 label: "다시 보지 않기".into(),

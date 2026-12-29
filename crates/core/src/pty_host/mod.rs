@@ -459,10 +459,12 @@ impl PtyProcess {
             return Err(CoreError::invalid("PTY 크기는 1 이상이다"));
         }
         if !plan.cwd.is_dir() {
-            return Err(CoreError::failed(format!(
-                "작업 폴더가 없다: {}",
-                plan.cwd.display()
-            )));
+            return Err(
+                CoreError::failed(format!("작업 폴더가 없다: {}", plan.cwd.display())).with_text(
+                    "session.no-folder",
+                    [("path", plan.cwd.display().to_string())],
+                ),
+            );
         }
         // 띄우기 직전(spec/03 7.1절 3단계): 새 PTY는 턴이 진행 중이지 않은 상태에서 시작한다.
         match std::fs::remove_file(plan.replay_dir.join(TURN_START)) {
@@ -478,11 +480,14 @@ impl PtyProcess {
                 pixel_width: 0,
                 pixel_height: 0,
             })
-            .map_err(|e| CoreError::failed(format!("PTY를 열지 못했다: {e}")))?;
-        let child = pty
-            .slave
-            .spawn_command(command(&plan))
-            .map_err(|e| CoreError::failed(format!("하니스를 띄우지 못했다: {e}")))?;
+            .map_err(|e| {
+                CoreError::failed(format!("PTY를 열지 못했다: {e}"))
+                    .with_text("session.start-failed", [("detail", e.to_string())])
+            })?;
+        let child = pty.slave.spawn_command(command(&plan)).map_err(|e| {
+            CoreError::failed(format!("하니스를 띄우지 못했다: {e}"))
+                .with_text("session.start-failed", [("detail", e.to_string())])
+        })?;
         drop(pty.slave);
         let Some(pid) = child
             .process_id()

@@ -7,14 +7,32 @@ use serde_json::Value;
 
 use crate::fsutil::atomic_write;
 
-/// `turn-signal.json`의 `{ complete, at }`. 없거나 깨졌으면 `None`.
-pub(crate) fn read_signal(path: &Path) -> Option<(bool, u64)> {
+/// `turn-signal.json`에서 읽은 종료 신호.
+pub(crate) struct Signal {
+    pub complete: bool,
+    /// 실패 종료(`failed`)면 하니스가 준 오류 항목(`failure`)의 한 줄 JSON(spec/03 10.3절).
+    pub failure: Option<String>,
+    pub at: u64,
+}
+
+/// `turn-signal.json`의 `{ complete, failed, failure, at }`. 없거나 깨졌으면 `None`.
+pub(crate) fn read_signal(path: &Path) -> Option<Signal> {
     let v: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     let at = v
         .get("at")?
         .as_f64()
         .filter(|f| f.is_finite() && *f >= 0.0)? as u64;
-    Some((v.get("complete").and_then(Value::as_bool) == Some(true), at))
+    let failure = (v.get("failed").and_then(Value::as_bool) == Some(true)).then(|| {
+        v.get("failure")
+            .cloned()
+            .unwrap_or_else(|| Value::Object(Default::default()))
+            .to_string()
+    });
+    Some(Signal {
+        complete: v.get("complete").and_then(Value::as_bool) == Some(true),
+        failure,
+        at,
+    })
 }
 
 /// 읽음 표시 시각. 없거나 깨졌으면 0(아직 안 읽음).
@@ -27,9 +45,10 @@ pub(crate) fn read_mark(path: &Path) -> u64 {
         .map_or(0, |f| f as u64)
 }
 
-/// 안 읽은 보고: 완료 신호(미완이 아닌 종료 신호)가 마지막 읽음 표시보다 뒤.
+/// 안 읽은 보고: 완료 신호나 실패 종료 신호(미완이 아닌 종료 신호)가 마지막 읽음 표시보다 뒤.
 pub(crate) fn is_unread(signal: &Path, mark: &Path) -> bool {
-    matches!(read_signal(signal), Some((true, at)) if at > read_mark(mark))
+    read_signal(signal)
+        .is_some_and(|s| (s.complete || s.failure.is_some()) && s.at > read_mark(mark))
 }
 
 /// 읽음 표시를 쓴다(`agent read`만 부른다).

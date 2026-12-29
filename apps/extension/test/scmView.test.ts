@@ -3,7 +3,7 @@
 // 넘기는가다. 특히 사용자의 원본 저장소를 실수로 닫지 않는 것.
 import { strict as assert } from 'assert';
 import { registerRepo, syncIsolatedTrees, unregisterRepo } from '../src/core/scmView';
-import type { SessionListItem } from '@agentbridge/ui/protocol';
+import type { SessionListItem } from '@ergane/ui/protocol';
 import * as vscode from 'vscode';
 
 const TREE = '/tmp/ws/trees/golden-gate';

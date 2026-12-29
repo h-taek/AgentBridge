@@ -1,4 +1,4 @@
-//! AgentBridge core 라이브러리. 에이전트 연결 로직 전부(spec/03 3절).
+//! Ergane core 라이브러리. 에이전트 연결 로직 전부(spec/03 3절).
 //!
 //! 모듈마다 `register(r: &mut Registry)`로 요청·명령·알림 단추·연결 이벤트와 다른 모듈이 쓸 구현을 건다.
 //! `register_all`이 모두 부르고, `start`가 기동 순서대로 core를 띄운다.
@@ -7,9 +7,13 @@
 pub mod codex_app_server;
 pub mod env_probe;
 pub mod harness;
+pub mod hermes_gateway;
+pub mod hermes_tabs;
+pub mod opencode_server;
 pub mod paths;
 pub mod proc;
 pub mod settings;
+pub(crate) mod shared_server;
 pub mod shell;
 pub mod types;
 // ─── 서버와 연결 ───
@@ -55,10 +59,14 @@ pub mod usage;
 pub mod install;
 pub mod templates;
 // ─── 뷰어·검색·모니터·CLI ───
+pub mod browser;
+mod chat_server;
 pub mod cli;
+pub mod graph;
 pub mod monitor;
 pub mod search;
 pub mod viewer;
+pub mod whats_new;
 // ─── 기반 ───
 pub mod assets;
 pub mod cli_dispatch;
@@ -85,7 +93,7 @@ pub use crate::queues::{Lane, LockCtx, Queues};
 pub use crate::registry::Registry;
 
 /// 이 빌드의 버전. 배포본은 `<semver>`, 개발 빌드는 `<semver>+dev.<빌드 시각>`(spec/03 2.2절).
-pub const VERSION: &str = env!("AGENTBRIDGE_VERSION");
+pub const VERSION: &str = env!("ERGANE_VERSION");
 
 /// 마지막 화면이 떠난 뒤 내려가기까지 기다리는 시간(spec/03 2.1절).
 pub const IDLE_GRACE: Duration = Duration::from_secs(5);
@@ -146,8 +154,11 @@ pub fn register_all(r: &mut Registry) {
     templates::register(r);
     // 뷰어·검색·모니터·CLI
     viewer::register(r);
+    whats_new::register(r);
     search::register(r);
     monitor::register(r);
+    browser::register(r);
+    graph::register(r);
     cli::register(r);
 }
 
@@ -155,7 +166,7 @@ pub fn register_all(r: &mut Registry) {
 #[derive(Debug, Clone)]
 pub struct StartOptions {
     pub home: HomeEnv,
-    /// 참이면 `~/agentbridge/dev`를 루트로 쓴다.
+    /// 참이면 `~/ergane/dev`를 루트로 쓴다.
     pub dev: bool,
     pub idle_grace: Duration,
     /// 참이면 `logs/core.log`를 프로세스 전역 로그로 건다(`serve`).
@@ -309,14 +320,25 @@ fn check_installed(home: &HomeEnv, exe: &Path) -> Result<(), String> {
 /// 복구 실패 알림의 standing 키.
 pub const RECOVERY_FAILED_KEY: &str = "recovery-failed";
 
+fn test_env() -> BTreeMap<String, String> {
+    BTreeMap::from([
+        (usage::LOOKUP_ENV.to_owned(), "off".to_owned()),
+        // 이 프로세스의 실행 파일은 시험이라 색인하지 못한다.
+        (
+            graph::jobs::INDEXER_ENV.to_owned(),
+            "/usr/bin/false".to_owned(),
+        ),
+    ])
+}
+
 impl Core {
     /// 시험용: 이 프로세스 안에서 `home`을 HOME으로 삼는 core를 띄운다(하니스 폴더 덮어쓰기 없음).
-    /// 환경 변수는 비어 있다(이 프로세스의 환경을 읽지 않는다).
+    /// 환경 변수는 사용량 조회와 코드 색인 끔(`test_env`)뿐이다(이 프로세스의 환경을 읽지 않는다).
     pub async fn start_in_process(home: &Path, dev: bool) -> Result<Core, StartError> {
         start(StartOptions::with_env(
             HomeEnv::isolated(home),
             dev,
-            BTreeMap::new(),
+            test_env(),
         ))
         .await
     }
@@ -328,7 +350,7 @@ impl Core {
         configure: impl FnOnce(&mut Registry),
     ) -> Result<Core, StartError> {
         start_with(
-            StartOptions::with_env(HomeEnv::isolated(home), dev, BTreeMap::new()),
+            StartOptions::with_env(HomeEnv::isolated(home), dev, test_env()),
             configure,
         )
         .await
@@ -368,6 +390,7 @@ pub(crate) async fn run_startup_steps(
                 message: format!(
                     "복구 실패: {reason}, core.log 참고. 저장소를 바꾸는 요청은 받지 않는다."
                 ),
+                text: protocol::Text::new("recovery.failed", []),
                 actions: vec![],
             }),
         );

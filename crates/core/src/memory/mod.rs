@@ -31,8 +31,8 @@ use crate::fsutil::now_iso;
 use crate::git_remote;
 use crate::paths::Paths;
 use crate::protocol::{
-    Empty, Event, MemoryListResult, MemoryPathsResult, MemoryReadParams, MemorySetPinnedParams,
-    methods,
+    Empty, Event, MemoryDeleteParams, MemoryListResult, MemoryPathsResult, MemoryReadParams,
+    MemorySetPinnedParams, methods,
 };
 use crate::registry::{Registry, WorkspaceRegistered};
 use crate::types::{MemoryDoc, MemoryScope};
@@ -408,6 +408,7 @@ pub fn register(r: &mut Registry) {
                 let (_, rec) =
                     store::find(paths, std::slice::from_ref(side), &name).ok_or_else(|| {
                         CoreError::not_found(format!("\"{name}\"에 해당하는 기억이 없다"))
+                            .with_text("memory.not-found", [("name", name.to_string())])
                     })?;
                 Ok(MemoryDoc {
                     entry: rec.entry(),
@@ -430,6 +431,18 @@ pub fn register(r: &mut Registry) {
         if changed {
             ctx.core.emit_all(Event::MemoryChanged);
         }
+        Ok(Empty {})
+    });
+
+    r.handle::<methods::MemoryDelete, _, _>(|ctx, p: MemoryDeleteParams| async move {
+        with_side(
+            &ctx.core,
+            p.scope,
+            p.workspace_id.as_deref(),
+            |paths, side| store::delete(paths, std::slice::from_ref(side), &p.name),
+        )
+        .await?;
+        ctx.core.emit_all(Event::MemoryChanged);
         Ok(Empty {})
     });
 

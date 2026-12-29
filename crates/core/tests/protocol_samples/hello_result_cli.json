@@ -21,6 +21,9 @@
   "absent": [
     [
       "hostId"
+    ],
+    [
+      "scratchpadPath"
     ]
   ],
   "nulls": []

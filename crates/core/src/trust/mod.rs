@@ -44,11 +44,19 @@ fn read_json_object_strict(path: &Path, label: &str) -> Result<Map<String, Value
         Ok(_) => Err(CoreError::failed(format!(
             "{label} 설정이 객체가 아니다: {}",
             path.display()
-        ))),
+        ))
+        .with_text(
+            "hook.settings-damaged",
+            [("path", path.display().to_string())],
+        )),
         Err(e) => Err(CoreError::failed(format!(
             "{label} 설정 JSON이 깨져 있다: {} ({e})",
             path.display()
-        ))),
+        ))
+        .with_text(
+            "hook.settings-damaged",
+            [("path", path.display().to_string())],
+        )),
     }
 }
 

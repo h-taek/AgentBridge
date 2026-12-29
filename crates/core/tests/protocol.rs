@@ -1,21 +1,21 @@
 //! 메시지 타입의 TS 생성물과 직렬화 견본.
 //!
 //! - `generated_ts_is_current`: `packages/ui/src/protocol/`이 Rust 정의에서 만든 것과 같은가. 다르면
-//!   `AGENTBRIDGE_UPDATE_PROTOCOL=1 cargo test -p agentbridge-core --test protocol`로 다시 만든다.
+//!   `ERGANE_UPDATE_PROTOCOL=1 cargo test -p ergane-core --test protocol`로 다시 만든다.
 //! - `serialization_samples`: 실제 송신 경로(`codec::encode_event`·`encode_reply`·`encode_request`)로 만든 줄을
-//!   견본으로 만든다. `AGENTBRIDGE_SAMPLES_OUT=<폴더>`면 그 폴더에 쓰고(`scripts/check-protocol.mjs`가 실행마다 이것으로
-//!   새 견본을 받아 TS 타입·봉투·값을 검사한다), `AGENTBRIDGE_UPDATE_PROTOCOL=1`이면 `tests/protocol_samples/`를 다시 쓰고,
+//!   견본으로 만든다. `ERGANE_SAMPLES_OUT=<폴더>`면 그 폴더에 쓰고(`scripts/check-protocol.mjs`가 실행마다 이것으로
+//!   새 견본을 받아 TS 타입·봉투·값을 검사한다), `ERGANE_UPDATE_PROTOCOL=1`이면 `tests/protocol_samples/`를 다시 쓰고,
 //!   둘 다 없으면 저장소 견본과 같은지만 본다(덮어쓰지 않는다).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use agentbridge_core::error::{CoreError, ErrorKind};
-use agentbridge_core::harness::Harness;
-use agentbridge_core::protocol::codec::{encode_event, encode_reply, encode_request};
-use agentbridge_core::protocol::*;
-use agentbridge_core::settings::{SettingsError, SettingsValues};
-use agentbridge_core::types::*;
+use ergane_core::error::{CoreError, ErrorKind};
+use ergane_core::harness::Harness;
+use ergane_core::protocol::codec::{encode_event, encode_reply, encode_request};
+use ergane_core::protocol::*;
+use ergane_core::settings::{SettingsError, SettingsValues};
+use ergane_core::types::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -44,7 +44,7 @@ fn generated_ts_is_current() {
     export_ts(tmp.path()).unwrap();
     let fresh = read_dir_ts(tmp.path());
     let target = repo().join("packages/ui/src/protocol");
-    if std::env::var_os("AGENTBRIDGE_UPDATE_PROTOCOL").is_some() {
+    if std::env::var_os("ERGANE_UPDATE_PROTOCOL").is_some() {
         std::fs::create_dir_all(&target).unwrap();
         for old in read_dir_ts(&target).keys() {
             std::fs::remove_file(target.join(old)).unwrap();
@@ -70,7 +70,7 @@ fn generated_ts_is_current() {
     );
     assert!(
         differ.is_empty(),
-        "packages/ui/src/protocol이 Rust 정의와 다르다: {differ:?}. AGENTBRIDGE_UPDATE_PROTOCOL=1 cargo test -p agentbridge-core --test protocol 로 다시 만든다"
+        "packages/ui/src/protocol이 Rust 정의와 다르다: {differ:?}. ERGANE_UPDATE_PROTOCOL=1 cargo test -p ergane-core --test protocol 로 다시 만든다"
     );
 }
 
@@ -178,6 +178,8 @@ fn samples() -> Vec<Sample> {
         model: Some(Harness::Codex),
         model_session_id: None,
         prior_model_session_ids: None,
+        hermes_home: None,
+        launch_args: None,
         created_at: "2026-12-16T00:00:00.000Z".into(),
         closed_at: None,
         title: None,
@@ -189,11 +191,14 @@ fn samples() -> Vec<Sample> {
         sub_effort: None,
         parent_session_id: None,
         agent_name: None,
+        agent_role: None,
+        isolated: None,
         last_opened_at: None,
         cleaned_at: None,
         merged_at: None,
         round_kept_at: None,
         board_hidden_at: None,
+        pinned_at: None,
     };
     let turn = TurnRecord {
         id: "codex:t#1".into(),
@@ -218,6 +223,26 @@ fn samples() -> Vec<Sample> {
     let closing = CoreError::closing().with_close_reason(CloseReason::Idle);
     vec![
         event(
+            "event_browser_command",
+            Event::BrowserCommand(BrowserCommandParams {
+                request_id: "r1".into(),
+                session_id: "s1".into(),
+                workspace_id: "w1".into(),
+                argv: vec!["tabs".into()],
+            }),
+        ),
+        request(
+            "request_browser_result",
+            "browser.result",
+            &BrowserResultParams {
+                request_id: "r1".into(),
+                exit_code: 2,
+                stdout: "out".into(),
+                stderr: "err".into(),
+            },
+        )
+        .ints(&[&["exitCode"]]),
+        event(
             "event_session_output",
             Event::SessionOutput(SessionOutputParams {
                 session_id: "s1".into(),
@@ -233,6 +258,7 @@ fn samples() -> Vec<Sample> {
                 kind: NoticeKind::CliNotFound,
                 harness: Some(Harness::Claude),
                 message: "claude CLI를 찾을 수 없다".into(),
+                text: Some(Text::new("cli.not-found", [("harness", "claude".into())])),
                 actions: None,
             }),
         )
@@ -245,11 +271,12 @@ fn samples() -> Vec<Sample> {
                 core_version: "0.12.2".into(),
                 protocol: 1,
                 host_id: None,
+                scratchpad_path: None,
                 running_sessions: 0,
             },
         )
         .ints(&[&["protocol"], &["runningSessions"]])
-        .absent(&[&["hostId"]]),
+        .absent(&[&["hostId"], &["scratchpadPath"]]),
         error("rpc_error_version_mismatch", &mismatch)
             .ints(&[&["code"], &["data", "runningSessions"]]),
         error("rpc_error_closing_idle", &closing).ints(&[&["code"]]),
@@ -278,6 +305,7 @@ fn samples() -> Vec<Sample> {
                 effort: None,
                 title: None,
                 prompt: None,
+                files: None,
                 shell: Some("/bin/zsh".into()),
                 cols: 120,
                 rows: 40,
@@ -293,6 +321,7 @@ fn samples() -> Vec<Sample> {
                 errors: vec![SettingsError {
                     key: None,
                     message: "깨졌다".into(),
+                    text: None,
                 }],
             },
         )
@@ -310,11 +339,61 @@ fn samples() -> Vec<Sample> {
                     harness: Harness::Agy,
                     kind: HookIssueKind::Install,
                     reason: "설치 실패".into(),
+                    text: None,
                 }],
             },
         )
         .ints(&[&["turns", "0", "userBytes"]])
         .absent(&[&["ir"], &["turns", "0", "toolCalls", "0", "summary"]]),
+        reply(
+            "graph_file",
+            "graph.file",
+            &GraphFileResult {
+                functions: vec![GraphFunction {
+                    name: "run".into(),
+                    line: 3,
+                }],
+                calls: vec![GraphCall {
+                    from: 0,
+                    to: 0,
+                    certain: true,
+                }],
+                links: vec![GraphLink {
+                    path: "a.ts".into(),
+                    function: None,
+                    name: None,
+                    direction: GraphDirection::Out,
+                    certain: false,
+                }],
+            },
+        )
+        .ints(&[&["functions", "0", "line"], &["calls", "0", "from"]])
+        .absent(&[&["links", "0", "function"], &["links", "0", "name"]]),
+        reply(
+            "graph_overview",
+            "graph.overview",
+            &GraphOverviewResult {
+                state: GraphState::Ready,
+                done: 2,
+                total: 2,
+                files: vec![GraphFileNode {
+                    path: "a.ts".into(),
+                    symbols: 1,
+                }],
+                links: vec![(0, 1)],
+            },
+        )
+        .ints(&[&["done"], &["files", "0", "symbols"], &["links", "0", "0"]]),
+        reply(
+            "graph_search",
+            "graph.search",
+            &vec![GraphHit {
+                path: "a.ts".into(),
+                function: None,
+                line: None,
+            }],
+        )
+        .absent(&[&["0", "function"], &["0", "line"]]),
         reply(
             "monitor_list",
             "monitor.list",
@@ -327,11 +406,17 @@ fn samples() -> Vec<Sample> {
                             series: vec![MonitorSeries {
                                 label: "cpu".into(),
                                 points: vec![(0.0, 1.5), (1.0, 2.5)],
+                                color: Some("#4fc1ff".into()),
                             }],
                             x_label: None,
                             y_label: Some("%".into()),
                         },
                         updated_at: "2026-12-16T00:00:00.000Z".into(),
+                        watch: Some(MonitorWatch {
+                            cmd: "uptime-json".into(),
+                            every: 2,
+                        }),
+                        error: None,
                     },
                     MonitorItem {
                         key: "dl".into(),
@@ -340,13 +425,91 @@ fn samples() -> Vec<Sample> {
                             value: 3.0,
                             max: 10.0,
                             label: None,
+                            color: None,
                         },
                         updated_at: "2026-12-16T00:00:00.000Z".into(),
+                        watch: None,
+                        error: None,
                     },
                 ],
             },
         )
-        .absent(&[&["items", "0", "xLabel"], &["items", "1", "label"]]),
+        .absent(&[
+            &["items", "0", "xLabel"],
+            &["items", "0", "error"],
+            &["items", "1", "label"],
+            &["items", "1", "color"],
+            &["items", "1", "watch"],
+        ]),
+        request(
+            "memory_delete_params",
+            "memory.delete",
+            &MemoryDeleteParams {
+                scope: MemoryScope::Global,
+                name: "old-note".into(),
+                workspace_id: None,
+            },
+        )
+        .absent(&[&["workspaceId"]]),
+        reply(
+            "install_harnesses",
+            "install.harnesses",
+            &InstallHarnessesResult {
+                harnesses: vec![
+                    HarnessInstallInfo {
+                        harness: Harness::Claude,
+                        path: Some("/usr/local/bin/claude".into()),
+                        version: Some("2.1.0 (Claude Code)".into()),
+                        logged_in: true,
+                    },
+                    HarnessInstallInfo {
+                        harness: Harness::Codex,
+                        path: Some("/usr/local/bin/codex".into()),
+                        version: None,
+                        logged_in: false,
+                    },
+                    HarnessInstallInfo {
+                        harness: Harness::Agy,
+                        path: None,
+                        version: None,
+                        logged_in: false,
+                    },
+                ],
+            },
+        )
+        .absent(&[
+            &["harnesses", "1", "version"],
+            &["harnesses", "2", "path"],
+            &["harnesses", "2", "version"],
+        ]),
+        reply(
+            "search_query",
+            "search.query",
+            &SearchQueryResult {
+                sessions: vec![SearchSessionHit {
+                    workspace_id: "app-1a2b".into(),
+                    session_id: "s1".into(),
+                    title: "배포 작업".into(),
+                    workspace_title: "알파".into(),
+                    updated_at: "2026-12-16T00:00:00.000Z".into(),
+                }],
+                conversations: vec![SearchConversationHit {
+                    source: ConversationSource::Ir,
+                    workspace_id: "app-1a2b".into(),
+                    session_id: None,
+                    turn_id: None,
+                    snapshot_name: None,
+                    title: "알파".into(),
+                    excerpt: "배포 목표".into(),
+                    updated_at: "2026-12-16T00:30:00.000Z".into(),
+                }],
+            },
+        )
+        .absent(&[
+            &["conversations", "0", "sessionId"],
+            &["conversations", "0", "turnId"],
+            &["conversations", "0", "snapshotName"],
+        ]),
         request(
             "hook_event_params",
             "hook.event",
@@ -437,12 +600,12 @@ fn serialization_samples() {
             std::fs::write(dir.join(name), body).unwrap();
         }
     };
-    if let Some(out) = std::env::var_os("AGENTBRIDGE_SAMPLES_OUT") {
+    if let Some(out) = std::env::var_os("ERGANE_SAMPLES_OUT") {
         write_to(Path::new(&out));
         return;
     }
     let repo_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/protocol_samples");
-    if std::env::var_os("AGENTBRIDGE_UPDATE_PROTOCOL").is_some() {
+    if std::env::var_os("ERGANE_UPDATE_PROTOCOL").is_some() {
         write_to(&repo_dir);
         return;
     }
@@ -456,6 +619,6 @@ fn serialization_samples() {
         .collect();
     assert!(
         differ.is_empty(),
-        "tests/protocol_samples가 송신 결과와 다르다: {differ:?}. AGENTBRIDGE_UPDATE_PROTOCOL=1 cargo test -p agentbridge-core --test protocol 로 다시 만든다"
+        "tests/protocol_samples가 송신 결과와 다르다: {differ:?}. ERGANE_UPDATE_PROTOCOL=1 cargo test -p ergane-core --test protocol 로 다시 만든다"
     );
 }

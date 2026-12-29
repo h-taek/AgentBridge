@@ -1,0 +1,55 @@
+{
+  "kind": "reply",
+  "type": "P.RequestResult<\"graph.file\">",
+  "line": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "result": {
+      "functions": [
+        {
+          "name": "run",
+          "line": 3
+        }
+      ],
+      "calls": [
+        {
+          "from": 0,
+          "to": 0,
+          "certain": true
+        }
+      ],
+      "links": [
+        {
+          "path": "a.ts",
+          "direction": "out",
+          "certain": false
+        }
+      ]
+    }
+  },
+  "integers": [
+    [
+      "functions",
+      "0",
+      "line"
+    ],
+    [
+      "calls",
+      "0",
+      "from"
+    ]
+  ],
+  "absent": [
+    [
+      "links",
+      "0",
+      "function"
+    ],
+    [
+      "links",
+      "0",
+      "name"
+    ]
+  ],
+  "nulls": []
+}

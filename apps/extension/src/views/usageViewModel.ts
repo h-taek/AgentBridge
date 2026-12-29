@@ -3,9 +3,9 @@
 // 웹뷰 스크립트는 템플릿 문자열 안이라 tsc가 안 본다. 판정은 전부 여기서 하고 웹뷰는 받은 것을
 // 그리기만 한다. 문구 조립(l10n)은 호출부 몫이라 여기서는 숫자만 준다.
 
-import modelColors from '@agentbridge/assets/colors.json';
-import type { UsageSnapshot } from '@agentbridge/ui/protocol';
-import { CLI_DISPLAY_NAME, type CliKind } from '../shared/types';
+import modelColors from '@ergane/assets/colors.json';
+import type { UsageSnapshot } from '@ergane/ui/protocol';
+import { cliDisplayName, type CliKind } from '../shared/types';
 
 const CLI_KINDS: readonly CliKind[] = ['claude', 'codex', 'agy'];
 /** usage.get의 snapshots를 하니스별로 찾기 쉽게 묶은 것. 자격증명이 없는 하니스는 없다. */
@@ -74,7 +74,7 @@ function meter(cli: CliKind, snapshot: UsageSnapshot, now: number): UsageMeterVi
     warn: shownRemaining !== null && shownRemaining < WARN_BELOW_PERCENT,
     dim: shownRemaining === null,
     tooltip: {
-      cliLabel: CLI_DISPLAY_NAME[cli],
+      cliLabel: cliDisplayName(cli),
       sessionRemaining: session ? remainingOf(session.usedPercent) : null,
       weeklyRemaining: weekly ? remainingOf(weekly.usedPercent) : null,
       resetsInMs: resetsAt === null ? null : Math.max(0, resetsAt - now),

@@ -70,14 +70,43 @@ pub enum SessionKind {
     Shell,
 }
 
-/// 세션 활동(spec/03 7.5절): 표시 없음·진행 중·완료·모름.
+/// 세션 활동(spec/03 7.5절): 표시 없음·진행 중·완료·실패·모름.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum SessionActivity {
     Idle,
     Running,
     Done,
+    /// 턴이 실패로 끝난 뒤 아직 보지 않음.
+    Failed,
     Unknown,
+}
+
+/// 서브의 역할(spec/02 4.7절). 없으면 보통 서브다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentRole {
+    /// 자기 서브를 띄울 수 있다.
+    Orchestrator,
+}
+
+/// 세션의 자리(spec/02 4.7절). 부모가 있으면 서브이고, 역할이 적혀 있으면 오케스트레이터다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Seat {
+    #[default]
+    Main,
+    Orchestrator,
+    Sub,
+}
+
+impl Seat {
+    pub fn of(parent: Option<&str>, role: Option<AgentRole>) -> Self {
+        match (parent, role) {
+            (None, _) => Seat::Main,
+            (Some(_), Some(AgentRole::Orchestrator)) => Seat::Orchestrator,
+            (Some(_), None) => Seat::Sub,
+        }
+    }
 }
 
 /// `workspace.json`의 세션 명부 한 줄(spec/03 6.3절).
@@ -93,6 +122,14 @@ pub struct SessionMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub prior_model_session_ids: Option<Vec<String>>,
+    /// hermes 대화가 있는 Hermes 홈. 프로필을 바꿔도 그 대화의 gateway에 붙는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hermes_home: Option<String>,
+    /// 이 세션에만 주는 실행 인자(`--args`). 다시 열 때 붙인다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub launch_args: Option<Vec<String>>,
     pub created_at: String,
     pub closed_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -126,6 +163,13 @@ pub struct SessionMeta {
     pub agent_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub agent_role: Option<AgentRole>,
+    /// 격리해서 띄운 서브면 참.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub isolated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub last_opened_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -139,6 +183,10 @@ pub struct SessionMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub board_hidden_at: Option<String>,
+    /// 고정한 시각(spec/02 2.2절).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pinned_at: Option<String>,
 }
 
 /// 같은 디스크 안 이동·이름 변경을 알아보는 폴더 표지. 셋이 모두 같아야 같은 폴더다.
@@ -457,7 +505,12 @@ pub enum HookIssueKind {
 pub struct HookIssue {
     pub harness: Harness,
     pub kind: HookIssueKind,
+    /// 로그의 국문.
     pub reason: String,
+    /// 화면이 보일 문장(하니스와 이유 포함).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text: Option<crate::protocol::Text>,
 }
 
 pub fn register(_r: &mut Registry) {}

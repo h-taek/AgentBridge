@@ -10,6 +10,7 @@
 //!   쪽이 `sized`로 기록한다(실패한 크기를 바뀐 것으로 치지 않는다).
 //! - '붙을 화면'은 `session.openTab`을 받고 아직 `session.open`으로 붙지 않은 화면이다. 마지막 화면이 떠났는지 판정할 때
 //!   붙은 화면으로 친다. 30초 안에 붙지 않았고 연결도 끊겼으면 떠난 것으로 본다(`expire_pending`).
+//! - 다른 기기에서 붙은 화면(`remote`)은 출력을 받고 크기 주인도 되지만, 세션이 끝나는지 판정할 때는 세지 않는다.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -22,6 +23,7 @@ pub const PENDING_GRACE: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Viewer {
+    remote: bool,
     cols: u16,
     rows: u16,
     /// 붙을 때 받은 스냅숏의 `seq`. 이보다 큰 출력만 보낸다.
@@ -84,18 +86,26 @@ impl ViewState {
         self.viewers.contains_key(host) || self.pending.contains_key(host)
     }
 
-    /// 붙은 화면 + 붙을 화면이 하나도 없다.
+    /// 이 기기의 붙은 화면 + 붙을 화면이 하나도 없다(세션을 끝낼 때다).
     pub fn is_empty(&self) -> bool {
-        self.viewers.is_empty() && self.pending.is_empty()
+        self.pending.is_empty() && self.viewers.values().all(|v| v.remote)
     }
 
-    /// 그 화면 말고 붙은 화면 수.
+    /// 그 화면 말고 붙은 이 기기의 화면 수.
     pub fn others(&self, host: &str) -> u32 {
-        self.viewers.keys().filter(|h| *h != host).count() as u32
+        self.viewers
+            .iter()
+            .filter(|(h, v)| *h != host && !v.remote)
+            .count() as u32
+    }
+
+    /// 다른 기기에서 붙은 화면이다.
+    pub fn is_remote(&self, host: &str) -> bool {
+        self.viewers.get(host).is_some_and(|v| v.remote)
     }
 
     /// 화면이 스냅숏 `since_seq`로 붙는다(다시 붙어도 같다). 주인이 없으면 이 화면이 주인이 되고 그 크기로 바꾼다.
-    pub fn attach(&mut self, host: &str, size: (u16, u16), since_seq: u64) -> Resize {
+    pub fn attach(&mut self, host: &str, remote: bool, size: (u16, u16), since_seq: u64) -> Resize {
         self.pending.remove(host);
         let n = self.next();
         let attached = self.viewers.get(host).map_or(n, |v| v.attached);
@@ -103,6 +113,7 @@ impl ViewState {
         self.viewers.insert(
             host.to_owned(),
             Viewer {
+                remote,
                 cols: size.0,
                 rows: size.1,
                 since_seq,
@@ -210,10 +221,10 @@ mod tests {
             }
             r
         };
-        let r = v.attach("a", (100, 30), 0);
+        let r = v.attach("a", false, (100, 30), 0);
         assert_eq!(ok(&mut v, r), Some((100, 30)), "첫 화면이 주인");
-        assert_eq!(v.attach("b", (120, 40), 5), None);
-        assert_eq!(v.attach("c", (90, 20), 5), None);
+        assert_eq!(v.attach("b", false, (120, 40), 5), None);
+        assert_eq!(v.attach("c", false, (90, 20), 5), None);
         assert_eq!(v.resize("b", (121, 41)), None, "주인 아닌 화면의 resize");
         let r = v.touch("c", None);
         assert_eq!(ok(&mut v, r), Some((90, 20)), "입력한 화면이 주인");
@@ -255,7 +266,7 @@ mod tests {
         assert!(v.expire_pending(t0 + PENDING_GRACE, |_| false));
         assert!(v.is_empty());
         v.reserve("b", t0);
-        v.attach("b", (80, 24), 0);
+        v.attach("b", false, (80, 24), 0);
         assert!(
             !v.expire_pending(t0 + PENDING_GRACE, |_| false),
             "붙으면 더는 붙을 화면이 아니다"

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/agentbridge"]
-# vt100은 0.16.2 원본을 들여온 사본이다. 원본에 더하거나 고친 것은 셋이고, 그 자리에 'AgentBridge 추가·수정' 주석이 있다.
+members = ["crates/core", "crates/ergane"]
+# vt100은 0.16.2 원본을 들여온 사본이다. 원본에 더하거나 고친 것은 셋이고, 그 자리에 'Ergane 추가·수정' 주석이 있다.
 # - 스냅숏: src/snapshot.rs의 `Screen::snapshot_formatted`와 그것이 읽는 상태 함수(screen.rs·grid.rs)
 # - 폭 줄이기: `Grid::set_size`가 끝 칸에 남은 전각 반쪽을 비우는 호출(grid.rs·row.rs)
 # - 대체 화면의 저장 속성: 대체 화면의 ESC 7이 기본 화면이 `?1049h`로 저장해 둔 속성을 덮지 않게 화면마다 따로 둔다(screen.rs)
@@ -17,7 +17,7 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
-agentbridge-core = { path = "crates/core" }
+ergane-core = { path = "crates/core" }
 vt100 = { path = "crates/vt100" }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "net", "process", "fs", "time", "sync", "signal", "io-util", "macros"] }
 serde = { version = "1.0.230", features = ["derive"] }
@@ -29,8 +29,11 @@ rustix = { version = "1.1.6", features = ["fs"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"] }
 axum = "0.8.9"
 sha2 = "0.11.3"
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 unicode-normalization = "0.1.26"
 uuid = { version = "1.29.3", features = ["v4"] }
+trash = "5.4.2"
 base64 = "0.23.1"
 regex = "1.13.2"
 time = { version = "0.3.55", features = ["formatting", "parsing", "macros"] }
@@ -39,6 +42,31 @@ anyhow = "1.0.105"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "std"] }
 libc = "0.2.191"
+globset = "0.4.22"
+shell-words = "1.1.1"
+ignore = "0.4.35"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+# 코드 그래프의 구문 분석(spec/03 3.11절). 문법이 바뀌면 graph/lang/queries의 규칙이 깨질 수 있어 버전을 고정한다.
+tree-sitter = "=0.27.3"
+tree-sitter-typescript = "=0.23.2"
+tree-sitter-javascript = "=0.25.0"
+tree-sitter-python = "=0.25.0"
+tree-sitter-rust = "=0.24.2"
+tree-sitter-go = "=0.25.0"
+tree-sitter-java = "=0.23.5"
+tree-sitter-kotlin-ng = "=1.1.0"
+tree-sitter-swift = "=0.7.4"
+tree-sitter-c = "=0.24.2"
+tree-sitter-cpp = "=0.23.4"
+tree-sitter-c-sharp = "=0.25.0"
+tree-sitter-php = "=0.26.0"
+tree-sitter-ruby = "=0.23.1"
+tree-sitter-scala = "=0.26.15"
+tree-sitter-dart = "=0.3.0"
+tree-sitter-lua = "=0.5.0"
+tree-sitter-objc = "=3.0.2"
+tree-sitter-r = "=1.3.0"
+tree-sitter-solidity = "=1.2.13"
 tempfile = "3.27.0"
 
 [workspace.lints.rust]

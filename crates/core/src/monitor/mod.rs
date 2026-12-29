@@ -1,26 +1,28 @@
 //! 모니터 항목 보관과 변경 이벤트, `monitor …` 명령·`monitor.list`(spec/03 3.10절, spec/02 6.9절).
 //!
-//! 항목은 워크스페이스 폴더의 `monitors.json`(`{ "items": [...] }`)에 넣은 순서대로 둔다. 같은 키를 다시 넣으면 그 자리를
-//! 덮는다(순서는 그대로, `updatedAt`만 바뀐다). 쓰기는 워크스페이스 줄 안에서 하고 `monitor.changed`를 그 워크스페이스를 연
-//! 화면에 보낸다.
+//! 항목은 메모리에만 넣은 순서대로 둔다. core가 내려가면 갱신 명령까지 함께 사라진다. 같은 키를 다시 넣으면 그 자리를 덮는다(순서는
+//! 그대로, `updatedAt`만 바뀐다). 바뀌면 `monitor.changed`를 그 워크스페이스를 연 화면에 보낸다.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::sync::Mutex;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use crate::cli::args::{fail, reject};
+use crate::cli::screens::desktop_only;
 use crate::core::Core;
 use crate::error::CoreError;
-use crate::fsutil::{atomic_write, now_iso};
+use crate::fsutil::now_iso;
 use crate::protocol::{
-    CliRunResult, Event, LabelValue, MonitorBody, MonitorItem, MonitorListResult, MonitorSeries,
-    WorkspaceRef, methods,
+    CliRunResult, Empty, Event, LabelValue, MonitorBody, MonitorItem, MonitorListResult,
+    MonitorSeries, MonitorWatch, WorkspaceRef, methods,
 };
 use crate::registry::{CliCtx, Registry};
 use crate::workspace_id::is_safe_segment;
 
 #[cfg(test)]
 mod tests;
+pub mod watch;
 
 /// 키 길이 상한.
 pub const KEY_MAX: usize = 40;
@@ -78,6 +80,21 @@ fn opt_string(o: &Map<String, Value>, key: &str) -> Result<Option<String>, Strin
     }
 }
 
+/// `color`: `#rgb`·`#rrggbb`.
+fn opt_color(o: &Map<String, Value>, what: &str) -> Result<Option<String>, String> {
+    match o.get("color") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s))
+            if matches!(s.len(), 4 | 7)
+                && s.starts_with('#')
+                && s[1..].bytes().all(|b| b.is_ascii_hexdigit()) =>
+        {
+            Ok(Some(s.clone()))
+        }
+        Some(_) => Err(format!("{what}는 #rgb나 #rrggbb여야 한다")),
+    }
+}
+
 fn array<'a>(
     o: &'a Map<String, Value>,
     key: &str,
@@ -108,6 +125,7 @@ fn label_values(items: &[Value], key: &str) -> Result<Vec<LabelValue>, String> {
                     o.get("value").unwrap_or(&Value::Null),
                     &format!("{key}[{i}].value"),
                 )?,
+                color: opt_color(o, &format!("{key}[{i}].color"))?,
             })
         })
         .collect()
@@ -135,7 +153,11 @@ fn series(items: &[Value]) -> Result<Vec<MonitorSeries>, String> {
                     _ => Err(format!("series[{i}].points[{j}]는 [x, y] 쌍이어야 한다")),
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            Ok(MonitorSeries { label, points })
+            Ok(MonitorSeries {
+                label,
+                points,
+                color: opt_color(o, &format!("series[{i}].color"))?,
+            })
         })
         .collect()
 }
@@ -163,6 +185,7 @@ pub fn parse_item(key: &str, json_text: &str, now: &str) -> Result<MonitorItem, 
             value: number(o.get("value").unwrap_or(&Value::Null), "value")?,
             max: number(o.get("max").unwrap_or(&Value::Null), "max")?,
             label: opt_string(o, "label")?,
+            color: opt_color(o, "color")?,
         },
         Some("text") => {
             let text = string(o.get("text"), "text")?;
@@ -195,6 +218,8 @@ pub fn parse_item(key: &str, json_text: &str, now: &str) -> Result<MonitorItem, 
         title: title.to_owned(),
         body,
         updated_at: now.to_owned(),
+        watch: None,
+        error: None,
     })
 }
 
@@ -209,38 +234,33 @@ pub fn kind_of(item: &MonitorItem) -> &'static str {
     }
 }
 
-/// `monitors.json`을 읽는다. 없거나 깨졌으면 빈 목록이고, 모양이 틀린 항목은 건너뛴다.
-pub fn load(file: &Path) -> Vec<MonitorItem> {
-    let Ok(bytes) = std::fs::read(file) else {
-        return vec![];
-    };
-    let Ok(root) = serde_json::from_slice::<Value>(&bytes) else {
-        return vec![];
-    };
-    root.get("items")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| serde_json::from_value::<MonitorItem>(v.clone()).ok())
-                .collect()
-        })
-        .unwrap_or_default()
+/// 워크스페이스마다의 항목(넣은 순서). core가 쥔다.
+#[derive(Default)]
+pub struct Items(Mutex<HashMap<String, Vec<MonitorItem>>>);
+
+impl Items {
+    fn with<T>(&self, ws: &str, f: impl FnOnce(&mut Vec<MonitorItem>) -> T) -> T {
+        f(self
+            .0
+            .lock()
+            .expect("monitors")
+            .entry(ws.to_owned())
+            .or_default())
+    }
+
+    /// 지운 워크스페이스의 항목을 버린다.
+    pub(crate) fn forget(&self, ws: &str) {
+        self.0.lock().expect("monitors").remove(ws);
+    }
 }
 
-fn store(file: &Path, items: &[MonitorItem]) -> Result<(), CoreError> {
-    let mut text = serde_json::to_string_pretty(&json!({ "items": items }))
-        .map_err(|e| CoreError::failed(format!("monitors.json을 만들지 못했다: {e}")))?;
-    text.push('\n');
-    atomic_write(file, text.as_bytes())
-        .map_err(|e| CoreError::failed(format!("monitors.json을 쓰지 못했다: {e}")))
-}
-
-fn require_workspace(core: &Core, ws: &str) -> Result<(), CoreError> {
+pub(crate) fn require_workspace(core: &Core, ws: &str) -> Result<(), CoreError> {
     if !is_safe_segment(ws) {
         return Err(CoreError::invalid("워크스페이스 ID가 잘못됐다"));
     }
     if !crate::workspace_store::exists(core.paths(), ws) {
-        return Err(CoreError::not_found("워크스페이스를 찾을 수 없다"));
+        return Err(CoreError::not_found("워크스페이스를 찾을 수 없다")
+            .with_text("workspace.not-found", []));
     }
     Ok(())
 }
@@ -257,40 +277,57 @@ fn changed(core: &Core, ws: &str) {
 /// 항목을 넣거나 같은 키를 덮는다(자리 유지).
 pub async fn set_item(core: &Core, ws: &str, item: MonitorItem) -> Result<(), CoreError> {
     require_workspace(core, ws)?;
-    let file = core.paths().monitors_json(ws);
-    core.queues()
-        .workspace(ws)
-        .run(|| async {
-            let mut items = load(&file);
-            match items.iter_mut().find(|i| i.key == item.key) {
-                Some(slot) => *slot = item,
-                None => items.push(item),
-            }
-            store(&file, &items)?;
-            changed(core, ws);
-            Ok(())
-        })
-        .await?
+    core.monitors().with(ws, |items| {
+        match items.iter_mut().find(|i| i.key == item.key) {
+            Some(slot) => *slot = item,
+            None => items.push(item),
+        }
+    });
+    changed(core, ws);
+    Ok(())
 }
 
 /// 항목을 뺀다. 있었으면 참.
 pub async fn remove_item(core: &Core, ws: &str, key: &str) -> Result<bool, CoreError> {
     require_workspace(core, ws)?;
-    let file = core.paths().monitors_json(ws);
-    core.queues()
-        .workspace(ws)
-        .run(|| async {
-            let mut items = load(&file);
-            let before = items.len();
-            items.retain(|i| i.key != key);
-            if items.len() == before {
-                return Ok(false);
+    let removed = core.monitors().with(ws, |items| {
+        let before = items.len();
+        items.retain(|i| i.key != key);
+        items.len() != before
+    });
+    if removed {
+        changed(core, ws);
+    }
+    Ok(removed)
+}
+
+/// 갱신 명령 한 번의 결과를 넣는다. 항목이 빠졌거나 갱신 명령이 바뀌었으면 넣지 않고 거짓(그 갱신을 멈춘다).
+/// 성공이면 항목을 새 값으로 덮고(자리 · 갱신 명령 유지, 실패 문구는 지운다), 실패면 값을 두고 실패 문구만 적는다.
+pub fn apply_watch(
+    core: &Core,
+    ws: &str,
+    key: &str,
+    watch: &MonitorWatch,
+    result: Result<MonitorItem, String>,
+) -> bool {
+    let applied = core.monitors().with(ws, |items| {
+        let slot = items
+            .iter_mut()
+            .find(|i| i.key == key && i.watch.as_ref() == Some(watch))?;
+        match result {
+            Ok(mut item) => {
+                item.watch = Some(watch.clone());
+                *slot = item;
             }
-            store(&file, &items)?;
-            changed(core, ws);
-            Ok(true)
-        })
-        .await?
+            Err(message) if slot.error.as_deref() == Some(message.as_str()) => return Some(false),
+            Err(message) => slot.error = Some(message),
+        }
+        Some(true)
+    });
+    if applied == Some(true) {
+        changed(core, ws);
+    }
+    applied.is_some()
 }
 
 /// 넣은 순서의 항목 전부. 항목이 없는(또는 아직 등록 전인) 워크스페이스는 빈 목록이다.
@@ -298,12 +335,11 @@ pub async fn list_items(core: &Core, ws: &str) -> Result<Vec<MonitorItem>, CoreE
     if !is_safe_segment(ws) {
         return Err(CoreError::invalid("워크스페이스 ID가 잘못됐다"));
     }
-    let file = core.paths().monitors_json(ws);
-    core.queues()
-        .workspace(ws)
-        .run(|| async { load(&file) })
-        .await
+    Ok(core.monitors().with(ws, |items| items.clone()))
 }
+
+/// 판정 문구의 기능 이름(spec/02 4.1절).
+const FEATURE: &str = "모니터는";
 
 fn first_positional<'a>(args: &'a [String], cmd: &str) -> Result<&'a str, CliRunResult> {
     match args.first() {
@@ -313,6 +349,10 @@ fn first_positional<'a>(args: &'a [String], cmd: &str) -> Result<&'a str, CliRun
 }
 
 pub(crate) async fn cmd_set(ctx: CliCtx, args: Vec<String>) -> CliRunResult {
+    let note = match desktop_only(&ctx.core, &ctx.session, FEATURE) {
+        Ok(n) => n,
+        Err(r) => return r,
+    };
     let key = match first_positional(&args, "monitor set") {
         Ok(k) => k.to_owned(),
         Err(r) => return r,
@@ -328,12 +368,64 @@ pub(crate) async fn cmd_set(ctx: CliCtx, args: Vec<String>) -> CliRunResult {
     };
     let kind = kind_of(&item);
     match set_item(&ctx.core, &ctx.session.workspace_id, item).await {
-        Ok(()) => CliRunResult::ok(format!("모니터 항목을 넣었다 ({key}, {kind}).\n")),
+        Ok(()) => CliRunResult::ok(format!("모니터 항목을 넣었다 ({key}, {kind}).\n{note}")),
+        Err(e) => fail(&e),
+    }
+}
+
+pub(crate) async fn cmd_watch(ctx: CliCtx, args: Vec<String>) -> CliRunResult {
+    let note = match desktop_only(&ctx.core, &ctx.session, FEATURE) {
+        Ok(n) => n,
+        Err(r) => return r,
+    };
+    let key = match first_positional(&args, "monitor watch") {
+        Ok(k) => k.to_owned(),
+        Err(r) => return r,
+    };
+    if let Err(m) = validate_key(&key) {
+        return reject(m);
+    }
+    let cmd = match crate::cli::args::str_option(&args, "--cmd") {
+        Ok(Some(c)) => c,
+        Ok(None) => return reject("monitor watch에는 --cmd가 온다"),
+        Err(m) => return reject(m),
+    };
+    let every = match crate::cli::args::int_option(&args, "--every") {
+        Ok(Some(n)) => n,
+        Ok(None) => return reject("monitor watch에는 --every <초>가 온다"),
+        Err(m) => return reject(m),
+    };
+    let every = match watch::validate(&cmd, every) {
+        Ok(n) => n,
+        Err(m) => return reject(m),
+    };
+    let ws = ctx.session.workspace_id.clone();
+    if let Err(e) = require_workspace(&ctx.core, &ws) {
+        return fail(&e);
+    }
+    let Some(cwd) = watch::workspace_folder(&ctx.core, &ws) else {
+        return reject("워크스페이스 폴더를 찾을 수 없다");
+    };
+    // 넣기 전에 한 번 돌려 본다: 틀린 명령은 여기서 거절된다.
+    let mut item = match watch::run_once(&cmd, &cwd, &key, watch::RUN_LIMIT).await {
+        Ok(i) => i,
+        Err(m) => return reject(m),
+    };
+    let kind = kind_of(&item);
+    item.watch = Some(MonitorWatch { cmd, every });
+    match set_item(&ctx.core, &ws, item).await {
+        Ok(()) => CliRunResult::ok(format!(
+            "모니터 항목을 넣었다 ({key}, {kind}, {every}초마다 갱신).\n{note}"
+        )),
         Err(e) => fail(&e),
     }
 }
 
 pub(crate) async fn cmd_remove(ctx: CliCtx, args: Vec<String>) -> CliRunResult {
+    let note = match desktop_only(&ctx.core, &ctx.session, FEATURE) {
+        Ok(n) => n,
+        Err(r) => return r,
+    };
     let key = match first_positional(&args, "monitor remove") {
         Ok(k) => k.to_owned(),
         Err(r) => return r,
@@ -343,8 +435,8 @@ pub(crate) async fn cmd_remove(ctx: CliCtx, args: Vec<String>) -> CliRunResult {
         return reject(m);
     }
     match remove_item(&ctx.core, &ctx.session.workspace_id, &key).await {
-        Ok(true) => CliRunResult::ok(format!("모니터 항목을 뺐다 ({key}).\n")),
-        Ok(false) => CliRunResult::ok(format!("\"{key}\" 모니터 항목이 없다.\n")),
+        Ok(true) => CliRunResult::ok(format!("모니터 항목을 뺐다 ({key}).\n{note}")),
+        Ok(false) => CliRunResult::ok(format!("\"{key}\" 모니터 항목이 없다.\n{note}")),
         Err(e) => fail(&e),
     }
 }
@@ -362,19 +454,64 @@ pub fn render_list(items: &[MonitorItem]) -> String {
 }
 
 pub(crate) async fn cmd_list(ctx: CliCtx, _args: Vec<String>) -> CliRunResult {
+    let note = match desktop_only(&ctx.core, &ctx.session, FEATURE) {
+        Ok(n) => n,
+        Err(r) => return r,
+    };
     match list_items(&ctx.core, &ctx.session.workspace_id).await {
-        Ok(items) => CliRunResult::ok(render_list(&items)),
+        Ok(items) => CliRunResult::ok(render_list(&items) + &note),
         Err(e) => fail(&e),
     }
 }
 
 pub fn register(r: &mut Registry) {
     r.cli("monitor set", cmd_set);
+    r.cli("monitor watch", cmd_watch);
     r.cli("monitor remove", cmd_remove);
     r.cli_read("monitor list", cmd_list);
     r.handle::<methods::MonitorList, _, _>(|ctx, p| async move {
         Ok(MonitorListResult {
             items: list_items(&ctx.core, &p.workspace_id).await?,
         })
+    });
+
+    // 모니터 탭을 연 화면이 하나라도 있는 동안만 갱신 명령을 돌린다(watch.rs).
+    let table: watch::Table = Default::default();
+    let t = table.clone();
+    r.handle::<methods::MonitorOpen, _, _>(move |ctx, p| {
+        let t = t.clone();
+        async move {
+            let Some(host) = ctx.conn.host_id.clone() else {
+                return Err(CoreError::invalid("화면 연결만 모니터 탭을 연다"));
+            };
+            require_workspace(&ctx.core, &p.workspace_id)?;
+            let weak = ctx.core.downgrade();
+            // 이미 끊긴 화면이면 등록하지 않는다(끊김 처리가 이 등록 뒤에 와야 치운다).
+            ctx.core.if_host_alive(&host, || {
+                t.lock()
+                    .expect("watchers")
+                    .open(&weak, host.clone(), p.workspace_id.clone())
+            });
+            Ok(Empty {})
+        }
+    });
+    let t = table.clone();
+    r.handle::<methods::MonitorClose, _, _>(move |ctx, p| {
+        let t = t.clone();
+        async move {
+            if let Some(host) = &ctx.conn.host_id {
+                t.lock().expect("watchers").close(host, &p.workspace_id);
+            }
+            Ok(Empty {})
+        }
+    });
+    let t = table.clone();
+    r.on_host_detached(move |_core, host| {
+        let t = t.clone();
+        async move { t.lock().expect("watchers").detach(&host) }
+    });
+    r.on_shutdown(move |_core, _reason| {
+        let t = table.clone();
+        async move { t.lock().expect("watchers").stop_all() }
     });
 }

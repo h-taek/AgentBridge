@@ -1,4 +1,4 @@
-// AgentBridge 추가(원본 0.16.2에 없음).
+// Ergane 추가(원본 0.16.2에 없음).
 //
 // 나중에 붙은 화면이 지금 상태를 그대로 이어받게 하는 직렬화다. 원본의 `state_formatted()`는 보이는 화면과
 // 입력 모드만 담아, 대체 화면 켜짐·대체 화면 밑의 기본 화면·스크롤백·저장 커서·스크롤 영역이 빠진다.
@@ -244,5 +244,21 @@ mod tests {
                 "{name}: 기본 화면으로 돌아오면 `?1049h` 때의 빨강 글자"
             );
         }
+    }
+
+    // 잡는 결함: 창 높이가 줄면 맨 아래(가장 새) 줄이 사라져, 다시 붙은 화면에 그 줄이 빠진다. 기대값은 xterm 규칙 — 빈 아래 줄부터
+    // 줄이고, 모자라면 위쪽 줄을 스크롤로 올린다. 경우: 커서 아래가 비어 있음, 커서가 맨 아래.
+    #[test]
+    fn shrinking_height_keeps_the_newest_lines() {
+        let mut p = crate::Parser::new(6, 10, 100);
+        feed(&mut p, "1\r\n2\r\n3\r\n");
+        p.screen_mut().set_size(5, 10);
+        assert_eq!(p.screen().contents(), "1\n2\n3", "빈 줄만 줄어든다");
+        feed(&mut p, "4\r\n5");
+        p.screen_mut().set_size(3, 10);
+        feed(&mut p, "\r\n6");
+        assert_eq!(p.screen().contents(), "4\n5\n6");
+        p.screen_mut().set_scrollback(3);
+        assert_eq!(p.screen().contents(), "1\n2\n3", "밀린 줄은 스크롤에 있다");
     }
 }

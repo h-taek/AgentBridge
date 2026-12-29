@@ -162,16 +162,21 @@ struct Store {
     poll: std::sync::Mutex<Option<tokio::task::AbortHandle>>,
 }
 
+/// 사용량을 조회하는 하니스. opencode와 hermes는 조회하지 않는다(spec/02 5절).
+pub const HARNESSES: [Harness; 3] = [Harness::Claude, Harness::Codex, Harness::Agy];
+
 fn index(cli: Harness) -> usize {
-    match cli {
-        Harness::Claude => 0,
-        Harness::Codex => 1,
-        Harness::Agy => 2,
-    }
+    HARNESSES
+        .iter()
+        .position(|h| *h == cli)
+        .expect("사용량을 조회하는 하니스")
 }
 
 impl UsageView for Store {
     fn is_exhausted(&self, harness: Harness, now: SystemTime) -> bool {
+        if !HARNESSES.contains(&harness) {
+            return false;
+        }
         let slot = self.slots[index(harness)].read().expect("usage");
         slot.snapshot.as_ref().is_some_and(|snap| {
             snap.status == UsageStatus::Ok
@@ -214,6 +219,7 @@ async fn launch_renewal(
                 proc::run_quiet_classified(&mut command, None, limit, TimeoutSignal::Kill).await
             }
             Harness::Codex => codex_app_server::refresh_command(&mut command, version, limit).await,
+            Harness::Opencode | Harness::Hermes => unreachable!("사용량을 조회하지 않는다"),
         };
         result.map_err(|err| match err {
             QuietError::Spawn(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -227,6 +233,15 @@ async fn launch_renewal(
     if let Err(reason) = result {
         tracing::warn!(harness = %cli, reason, "사용량 토큰 갱신 실패");
     }
+}
+
+/// 이 환경 변수가 `off`인 core는 사용량을 조회하지 않는다. 시험이 쓴다: 임시 HOME의 core도 키체인은 사용자의 것을 읽어 실제
+/// 계정으로 조회하고, 토큰이 만료됐으면 실제 하니스를 띄운다.
+pub const LOOKUP_ENV: &str = "ERGANE_USAGE_LOOKUP";
+
+/// Whether the credential that usage lookups read exists. Local read only, no network request.
+pub async fn has_credentials(harness: Harness, home: &HomeEnv) -> bool {
+    credentials::read(harness, home).await.is_some()
 }
 
 /// One vendor lookup: read the credential, request, and renew it at most once.
@@ -330,7 +345,14 @@ impl Store {
     }
 
     async fn refresh(self: &Arc<Self>, core: &Core, force: bool) -> UsageResult {
-        let waiters: Vec<_> = Harness::ALL
+        if core
+            .process_env()
+            .get(LOOKUP_ENV)
+            .is_some_and(|v| v == "off")
+        {
+            return self.get();
+        }
+        let waiters: Vec<_> = HARNESSES
             .into_iter()
             .filter_map(|cli| self.schedule(core, cli, force))
             .collect();
@@ -408,6 +430,7 @@ where
             kind: ClientKind::Host,
             host_id: None,
             app: None,
+            app_version: None,
             session: None,
         },
         None,
@@ -550,7 +573,7 @@ mod tests {
     fn lookup_with_credential_renewal_fits_in_half_a_default_worker_stack() {
         const NAME: &str =
             "usage::tests::lookup_with_credential_renewal_fits_in_half_a_default_worker_stack";
-        const CHILD: &str = "AGENTBRIDGE_USAGE_STACK_CHILD";
+        const CHILD: &str = "ERGANE_USAGE_STACK_CHILD";
         if std::env::var_os(CHILD).is_none() {
             let out = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", NAME, "--test-threads=1"])

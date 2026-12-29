@@ -15,6 +15,7 @@ impl Runner for FakeRunner<'_> {
         harness: Harness,
         _cwd: &'a Path,
         _prompt: &'a str,
+        _source: Option<&'a SourceChat>,
     ) -> BoxFuture<'a, Result<String, RefineOutcome>> {
         Box::pin(async move {
             self.0
@@ -36,7 +37,7 @@ fn priority() -> SettingsValues {
 
 async fn watch_workspace(core: &Core) -> Arc<ConnShared> {
     let conn = Arc::new(ConnShared::new(1));
-    let host = core.attach_host(None, conn.clone()).unwrap();
+    let host = core.attach_host(None, None, conn.clone()).unwrap();
     core.set_host_workspaces(&host, vec!["w".into()]).await;
     conn
 }
@@ -79,6 +80,7 @@ async fn falls_back_after_quota_and_invalid_ir() {
             prompt: "summarize",
             settings: &priority(),
             trigger: Harness::Codex,
+            source: None,
         },
     )
     .await;
@@ -112,11 +114,7 @@ async fn exhausted_candidates_never_execute() {
     let home = HomeEnv::isolated(dir.path());
     let mut registry = Registry::new();
     let usage = Arc::new(FakeUsageView::default());
-    usage
-        .exhausted
-        .lock()
-        .unwrap()
-        .extend([Harness::Agy, Harness::Codex, Harness::Claude]);
+    usage.exhausted.lock().unwrap().extend(Harness::ALL);
     registry.provide_usage_view(usage);
     let core = Core::new(
         home.clone(),
@@ -136,6 +134,7 @@ async fn exhausted_candidates_never_execute() {
             prompt: "summarize",
             settings: &priority(),
             trigger: Harness::Codex,
+            source: None,
         },
     )
     .await;
@@ -166,18 +165,27 @@ fn version_change_rebuilds_readonly_box_without_touching_symlink_target() {
         .unwrap();
     assert_eq!(key, "CODEX_HOME");
     assert_eq!(fs::read_link(box_dir.join("auth.json")).unwrap(), auth);
-    assert_eq!(
-        fs::read_to_string(box_dir.join("config.toml")).unwrap(),
-        "[features]\nsuppress_unstable_features_warning = true\n"
+    assert!(
+        fs::read_to_string(box_dir.join("config.toml"))
+            .unwrap()
+            .contains("model_instructions_file = \"instructions.md\"\n")
     );
+    assert!(box_dir.join("instructions.md").is_file());
     assert!(!box_dir.join(".tmp/plugins").exists());
 
     let readonly = box_dir.join("readonly");
     fs::create_dir(&readonly).unwrap();
     fs::write(readonly.join("old"), b"old").unwrap();
     fs::set_permissions(&readonly, fs::Permissions::from_mode(0o500)).unwrap();
+    fs::write(box_dir.join("config.toml"), "stale = true").unwrap();
     home::prepare(&home_env, &paths, Harness::Codex, &executable).unwrap();
     assert!(readonly.join("old").is_file());
+    assert!(
+        !fs::read_to_string(box_dir.join("config.toml"))
+            .unwrap()
+            .contains("stale"),
+        "같은 버전의 박스에도 지금 설정이 들어간다"
+    );
 
     fs::write(&executable, b"second").unwrap();
     home::prepare(&home_env, &paths, Harness::Codex, &executable).unwrap();
@@ -435,6 +443,7 @@ async fn failure_of_the_only_candidate_raises_refine_failed() {
             prompt: "summarize",
             settings: &settings,
             trigger: Harness::Claude,
+            source: None,
         },
     )
     .await;
@@ -466,29 +475,65 @@ async fn closing_core_stops_the_refine_child() {
     assert!(child.try_wait().unwrap().is_some(), "자식은 멈춰 거둬졌다");
 }
 
+// 잡는 결함: 지원이 끝나 하니스 목록에서 빠진 모델이나 다른 하니스에 준 등급의 모델로 요약해 매번 실패한다.
+// 기대값 출처: spec/02 3.2절 `refine.model`.
+#[tokio::test]
+async fn refine_model_is_a_listed_model_of_that_harness_and_tier() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("model-scores.json");
+    let table = serde_json::json!({ "models": {}, "tiers": {
+        "claude": { "retired": "light", "mid": "standard", "small one": "light" },
+        "codex": { "mid": "light" },
+    }});
+    std::fs::write(&file, table.to_string()).unwrap();
+    let scores = models::read_scores(&file).await.unwrap();
+    let pick = |tier| {
+        let row = |id: &str| ListedModel {
+            id: id.into(),
+            efforts: vec![],
+            aliases: vec![],
+        };
+        super::pick(
+            vec![row("mid"), row("small one")],
+            &scores,
+            Harness::Claude,
+            tier,
+        )
+    };
+    assert_eq!(pick(ModelTier::Light).as_deref(), Some("small one"));
+    assert_eq!(pick(ModelTier::Smart), None);
+}
+
 #[test]
 fn arguments_follow_the_spec_per_harness() {
     assert_eq!(
-        args(Harness::Claude, "P"),
+        args(Harness::Claude, "P", Some("claude-x")),
         [
+            "--model",
+            "claude-x",
             "-p",
             "P",
             "--output-format",
             "stream-json",
             "--verbose",
-            "--permission-mode",
-            "acceptEdits",
-            "--model",
-            "claude-haiku-4-5"
+            "--no-session-persistence",
+            "--safe-mode",
+            "--system-prompt",
+            "You compress coding agent conversation logs. Follow the instructions in the message and output only what it asks for.",
+            "--tools",
+            "",
+            "--settings",
+            r#"{"alwaysThinkingEnabled":false}"#
         ]
     );
     assert_eq!(
-        args(Harness::Codex, "P"),
+        args(Harness::Codex, "P", Some("gpt-x")),
         [
             "-c",
-            r#"model="gpt-6-luna""#,
+            r#"model="gpt-x""#,
             "exec",
             "--json",
+            "--ephemeral",
             "--skip-git-repo-check",
             "-s",
             "read-only",
@@ -496,7 +541,7 @@ fn arguments_follow_the_spec_per_harness() {
         ]
     );
     assert_eq!(
-        args(Harness::Agy, "P"),
+        args(Harness::Agy, "P", None),
         ["-p", "P", "--dangerously-skip-permissions"]
     );
 }
@@ -529,6 +574,7 @@ async fn unusable_responses_are_logged_per_candidate() {
             prompt: "summarize",
             settings: &priority(),
             trigger: Harness::Codex,
+            source: None,
         },
     )
     .await;

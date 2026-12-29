@@ -4,6 +4,9 @@
 //! 주인: B3-2. 실행 파일과 로그인 셸 환경은 `HarnessLocator`로 얻는다(기본은 `env_probe`). 시험은 가짜 하니스를 가리키는
 //! 것으로 바꾼다(`sessions::set_locator`).
 
+pub(crate) mod hermes;
+pub(crate) mod opencode;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,9 +17,9 @@ use crate::core::{Core, NewNotice, NoticeTarget};
 use crate::error::CoreError;
 use crate::harness::Harness;
 use crate::paths::HomeEnv;
-use crate::protocol::NoticeKind;
+use crate::protocol::{NoticeKind, Text};
 use crate::registry::{BoxFuture, Registry};
-use crate::types::SessionKind;
+use crate::types::{Seat, SessionKind};
 
 /// agy 언어 서버의 CSRF 토큰을 정하는 기동 환경 변수(spec/03 7.2절). 켜진 agy 이름 바꾸기가 이 값을 쓴다.
 pub const AGY_CSRF_TOKEN_ENV: &str = "ANTIGRAVITY_SERVER_CSRF_TOKEN";
@@ -62,12 +65,21 @@ pub struct LaunchReq {
     /// 이어 열기(새로 발급한 세션이 아니다).
     pub resume: bool,
     pub model_session_id: Option<String>,
-    pub parent_session_id: Option<String>,
+    /// 이어 여는 hermes 대화가 있는 Hermes 홈.
+    pub hermes_home: Option<PathBuf>,
+    /// 이 세션에만 주는 실행 인자(`--args`).
+    pub launch_args: Vec<String>,
+    /// 지시문을 가르는 자리.
+    pub seat: Seat,
+    /// 이 세션을 여는 화면에 데스크톱 앱이 있다.
+    pub desktop: bool,
     pub model: Option<String>,
     pub effort: Option<String>,
     /// 새 세션 이름(claude는 `--name`으로, codex·agy는 하니스 세션이 생긴 뒤 넣는다).
     pub title: Option<String>,
     pub prompt: Option<String>,
+    /// 첫 지시와 함께 보낼 파일(opencode).
+    pub files: Vec<String>,
     pub cols: u16,
     pub rows: u16,
 }
@@ -78,10 +90,23 @@ pub struct Launch {
     pub plan: SpawnPlan,
     /// 이어 열 수 없어 새 세션으로 띄우면 `None`으로 바뀐다(그 세션의 `modelSessionId`도 비운다).
     pub model_session_id: Option<String>,
+    /// 앞 대화를 이어 연다. 새 세션이거나 이어 열 대화가 없으면 거짓이다.
+    pub continued: bool,
+    /// hermes 대화가 있는 Hermes 홈.
+    pub hermes_home: Option<PathBuf>,
     /// 첫 턴 시작 표시 뒤(없으면 첫 종료 신호 뒤) 입력으로 넣을 명령(agy `/remote-control`).
     pub command_after_turn_start: Option<String>,
     /// agy 언어 서버 토큰(`AGY_CSRF_TOKEN_ENV`).
     pub agy_csrf_token: Option<String>,
+    /// 화면이 대화를 연 뒤 서버 API로 보낼 지시(opencode).
+    pub api_prompt: Option<ApiPrompt>,
+}
+
+/// 서버 API로 보낼 첫 지시와, 내용까지 실을 파일의 `file://` 주소.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiPrompt {
+    pub text: String,
+    pub files: Vec<String>,
 }
 
 /// 셸 세션의 셸: 요청의 셸, 없으면 `$SHELL`, 그것도 없으면 `/bin/zsh`(spec/03 7.1절).
@@ -134,8 +159,11 @@ pub async fn plan(
                 replay_dir,
             },
             model_session_id: None,
+            continued: false,
+            hermes_home: None,
             command_after_turn_start: None,
             agy_csrf_token: None,
+            api_prompt: None,
         });
     };
     let Some(program) = locator.resolve(harness).await else {
@@ -146,23 +174,38 @@ pub async fn plan(
                 kind: NoticeKind::CliNotFound,
                 harness: Some(harness),
                 message: format!("`{harness}` CLI를 PATH에서 찾을 수 없다. 먼저 설치한다."),
+                text: Text::new("cli.not-found", [("harness", harness.to_string())]),
                 actions: vec![],
             },
         );
-        return Err(CoreError::failed(format!("{harness} CLI를 찾을 수 없다")));
+        return Err(CoreError::failed(format!("{harness} CLI를 찾을 수 없다"))
+            .with_text("cli.not-found", [("harness", harness.to_string())]));
     };
     let ws_dir = core.paths().workspace_dir(&req.workspace_id);
     let cli = core.exe_path();
+    let outer_env = env.clone();
     let mut env = env;
-    env.insert("AGENTBRIDGE_WS_SESSION".into(), req.session_id.clone());
+    env.insert("ERGANE_WS_SESSION".into(), req.session_id.clone());
     env.insert(
-        "AGENTBRIDGE_WS_DIR".into(),
+        "ERGANE_WS_DIR".into(),
         ws_dir.to_string_lossy().into_owned(),
     );
-    env.insert("AGENTBRIDGE_CLI".into(), cli.to_string_lossy().into_owned());
+    env.insert("ERGANE_CLI".into(), cli.to_string_lossy().into_owned());
 
-    crate::install::prepare_for_session(core, harness, Some(&req.cwd)).await;
-    let user = crate::launch_args::filter_for_session(core, harness);
+    let mut user = crate::launch_args::filter_for_session(core, harness, &req.launch_args);
+    let prior = req.model_session_id.clone();
+    let mut req = req.clone();
+    let mut hermes_home = None;
+    if harness == Harness::Hermes {
+        let args = hermes::split_args(&user);
+        let chat = hermes::prepare(core, &program, &outer_env, &env, &args, &req).await?;
+        user = args.screen;
+        req.model_session_id = Some(chat.id);
+        hermes_home = Some(chat.home);
+    } else {
+        crate::install::prepare_for_session(core, harness, Some(&req.cwd)).await;
+    }
+    let req = &req;
     let instructions = instruction_args(core, harness, req, &ws_dir, &cli).await;
 
     let built = build_args(
@@ -183,6 +226,21 @@ pub async fn plan(
     {
         tracing::warn!(path = %ws_dir.display(), "claude 워크스페이스 폴더 신뢰 선점 실패: {e}");
     }
+    // 이어 열 대화가 없으면 하니스 id가 바뀌거나 비어 있다. 옛 claude 기록은 id를 적지 않고도 잇는다. opencode는 id를 그대로
+    // 두므로 서버에 묻는다.
+    let mut continued = req.resume
+        && built.model_session_id == prior
+        && (prior.is_some() || harness == Harness::Claude);
+    if harness == Harness::Opencode {
+        continued = opencode::prepare(core, &program, &outer_env, req).await?;
+        opencode::disable_own_tabs(&mut env);
+    }
+    let mut args = built.args;
+    if let Some(home) = &hermes_home {
+        let (key, value) = crate::hermes_gateway::home_env(home);
+        env.insert(key.into(), value);
+        args.splice(0..0, crate::hermes_gateway::profile_args(home));
+    }
     let mut agy_csrf_token = None;
     if harness == Harness::Agy {
         let token = uuid::Uuid::new_v4().to_string();
@@ -192,7 +250,7 @@ pub async fn plan(
     Ok(Launch {
         plan: SpawnPlan {
             program,
-            args: built.args,
+            args,
             env,
             cwd: req.cwd.clone(),
             cols: req.cols,
@@ -201,8 +259,23 @@ pub async fn plan(
             replay_dir,
         },
         model_session_id: built.model_session_id,
+        continued,
+        hermes_home,
         command_after_turn_start: built.command_after_turn_start,
         agy_csrf_token,
+        api_prompt: req
+            .prompt
+            .clone()
+            .filter(|p| harness == Harness::Opencode && !p.is_empty())
+            .map(|text| ApiPrompt {
+                text,
+                files: req
+                    .files
+                    .iter()
+                    .filter_map(|p| reqwest::Url::from_file_path(p).ok())
+                    .map(String::from)
+                    .collect(),
+            }),
     })
 }
 
@@ -216,7 +289,9 @@ async fn instruction_args(
 ) -> Vec<String> {
     let idx = crate::memory::sync_indexes_for_launch(core, ws_dir).await;
     let text = crate::templates::render_instructions_for_cli(
-        req.parent_session_id.is_some(),
+        req.seat,
+        core.settings().experimental_coordinator,
+        req.desktop,
         cli,
         idx.global.as_deref(),
         idx.project.as_deref(),
@@ -267,7 +342,8 @@ pub fn model_args(harness: Harness, model: Option<&str>, effort: Option<&str>) -
         ]
     };
     match (harness, model, effort) {
-        (_, None, None) => vec![],
+        // opencode와 hermes의 모델은 대화를 만드는 API로 준다(spec/03 7.7·7.8절).
+        (_, None, None) | (Harness::Opencode | Harness::Hermes, _, _) => vec![],
         (Harness::Claude | Harness::Agy, None, Some(e)) => vec!["--effort".into(), e.into()],
         (Harness::Codex, None, Some(e)) => codex_effort(e).into(),
         (Harness::Claude, Some(m), e) => {
@@ -298,7 +374,7 @@ pub fn model_args(harness: Harness, model: Option<&str>, effort: Option<&str>) -
 pub fn build_args(home: &HomeEnv, harness: Harness, i: &ArgsInput<'_>) -> BuiltArgs {
     let req = i.req;
     let fresh = !req.resume;
-    let prompt = req.prompt.as_deref().filter(|p| fresh && !p.is_empty());
+    let prompt = req.prompt.as_deref().filter(|p| !p.is_empty());
     let model = model_args(harness, req.model.as_deref(), req.effort.as_deref());
     let mut out = BuiltArgs {
         args: vec![],
@@ -360,11 +436,10 @@ pub fn build_args(home: &HomeEnv, harness: Harness, i: &ArgsInput<'_>) -> BuiltA
                         "codex thread id가 없어 새 세션으로 띄운다"
                     );
                 }
-                _ => {
-                    if let Some(p) = prompt {
-                        a.push(p.into());
-                    }
-                }
+                _ => {}
+            }
+            if let Some(p) = prompt {
+                a.push(p.into());
             }
         }
         Harness::Agy => {
@@ -402,6 +477,25 @@ pub fn build_args(home: &HomeEnv, harness: Harness, i: &ArgsInput<'_>) -> BuiltA
             }
             if late_rc {
                 out.command_after_turn_start = Some(REMOTE_CONTROL_COMMAND.into());
+            }
+        }
+        Harness::Opencode => {
+            a.extend(i.user.iter().cloned());
+            if let Some(id) = &req.model_session_id {
+                a.extend(["--session".into(), id.clone()]);
+            }
+        }
+        Harness::Hermes => {
+            a.push("chat".into());
+            if !hermes::classic(i.user) {
+                a.push("--tui".into());
+            }
+            a.extend(i.user.iter().cloned());
+            if let Some(id) = &req.model_session_id {
+                a.extend(["--resume".into(), id.clone()]);
+            }
+            if let Some(p) = prompt {
+                a.extend(["-q".into(), p.into()]);
             }
         }
     }

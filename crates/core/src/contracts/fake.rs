@@ -271,15 +271,17 @@ impl SubagentOps for FakeSubagentOps {
         _core: Core,
         _ws: String,
         session_id: String,
-    ) -> BoxFuture<'static, Result<crate::protocol::SubReceipt, CoreError>> {
+    ) -> BoxFuture<'static, Result<Vec<crate::protocol::SubReceipt>, CoreError>> {
         self.cleaned.lock().expect("fake").push(session_id.clone());
         Box::pin(async move {
-            Ok(crate::protocol::SubReceipt {
+            Ok(vec![crate::protocol::SubReceipt {
                 name: session_id.clone(),
                 isolated: false,
                 ok: true,
                 text: format!("{session_id}을 정리했다."),
-            })
+                branch: None,
+                sha: None,
+            }])
         })
     }
     fn subs_of(
@@ -403,6 +405,15 @@ impl SessionLifecycle for FakeSessionLifecycle {
                 model_session_id: None,
             })
         })
+    }
+    fn reopen(
+        &self,
+        _core: Core,
+        _session_id: String,
+        _prompt: String,
+        _hosts: Vec<HostId>,
+    ) -> BoxFuture<'static, Result<Reopened, CoreError>> {
+        Box::pin(async { Ok(Reopened::Continued) })
     }
     fn close(&self, _core: Core, session_id: String) -> BoxFuture<'static, Result<(), CoreError>> {
         self.closed.lock().expect("fake").push(session_id);

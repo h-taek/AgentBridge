@@ -1,6 +1,7 @@
 //! 요약 후보 정책, 격리 HOME과 헤드리스 정제 실행.
 
 mod home;
+mod served;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -17,9 +18,13 @@ use crate::contracts::UsageView;
 use crate::core::{Core, NewNotice, NoticeTarget};
 use crate::harness::Harness;
 use crate::ir::{self, Body};
-use crate::protocol::{ContextRefineResult, NoticeKind, RefineOutcome};
+use crate::models::{self, ListedModel, ModelScores};
+use crate::protocol::{ContextRefineResult, NoticeKind, RefineOutcome, Text};
 use crate::registry::{BoxFuture, Registry};
 use crate::settings::{RefinePolicy, SettingsValues};
+use crate::types::ModelTier;
+
+pub(crate) use served::{SourceChat, opencode_running, sweep_hermes, sweep_opencode, wait_closed};
 
 pub fn register(_r: &mut Registry) {}
 
@@ -39,6 +44,7 @@ pub(crate) trait Runner: Send + Sync {
         harness: Harness,
         cwd: &'a Path,
         prompt: &'a str,
+        source: Option<&'a SourceChat>,
     ) -> BoxFuture<'a, Result<String, RefineOutcome>>;
 }
 
@@ -55,20 +61,59 @@ impl Runner for Headless {
         harness: Harness,
         cwd: &'a Path,
         prompt: &'a str,
+        source: Option<&'a SourceChat>,
     ) -> BoxFuture<'a, Result<String, RefineOutcome>> {
         Box::pin(async move {
             // Keep the shared box intact until the child using it exits.
             let _box_user = match harness {
-                Harness::Claude => None,
+                Harness::Claude | Harness::Opencode | Harness::Hermes => None,
                 Harness::Codex => Some(self.codex.lock().await),
                 Harness::Agy => Some(self.agy.lock().await),
             };
             if core.readonly_reason().is_some() || core.is_closing() {
                 return Err(RefineOutcome::SpawnError);
             }
-            run_headless(core, harness, cwd, prompt).await
+            let model = model_of(core, harness).await;
+            let model = model.as_deref();
+            if harness.uses_server() {
+                let source = source.filter(|chat| chat.server.harness == harness);
+                return served::run(core, harness, cwd, prompt, source, model).await;
+            }
+            run_headless(core, harness, cwd, prompt, model).await
         })
     }
+}
+
+/// 설정 `refine.model`의 등급을 이 하니스에 준 모델. `None`이면 하니스 기본 모델로 돌린다(spec/02 3.2절).
+async fn model_of(core: &Core, harness: Harness) -> Option<String> {
+    let tier = core.settings().refine_model.tier()?;
+    let scores = models::read_scores(&core.paths().model_scores_json())
+        .await
+        .inspect_err(|err| tracing::warn!(%err, "모델표를 읽지 못해 기본 모델로 정제한다"))
+        .ok()?;
+    if !scores.has_tier(harness, tier) {
+        return None;
+    }
+    let listed = models::lookup(harness, core)
+        .await
+        .inspect_err(
+            |err| tracing::warn!(%harness, %err, "모델 목록을 받지 못해 기본 모델로 정제한다"),
+        )
+        .ok()?;
+    pick(listed, &scores, harness, tier)
+}
+
+/// 등급만 남고 지원이 끝난 모델은 하니스의 목록에 없어 고르지 않는다.
+fn pick(
+    listed: Vec<ListedModel>,
+    scores: &ModelScores,
+    harness: Harness,
+    tier: ModelTier,
+) -> Option<String> {
+    listed
+        .into_iter()
+        .map(|row| row.id)
+        .find(|id| scores.tier(harness, id) == Some(tier))
 }
 
 pub(crate) fn candidates(
@@ -82,7 +127,7 @@ pub(crate) fn candidates(
         RefinePolicy::Active => vec![trigger],
         RefinePolicy::Fixed => vec![settings.refine_fixed_cli],
         RefinePolicy::Priority if settings.refine_priority_order.is_empty() => {
-            vec![Harness::Agy, Harness::Codex, Harness::Claude]
+            SettingsValues::default().refine_priority_order
         }
         RefinePolicy::Priority => settings.refine_priority_order.clone(),
     };
@@ -97,6 +142,8 @@ pub(crate) struct Dispatch<'a> {
     pub prompt: &'a str,
     pub settings: &'a SettingsValues,
     pub trigger: Harness,
+    /// 요약을 일으킨 세션이 opencode나 hermes면 그 대화(그 대화의 모델로 요약한다, spec/02 3.4절).
+    pub source: Option<&'a SourceChat>,
 }
 
 pub(crate) async fn dispatch(
@@ -119,17 +166,21 @@ pub(crate) async fn dispatch(
             NoticeKind::RefineNoCandidate,
             None,
             "사용량 한도로 지금 요약할 수 있는 하니스가 없습니다.".into(),
+            Text::new("refine.no-candidate", []),
         );
         return (result(RefineOutcome::NoCandidate, None), None);
     }
 
-    let mut previous = None;
+    let mut previous: Option<(Harness, RefineOutcome)> = None;
     for harness in order {
         if let Some((failed, outcome)) = previous {
-            let tokens = if harness == Harness::Agy {
-                ""
+            let (code, tokens) = if harness == Harness::Agy {
+                ("refine.fallback", "")
             } else {
-                " 사용자 토큰을 소모할 수 있습니다."
+                (
+                    "refine.fallback-usage",
+                    " 사용자 토큰을 소모할 수 있습니다.",
+                )
             };
             notify(
                 req.core,
@@ -140,9 +191,19 @@ pub(crate) async fn dispatch(
                     "{failed} 요약 {}. {harness}로 다시 시도합니다.{tokens}",
                     reason(outcome)
                 ),
+                Text::new(
+                    code,
+                    [
+                        ("failed", failed.to_string()),
+                        ("harness", harness.to_string()),
+                        ("reason", reason_code(outcome).to_owned()),
+                    ],
+                ),
             );
         }
-        let output = runner.run(req.core, harness, req.cwd, req.prompt).await;
+        let output = runner
+            .run(req.core, harness, req.cwd, req.prompt, req.source)
+            .await;
         let body = output
             .and_then(|text| {
                 if text.trim().is_empty() {
@@ -172,6 +233,13 @@ pub(crate) async fn dispatch(
         NoticeKind::RefineFailed,
         Some(harness),
         format!("{harness} 요약 {}.", reason(outcome)),
+        Text::new(
+            "refine.failed",
+            [
+                ("harness", harness.to_string()),
+                ("reason", reason_code(outcome).to_owned()),
+            ],
+        ),
     );
     (result(outcome, Some(harness)), None)
 }
@@ -190,12 +258,23 @@ fn reason(outcome: RefineOutcome) -> &'static str {
     }
 }
 
+fn reason_code(outcome: RefineOutcome) -> &'static str {
+    match outcome {
+        RefineOutcome::Quota => "@refine.reason.quota",
+        RefineOutcome::Empty => "@refine.reason.empty",
+        RefineOutcome::InvalidIr => "@refine.reason.invalid",
+        RefineOutcome::Unavailable => "@refine.reason.unavailable",
+        _ => "@refine.reason.failed",
+    }
+}
+
 pub(crate) fn notify(
     core: &Core,
     workspace: &str,
     kind: NoticeKind,
     harness: Option<Harness>,
     message: String,
+    text: Text,
 ) {
     core.notify(
         NoticeTarget::WorkspaceHosts(workspace.into()),
@@ -203,36 +282,56 @@ pub(crate) fn notify(
             kind,
             harness,
             message,
+            text,
             actions: vec![],
         },
     );
 }
 
-fn args(harness: Harness, prompt: &str) -> Vec<&str> {
-    match harness {
-        Harness::Claude => vec![
+/// 요약할 때 하니스의 코딩용 시스템 프롬프트를 대신한다. 할 일과 출력 형식은 요약 프롬프트에 있다.
+pub(crate) const SYSTEM_PROMPT: &str = "You compress coding agent conversation logs. Follow the instructions in the message and output only what it asks for.";
+
+fn args(harness: Harness, prompt: &str, model: Option<&str>) -> Vec<String> {
+    let mut args: Vec<String> = vec![];
+    if let Some(model) = model {
+        match harness {
+            Harness::Codex => args.extend(["-c".into(), format!("model={}", Value::from(model))]),
+            _ => args.extend(["--model".into(), model.into()]),
+        }
+    }
+    let rest: &[&str] = match harness {
+        Harness::Claude => &[
             "-p",
             prompt,
             "--output-format",
             "stream-json",
             "--verbose",
-            "--permission-mode",
-            "acceptEdits",
-            "--model",
-            "claude-haiku-4-5",
+            // claude는 격리 HOME이 없다. 요약 대화가 사용자의 `~/.claude/projects`에 쌓이지 않게 하고,
+            // 사용자의 CLAUDE.md·훅·스킬·MCP가 요약에 섞이지 않게 한다.
+            "--no-session-persistence",
+            "--safe-mode",
+            "--system-prompt",
+            SYSTEM_PROMPT,
+            "--tools",
+            "",
+            // 생각을 켜 두면 답을 쓰기 전에 시한 60초를 다 쓴다.
+            "--settings",
+            r#"{"alwaysThinkingEnabled":false}"#,
         ],
-        Harness::Codex => vec![
-            "-c",
-            r#"model="gpt-6-luna""#,
+        Harness::Codex => &[
             "exec",
             "--json",
+            "--ephemeral",
             "--skip-git-repo-check",
             "-s",
             "read-only",
             "-",
         ],
-        Harness::Agy => vec!["-p", prompt, "--dangerously-skip-permissions"],
-    }
+        Harness::Agy => &["-p", prompt, "--dangerously-skip-permissions"],
+        Harness::Opencode | Harness::Hermes => unreachable!("요약을 서버 API로 한다"),
+    };
+    args.extend(rest.iter().map(|arg| (*arg).to_owned()));
+    args
 }
 
 async fn run_headless(
@@ -240,6 +339,7 @@ async fn run_headless(
     harness: Harness,
     cwd: &Path,
     prompt: &str,
+    model: Option<&str>,
 ) -> Result<String, RefineOutcome> {
     let mut command = match crate::env_probe::command(harness).await {
         Ok(command) => command,
@@ -266,7 +366,7 @@ async fn run_headless(
         command.env(key, dir);
     }
     command
-        .args(args(harness, prompt))
+        .args(args(harness, prompt, model))
         .current_dir(if harness == Harness::Agy {
             std::env::temp_dir()
         } else {
@@ -443,7 +543,7 @@ impl Collected {
 
 /// Keeps the last `STDERR_TAIL` bytes: enough for quota detection and the log.
 async fn stderr_tail(mut pipe: impl AsyncRead + Unpin) -> Result<String, Failure> {
-    let mut buffer = [0; 8192];
+    let mut buffer = vec![0; 8192];
     let mut tail = Vec::new();
     loop {
         let n = pipe.read(&mut buffer).await.map_err(|_| Failure::Io)?;

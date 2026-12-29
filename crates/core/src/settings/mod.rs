@@ -1,4 +1,4 @@
-//! `~/agentbridge/settings.json` 읽기·검증·쓰기·감시(spec/03 9절, spec/02 7절).
+//! `~/ergane/settings.json` 읽기·검증·쓰기·감시(spec/03 9절, spec/02 7절).
 //!
 //! - 파일은 점 구분 키의 평평한 JSON 객체다. 모르는 키는 무시하고, 쓸 때도 그대로 둔다.
 //! - JSON으로 읽히지 않으면 모든 키를 기본값으로 쓰고 `settings-invalid` 알림을 낸다. 이때 `set`은 거절한다.
@@ -17,10 +17,10 @@ use crate::harness::Harness;
 use crate::protocol::methods;
 use crate::protocol::{
     Empty, Event, JsonSchema, NoticeButton, NoticeKind, SettingsGetResult, SettingsMigrateResult,
-    notice_action_id,
+    Text, notice_action_id,
 };
 use crate::registry::Registry;
-use crate::types::AssistantDetail;
+use crate::types::{AssistantDetail, ModelTier};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
@@ -29,6 +29,28 @@ pub enum RefinePolicy {
     Priority,
     Fixed,
     Off,
+}
+
+/// 요약에 쓸 모델(spec/02 3.2절). 등급은 모델표의 것이다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum RefineModel {
+    /// 하니스의 기본 모델.
+    Default,
+    Smart,
+    Standard,
+    Light,
+}
+
+impl RefineModel {
+    pub fn tier(self) -> Option<ModelTier> {
+        match self {
+            RefineModel::Default => None,
+            RefineModel::Smart => Some(ModelTier::Smart),
+            RefineModel::Standard => Some(ModelTier::Standard),
+            RefineModel::Light => Some(ModelTier::Light),
+        }
+    }
 }
 
 /// 설정 값 전부(기본값을 채운 것).
@@ -40,6 +62,8 @@ pub struct SettingsValues {
     pub refine_priority_order: Vec<Harness>,
     #[serde(rename = "refine.fixedCli")]
     pub refine_fixed_cli: Harness,
+    #[serde(rename = "refine.model")]
+    pub refine_model: RefineModel,
     #[serde(rename = "turns.assistantDetail")]
     pub turns_assistant_detail: AssistantDetail,
     #[serde(rename = "memory.maxArchiveSnapshots")]
@@ -50,19 +74,38 @@ pub struct SettingsValues {
     pub launch_args_codex: Vec<String>,
     #[serde(rename = "launchArgs.agy")]
     pub launch_args_agy: Vec<String>,
+    #[serde(rename = "launchArgs.opencode")]
+    pub launch_args_opencode: Vec<String>,
+    #[serde(rename = "launchArgs.hermes")]
+    pub launch_args_hermes: Vec<String>,
+    #[serde(rename = "codeGraph.enabled")]
+    pub code_graph_enabled: bool,
+    #[serde(rename = "experimental.coordinator")]
+    pub experimental_coordinator: bool,
 }
 
 impl Default for SettingsValues {
     fn default() -> Self {
         SettingsValues {
             refine_policy: RefinePolicy::Active,
-            refine_priority_order: vec![Harness::Agy, Harness::Codex, Harness::Claude],
+            refine_priority_order: vec![
+                Harness::Agy,
+                Harness::Codex,
+                Harness::Claude,
+                Harness::Opencode,
+                Harness::Hermes,
+            ],
             refine_fixed_cli: Harness::Agy,
+            refine_model: RefineModel::Light,
             turns_assistant_detail: AssistantDetail::Compact,
             memory_max_archive_snapshots: 15,
             launch_args_claude: vec![],
             launch_args_codex: vec![],
             launch_args_agy: vec![],
+            launch_args_opencode: vec![],
+            launch_args_hermes: vec![],
+            code_graph_enabled: true,
+            experimental_coordinator: false,
         }
     }
 }
@@ -73,6 +116,8 @@ impl SettingsValues {
             Harness::Claude => &self.launch_args_claude,
             Harness::Codex => &self.launch_args_codex,
             Harness::Agy => &self.launch_args_agy,
+            Harness::Opencode => &self.launch_args_opencode,
+            Harness::Hermes => &self.launch_args_hermes,
         }
     }
 }
@@ -102,6 +147,13 @@ pub struct SettingsPatch {
     )]
     #[ts(optional)]
     pub refine_fixed_cli: Option<Harness>,
+    #[serde(
+        rename = "refine.model",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    pub refine_model: Option<RefineModel>,
     #[serde(
         rename = "turns.assistantDetail",
         default,
@@ -137,6 +189,34 @@ pub struct SettingsPatch {
     )]
     #[ts(optional)]
     pub launch_args_agy: Option<Vec<String>>,
+    #[serde(
+        rename = "launchArgs.opencode",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    pub launch_args_opencode: Option<Vec<String>>,
+    #[serde(
+        rename = "launchArgs.hermes",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    pub launch_args_hermes: Option<Vec<String>>,
+    #[serde(
+        rename = "codeGraph.enabled",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    pub code_graph_enabled: Option<bool>,
+    #[serde(
+        rename = "experimental.coordinator",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    pub experimental_coordinator: Option<bool>,
 }
 
 /// 틀린 키와 사유. 파일이 통째로 깨졌으면 `key`가 없다.
@@ -147,6 +227,9 @@ pub struct SettingsError {
     #[ts(optional)]
     pub key: Option<String>,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text: Option<Text>,
 }
 
 /// 디스크에서 읽은 상태.
@@ -176,13 +259,18 @@ const KEYS: &[KeyDef] = &[
     },
     KeyDef {
         key: "refine.priorityOrder",
-        description: "Harness order for the priority policy. Empty means agy, codex, claude.",
-        schema: || serde_json::json!({ "type": "array", "items": { "type": "string", "enum": ["claude", "codex", "agy"] }, "uniqueItems": true, "maxItems": 3, "default": ["agy", "codex", "claude"] }),
+        description: "Harness order for the priority policy. Empty means agy, codex, claude, opencode, hermes.",
+        schema: || serde_json::json!({ "type": "array", "items": { "type": "string", "enum": ["claude", "codex", "agy", "opencode", "hermes"] }, "uniqueItems": true, "maxItems": 5, "default": ["agy", "codex", "claude", "opencode", "hermes"] }),
     },
     KeyDef {
         key: "refine.fixedCli",
         description: "Harness for the fixed policy.",
-        schema: || serde_json::json!({ "type": "string", "enum": ["claude", "codex", "agy"], "default": "agy" }),
+        schema: || serde_json::json!({ "type": "string", "enum": ["claude", "codex", "agy", "opencode", "hermes"], "default": "agy" }),
+    },
+    KeyDef {
+        key: "refine.model",
+        description: "Model for context refinement: default (the harness's own default), or a tier from the model table (smart, standard, light). Falls back to default when the harness has no model of that tier.",
+        schema: || serde_json::json!({ "type": "string", "enum": ["default", "smart", "standard", "light"], "default": "light" }),
     },
     KeyDef {
         key: "turns.assistantDetail",
@@ -209,9 +297,29 @@ const KEYS: &[KeyDef] = &[
         description: "Extra arguments for agy session tabs, one argument per element. Forbidden arguments are dropped.",
         schema: || serde_json::json!({ "type": "array", "items": { "type": "string" }, "default": [] }),
     },
+    KeyDef {
+        key: "launchArgs.opencode",
+        description: "Extra arguments for opencode session tabs, one argument per element. Forbidden arguments are dropped.",
+        schema: || serde_json::json!({ "type": "array", "items": { "type": "string" }, "default": [] }),
+    },
+    KeyDef {
+        key: "launchArgs.hermes",
+        description: "Extra arguments for hermes session tabs, one argument per element. Forbidden arguments are dropped.",
+        schema: || serde_json::json!({ "type": "array", "items": { "type": "string" }, "default": [] }),
+    },
+    KeyDef {
+        key: "codeGraph.enabled",
+        description: "Index the code of open workspaces so agents and the code graph view can follow files, functions and calls.",
+        schema: || serde_json::json!({ "type": "boolean", "default": true }),
+    },
+    KeyDef {
+        key: "experimental.coordinator",
+        description: "Experimental. Let a session coordinate a project's work through subagents, including orchestrators that start their own, and pin sessions. Skills and instructions change for sessions started afterwards.",
+        schema: || serde_json::json!({ "type": "boolean", "default": false }),
+    },
 ];
 
-/// 설정 파일 JSON Schema(`agentbridge settings-schema`, `settings.schema`).
+/// 설정 파일 JSON Schema(`ergane settings-schema`, `settings.schema`).
 pub fn schema_json() -> Value {
     let mut props = Map::new();
     for k in KEYS {
@@ -223,8 +331,8 @@ pub fn schema_json() -> Value {
     }
     serde_json::json!({
         "$schema": "http://json-schema.org/draft-07/schema#",
-        "title": "AgentBridge settings",
-        "description": "AgentBridge core settings (~/agentbridge/settings.json). Flat object with dotted keys.",
+        "title": "Ergane settings",
+        "description": "Ergane core settings (~/ergane/settings.json). Flat object with dotted keys.",
         "type": "object",
         "properties": Value::Object(props),
     })
@@ -232,43 +340,70 @@ pub fn schema_json() -> Value {
 
 // ─── 읽기·검증 ───
 
-fn harness_list(v: &Value) -> Result<Vec<Harness>, String> {
-    let arr = v.as_array().ok_or("하니스 배열이어야 한다")?;
+/// 값이 틀린 까닭: 로그의 국문과 화면의 문구.
+type Refusal = (String, Text);
+
+fn refusal<const N: usize>(message: &str, code: &str, args: [(&str, String); N]) -> Refusal {
+    (message.to_owned(), Text::new(code, args))
+}
+
+fn harness_list(v: &Value) -> Result<Vec<Harness>, Refusal> {
+    let arr = v
+        .as_array()
+        .ok_or_else(|| refusal("하니스 배열이어야 한다", "settings.want-harness-list", []))?;
     let mut out = Vec::new();
     for x in arr {
-        let h = x
-            .as_str()
-            .and_then(Harness::parse)
-            .ok_or("claude·codex·agy만 쓴다")?;
+        let h = x.as_str().and_then(Harness::parse).ok_or_else(|| {
+            refusal(
+                "claude·codex·agy·opencode·hermes만 쓴다",
+                "settings.want-harness",
+                [],
+            )
+        })?;
         if out.contains(&h) {
-            return Err(format!("{h}가 두 번 있다"));
+            return Err(refusal(
+                &format!("{h}가 두 번 있다"),
+                "settings.duplicate-harness",
+                [("harness", h.to_string())],
+            ));
         }
         out.push(h);
     }
     Ok(out)
 }
 
-fn string_list(v: &Value) -> Result<Vec<String>, String> {
-    let arr = v.as_array().ok_or("문자열 배열이어야 한다")?;
+fn boolean(v: &Value) -> Result<bool, Refusal> {
+    v.as_bool()
+        .ok_or_else(|| refusal("true나 false다", "settings.want-bool", []))
+}
+
+fn string_list(v: &Value) -> Result<Vec<String>, Refusal> {
+    let refuse = || refusal("문자열 배열이어야 한다", "settings.want-strings", []);
+    let arr = v.as_array().ok_or_else(refuse)?;
     arr.iter()
-        .map(|x| {
-            x.as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| "문자열 배열이어야 한다".to_owned())
-        })
+        .map(|x| x.as_str().map(str::to_owned).ok_or_else(refuse))
         .collect()
 }
 
-fn enum_value<T: serde::de::DeserializeOwned>(v: &Value, allowed: &str) -> Result<T, String> {
-    serde_json::from_value(v.clone()).map_err(|_| format!("{allowed} 중 하나다"))
+fn enum_value<T: serde::de::DeserializeOwned>(v: &Value, allowed: &str) -> Result<T, Refusal> {
+    serde_json::from_value(v.clone()).map_err(|_| {
+        refusal(
+            &format!("{allowed} 중 하나다"),
+            "settings.want-one-of",
+            [("allowed", allowed.replace('·', ", "))],
+        )
+    })
 }
 
 /// 키 하나를 검사해 `values`에 넣는다.
-fn apply_key(values: &mut SettingsValues, key: &str, v: &Value) -> Result<(), String> {
+fn apply_key(values: &mut SettingsValues, key: &str, v: &Value) -> Result<(), Refusal> {
     match key {
         "refine.policy" => values.refine_policy = enum_value(v, "active·priority·fixed·off")?,
         "refine.priorityOrder" => values.refine_priority_order = harness_list(v)?,
-        "refine.fixedCli" => values.refine_fixed_cli = enum_value(v, "claude·codex·agy")?,
+        "refine.fixedCli" => {
+            values.refine_fixed_cli = enum_value(v, "claude·codex·agy·opencode·hermes")?
+        }
+        "refine.model" => values.refine_model = enum_value(v, "default·smart·standard·light")?,
         "turns.assistantDetail" => {
             values.turns_assistant_detail = enum_value(v, "full·compact·minimal")?
         }
@@ -276,12 +411,22 @@ fn apply_key(values: &mut SettingsValues, key: &str, v: &Value) -> Result<(), St
             let n = v
                 .as_u64()
                 .filter(|n| (5..=100).contains(n))
-                .ok_or("5~100 사이 정수다")?;
+                .ok_or_else(|| {
+                    refusal(
+                        "5~100 사이 정수다",
+                        "settings.want-range",
+                        [("min", "5".to_owned()), ("max", "100".to_owned())],
+                    )
+                })?;
             values.memory_max_archive_snapshots = n as u32;
         }
         "launchArgs.claude" => values.launch_args_claude = string_list(v)?,
         "launchArgs.codex" => values.launch_args_codex = string_list(v)?,
         "launchArgs.agy" => values.launch_args_agy = string_list(v)?,
+        "launchArgs.opencode" => values.launch_args_opencode = string_list(v)?,
+        "launchArgs.hermes" => values.launch_args_hermes = string_list(v)?,
+        "codeGraph.enabled" => values.code_graph_enabled = boolean(v)?,
+        "experimental.coordinator" => values.experimental_coordinator = boolean(v)?,
         _ => {}
     }
     Ok(())
@@ -301,11 +446,12 @@ pub fn parse(content: Option<&[u8]>) -> Loaded {
     let mut errors = Vec::new();
     for k in KEYS {
         if let Some(v) = obj.get(k.key)
-            && let Err(m) = apply_key(&mut values, k.key, v)
+            && let Err((message, text)) = apply_key(&mut values, k.key, v)
         {
             errors.push(SettingsError {
                 key: Some(k.key.to_owned()),
-                message: m,
+                message,
+                text: Some(text),
             });
         }
     }
@@ -322,6 +468,7 @@ fn broken(reason: &str) -> Loaded {
         errors: vec![SettingsError {
             key: None,
             message: format!("설정 파일을 JSON으로 읽지 못했다: {reason}"),
+            text: Some(Text::new("settings.fix-first", [])),
         }],
         broken: true,
     }
@@ -353,7 +500,10 @@ fn patch_pairs(patch: &SettingsPatch) -> Result<Map<String, Value>, CoreError> {
 fn validate_patch(patch: &Map<String, Value>) -> Result<(), CoreError> {
     let mut scratch = SettingsValues::default();
     for (k, v) in patch {
-        apply_key(&mut scratch, k, v).map_err(|m| CoreError::invalid(format!("{k}: {m}")))?;
+        apply_key(&mut scratch, k, v).map_err(|(m, text)| CoreError {
+            text: Some(text),
+            ..CoreError::invalid(format!("{k}: {m}"))
+        })?;
     }
     Ok(())
 }
@@ -371,10 +521,14 @@ fn invalid_notice(core: &Core, loaded: &Loaded) -> Option<NewNotice> {
         return None;
     }
     let path = core.paths().settings_json();
-    let message = if loaded.broken {
-        format!(
+    let (message, text) = if loaded.broken {
+        let m = format!(
             "설정 파일이 깨져 모든 값을 기본값으로 쓴다: {}",
             path.display()
+        );
+        (
+            m,
+            Text::new("settings.damaged", [("path", path.display().to_string())]),
         )
     } else {
         let keys: Vec<&str> = loaded
@@ -382,16 +536,27 @@ fn invalid_notice(core: &Core, loaded: &Loaded) -> Option<NewNotice> {
             .iter()
             .filter_map(|e| e.key.as_deref())
             .collect();
-        format!(
+        let m = format!(
             "설정 값이 틀려 기본값으로 쓴다: {} ({})",
             keys.join(", "),
             path.display()
+        );
+        (
+            m,
+            Text::new(
+                "settings.invalid-values",
+                [
+                    ("keys", keys.join(", ")),
+                    ("path", path.display().to_string()),
+                ],
+            ),
         )
     };
     Some(NewNotice {
         kind: NoticeKind::SettingsInvalid,
         harness: None,
         message,
+        text,
         actions: vec![NoticeButton {
             id: notice_action_id::OPEN_FILE.into(),
             label: "파일 열기".into(),
@@ -417,11 +582,19 @@ pub async fn reload(core: &Core) {
 /// `reload`와 같고, 부른 쪽이 설정 줄을 쥐고 있다. 바뀌었으면 `settings.changed`를 보내고 알림을 맞춘다.
 fn reload_in_lane(core: &Core) {
     let loaded = load(&core.paths().settings_json());
+    let was = core.settings();
     let changed = core.replace_settings(loaded.clone());
     if changed {
         core.set_standing_notice(STANDING_KEY, invalid_notice(core, &loaded));
         crate::launch_args::sync_dropped_notices(core);
         core.emit_all(Event::SettingsChanged);
+        core.graph().settings_changed(core, was.code_graph_enabled);
+        // 세션 목록에 고정을 싣는지가 바뀐다(spec/02 2.2절).
+        if core.settings().experimental_coordinator != was.experimental_coordinator {
+            for ws in crate::workspace_store::list_workspaces(core.paths()) {
+                core.session_meta_changed(&ws.workspace_id);
+            }
+        }
     }
 }
 
@@ -444,7 +617,10 @@ async fn set(core: Core, patch: SettingsPatch) -> Result<Empty, CoreError> {
                 None => Map::new(),
                 Some(b) => match serde_json::from_slice::<Value>(b) {
                     Ok(Value::Object(o)) => o,
-                    _ => return Err(CoreError::invalid(BROKEN_SET_MESSAGE)),
+                    _ => {
+                        return Err(CoreError::invalid(BROKEN_SET_MESSAGE)
+                            .with_text("settings.fix-first", []));
+                    }
                 },
             };
             for (k, v) in pairs {

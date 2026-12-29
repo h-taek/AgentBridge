@@ -1,4 +1,4 @@
-//! 저장 루트 `~/agentbridge`(개발 빌드는 `~/agentbridge/dev`)와 그 아래 경로(spec/03 6.2절),
+//! 저장 루트 `~/ergane`(개발 빌드는 `~/ergane/dev`)와 그 아래 경로(spec/03 6.2절),
 //! 옛 루트 `~/.agentbridge`, 하니스 폴더 위치.
 //!
 //! 모든 경로는 `HOME`(과 codex의 `CODEX_HOME`, claude의 `CLAUDE_CONFIG_DIR`)에서 계산한다.
@@ -61,29 +61,71 @@ impl HomeEnv {
         self.home.join(".gemini")
     }
 
+    /// Ergane가 플러그인을 설치한 Hermes 홈들(`~/ergane/hermes-homes`, 줄마다 하나). 마지막 줄이 지금 쓰는 프로필이다.
+    pub fn hermes_homes_file(&self) -> PathBuf {
+        self.installed_root().join("hermes-homes")
+    }
+
+    pub fn hermes_homes(&self) -> Vec<PathBuf> {
+        std::fs::read_to_string(self.hermes_homes_file())
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(PathBuf::from)
+            .collect()
+    }
+
+    /// 지금 쓰는 Hermes 홈. 아직 설치한 적이 없으면 `~/.hermes`다.
+    pub fn hermes_dir(&self) -> PathBuf {
+        self.hermes_homes()
+            .pop()
+            .unwrap_or_else(|| self.home.join(".hermes"))
+    }
+
+    /// Hermes 화면이 지금 보는 대화를 적은 파일들(`~/ergane/hermes-tabs/<Ergane 세션 id>`, spec/03 10.5절).
+    pub fn hermes_tabs_dir(&self) -> PathBuf {
+        self.installed_root().join("hermes-tabs")
+    }
+
+    /// opencode의 전역 설정 폴더 `~/.config/opencode`.
+    pub fn opencode_dir(&self) -> PathBuf {
+        self.home.join(".config/opencode")
+    }
+
+    /// opencode 대화가 어느 세션의 지시문을 쓰는지 적은 파일들(`~/ergane/opencode-tabs/<대화 id>`). 전역 플러그인이 읽어
+    /// 개발 core도 같은 자리를 쓴다.
+    pub fn opencode_tabs_dir(&self) -> PathBuf {
+        self.installed_root().join("opencode-tabs")
+    }
+
+    /// opencode의 서버 등록 파일이 있는 `~/.local/state/opencode`.
+    pub fn opencode_state_dir(&self) -> PathBuf {
+        self.home.join(".local/state/opencode")
+    }
+
     /// codex 스킬 폴더의 부모 `~/.agents`.
     pub fn agents_dir(&self) -> PathBuf {
         self.home.join(".agents")
     }
 
-    /// 설치본 저장 루트 `~/agentbridge`.
+    /// 설치본 저장 루트 `~/ergane`.
     pub fn installed_root(&self) -> PathBuf {
-        self.home.join("agentbridge")
+        self.home.join("ergane")
     }
 
-    /// 개발 빌드 저장 루트 `~/agentbridge/dev`.
+    /// 개발 빌드 저장 루트 `~/ergane/dev`.
     pub fn dev_root(&self) -> PathBuf {
         self.installed_root().join("dev")
     }
 
     /// 옛 루트 `~/.agentbridge`.
     pub fn legacy_root(&self) -> PathBuf {
-        self.home.join(".agentbridge")
+        self.home.join(crate::legacy::names::DOT_ROOT)
     }
 
-    /// 설치본 실행 파일 `~/agentbridge/bin/agentbridge`. 전역 훅·스킬·허용 규칙이 가리킨다(개발 core도 같다).
+    /// 설치본 실행 파일 `~/ergane/bin/ergane`. 전역 훅·스킬·허용 규칙이 가리킨다(개발 core도 같다).
     pub fn installed_exe(&self) -> PathBuf {
-        self.installed_root().join("bin").join("agentbridge")
+        self.installed_root().join("bin").join("ergane")
     }
 }
 
@@ -104,7 +146,7 @@ impl Paths {
         Paths { root, dev }
     }
 
-    /// `AGENTBRIDGE_WS_DIR`에서 루트와 워크스페이스 id를 얻는다. 모양이 `<루트>/workspaces/<id>`이고
+    /// `ERGANE_WS_DIR`에서 루트와 워크스페이스 id를 얻는다. 모양이 `<루트>/workspaces/<id>`이고
     /// 루트가 설치본·개발 루트 중 하나일 때만 받는다.
     pub fn from_ws_dir(home: &HomeEnv, ws_dir: &Path) -> Option<(Paths, String)> {
         let id = single_component(ws_dir.file_name().map(Path::new)?)?;
@@ -175,6 +217,19 @@ impl Paths {
     pub fn model_scores_json(&self) -> PathBuf {
         self.root.join("model-scores.json")
     }
+    /// '폴더 없음' 워크스페이스의 폴더(spec/02 2.9절).
+    pub fn scratchpad_dir(&self) -> PathBuf {
+        self.root.join("scratchpad")
+    }
+    /// 화면 종류별로 업데이트 안내를 마지막으로 판정한 버전(spec/02 2.10절).
+    pub fn whats_new_json(&self) -> PathBuf {
+        self.root.join("whats-new.json")
+    }
+    /// 그 버전 안내 문서를 푼 폴더.
+    /// `whats-new/<제품>/<버전>/`(제품은 `extension` · `desktop`).
+    pub fn whats_new_version_dir(&self, product: &str, version: &str) -> PathBuf {
+        self.root.join("whats-new").join(product).join(version)
+    }
 
     // ─── 장기 기억 ───
     pub fn global_dir(&self) -> PathBuf {
@@ -244,9 +299,6 @@ impl Paths {
         self.workspace_dir(workspace_id)
             .join(".transcriptCursors.json")
     }
-    pub fn monitors_json(&self, workspace_id: &str) -> PathBuf {
-        self.workspace_dir(workspace_id).join("monitors.json")
-    }
     pub fn compaction_json(&self, workspace_id: &str) -> PathBuf {
         self.workspace_dir(workspace_id).join("compaction.json")
     }
@@ -256,6 +308,12 @@ impl Paths {
     pub fn tree_dir(&self, workspace_id: &str, name: &str) -> PathBuf {
         self.trees_dir(workspace_id).join(name)
     }
+    /// 코드 색인. 격리 서브의 것은 `name`이 있다.
+    pub fn code_graph_db(&self, workspace_id: &str, name: Option<&str>) -> PathBuf {
+        self.workspace_dir(workspace_id)
+            .join("code-graph")
+            .join(format!("{}.sqlite", name.unwrap_or("main")))
+    }
     pub fn orchestration_dir(&self, workspace_id: &str) -> PathBuf {
         self.workspace_dir(workspace_id).join("orchestration")
     }
@@ -263,6 +321,15 @@ impl Paths {
     // ─── 세션 ───
     pub fn sessions_dir(&self, workspace_id: &str) -> PathBuf {
         self.workspace_dir(workspace_id).join("sessions")
+    }
+    /// 이 세션이 있는 워크스페이스. 하나로 정해지지 않으면 `None`이다. `session_id`는 경로 조각으로 쓸 수 있는 값이어야 한다.
+    pub fn workspace_of_session(&self, session_id: &str) -> Option<String> {
+        let mut found = std::fs::read_dir(self.workspaces_dir())
+            .ok()?
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|ws| !ws.starts_with('.') && self.session_dir(ws, session_id).is_dir());
+        found.next().filter(|_| found.next().is_none())
     }
     pub fn session_dir(&self, workspace_id: &str, session_id: &str) -> PathBuf {
         self.sessions_dir(workspace_id).join(session_id)
@@ -303,7 +370,7 @@ impl Paths {
     /// claude 지시문 파일.
     pub fn claude_instructions_md(&self, workspace_id: &str, session_id: &str) -> PathBuf {
         self.session_dir(workspace_id, session_id)
-            .join("agentbridge-instructions.md")
+            .join("ergane-instructions.md")
     }
     /// agy 지시문 폴더(`--add-dir`로 넘긴다).
     pub fn agy_instructions_dir(&self, workspace_id: &str, session_id: &str) -> PathBuf {
@@ -335,18 +402,14 @@ mod tests {
     fn ws_dir_must_be_workspace_under_a_root() {
         let home = HomeEnv::isolated(Path::new("/h"));
         let (p, id) =
-            Paths::from_ws_dir(&home, Path::new("/h/agentbridge/workspaces/app-1a2b")).unwrap();
+            Paths::from_ws_dir(&home, Path::new("/h/ergane/workspaces/app-1a2b")).unwrap();
         assert_eq!((p.is_dev(), id.as_str()), (false, "app-1a2b"));
-        assert_eq!(p.core_sock(), Path::new("/h/agentbridge/core.sock"));
+        assert_eq!(p.core_sock(), Path::new("/h/ergane/core.sock"));
         let (p, _) =
-            Paths::from_ws_dir(&home, Path::new("/h/agentbridge/dev/workspaces/app-1a2b")).unwrap();
-        assert_eq!(p.core_sock(), Path::new("/h/agentbridge/dev/core.sock"));
-        assert!(
-            Paths::from_ws_dir(&home, Path::new("/elsewhere/agentbridge/workspaces/x")).is_none()
-        );
-        assert!(
-            Paths::from_ws_dir(&home, Path::new("/h/agentbridge/workspaces/x/sessions")).is_none()
-        );
-        assert!(Paths::from_ws_dir(&home, Path::new("/h/agentbridge/workspaces/..")).is_none());
+            Paths::from_ws_dir(&home, Path::new("/h/ergane/dev/workspaces/app-1a2b")).unwrap();
+        assert_eq!(p.core_sock(), Path::new("/h/ergane/dev/core.sock"));
+        assert!(Paths::from_ws_dir(&home, Path::new("/elsewhere/ergane/workspaces/x")).is_none());
+        assert!(Paths::from_ws_dir(&home, Path::new("/h/ergane/workspaces/x/sessions")).is_none());
+        assert!(Paths::from_ws_dir(&home, Path::new("/h/ergane/workspaces/..")).is_none());
     }
 }

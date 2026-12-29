@@ -292,12 +292,7 @@ pub(crate) fn batch(turns: &[TurnRecord]) -> &[TurnRecord] {
     turns
 }
 
-pub(crate) fn prompt(
-    from: Harness,
-    workspace_path: &str,
-    turns: &[TurnRecord],
-    previous: Option<&Ir>,
-) -> String {
+pub(crate) fn prompt(workspace_path: &str, turns: &[TurnRecord], previous: Option<&Ir>) -> String {
     let turns_body = if turns.is_empty() {
         "(no turns to process)".into()
     } else {
@@ -324,7 +319,6 @@ pub(crate) fn prompt(
     let mut out = String::new();
     let mut template = include_str!("prompt.txt").trim_end();
     for (key, value) in [
-        ("<fromModel>", from.to_string().as_str()),
         ("<workspacePath>", workspace_path),
         ("<턴 수>", turns.len().to_string().as_str()),
         ("<턴 본문>", &turns_body),

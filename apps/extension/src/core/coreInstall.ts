@@ -3,31 +3,31 @@
 import { execFile, spawn } from 'child_process';
 import { join } from 'path';
 
-export type SelfInstallOutcome = 'installed' | 'unchanged' | 'core-running' | 'newer-installed';
+export type SelfInstallOutcome = 'installed' | 'unchanged' | 'core-running' | 'newer-installed' | 'old-windows';
 
 export interface CoreLocation {
   /** core를 띄울 때 줄 HOME. 개발 창은 격리 HOME일 수 있다. */
   home: string;
   dev: boolean;
-  /** 저장 루트 — 설치본 `~/agentbridge`, 개발 `~/agentbridge/dev`. */
+  /** 저장 루트 — 설치본 `~/ergane`, 개발 `~/ergane/dev`. */
   root: string;
   sock: string;
-  /** 설치본 실행 파일 `~/agentbridge/bin/agentbridge`. */
+  /** 설치본 실행 파일 `~/ergane/bin/ergane`. */
   installedExe: string;
   /** 익스텐션 패키지가 싣고 온 실행 파일. */
   bundledExe: string;
 }
 
 export function coreLocation(opts: { home: string; dev: boolean; extensionPath: string }): CoreLocation {
-  const installedRoot = join(opts.home, 'agentbridge');
+  const installedRoot = join(opts.home, 'ergane');
   const root = opts.dev ? join(installedRoot, 'dev') : installedRoot;
   return {
     home: opts.home,
     dev: opts.dev,
     root,
     sock: join(root, 'core.sock'),
-    installedExe: join(installedRoot, 'bin', 'agentbridge'),
-    bundledExe: join(opts.extensionPath, 'apps', 'extension', 'bin', 'agentbridge'),
+    installedExe: join(installedRoot, 'bin', 'ergane'),
+    bundledExe: join(opts.extensionPath, 'apps', 'extension', 'bin', 'ergane'),
   };
 }
 
@@ -97,7 +97,7 @@ export async function readVersion(exe: string, env: NodeJS.ProcessEnv = process.
 export async function selfInstall(exe: string, env: NodeJS.ProcessEnv = process.env): Promise<SelfInstallOutcome> {
   const r = await run(exe, ['self-install'], env, 60_000);
   const word = r.stdout.trim().split('\n').pop()?.trim();
-  if (word === 'installed' || word === 'unchanged' || word === 'core-running' || word === 'newer-installed') return word;
+  if (word === 'installed' || word === 'unchanged' || word === 'core-running' || word === 'newer-installed' || word === 'old-windows') return word;
   throw new Error(`self-install 실패(종료 코드 ${r.code}): ${r.stderr.trim() || r.stdout.trim()}`);
 }
 

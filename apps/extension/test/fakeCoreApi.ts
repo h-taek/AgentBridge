@@ -1,5 +1,5 @@
 // 화면 시험용 가짜 CoreApi. 요청은 이름으로 넘긴 함수가 답하고(없으면 시험이 실패하게 던진다), 이벤트는 emit으로 직접 쏜다.
-import type { MethodName, RequestParams, RequestResult, HostWorkspace } from '@agentbridge/ui/protocol';
+import type { MethodName, RequestParams, RequestResult, HostWorkspace } from '@ergane/ui/protocol';
 import type { CoreApi } from '../src/core/coreApi';
 import { CoreRequestError, type ConnectedInfo, type EventMethod, type EventParams } from '../src/core/coreClient';
 
@@ -30,6 +30,7 @@ export function fakeCore(impl: Impl = {}, workspace: HostWorkspace | undefined =
   };
   const api = {
     workspace: () => workspace,
+    scratchpadPath: () => undefined,
     onConnected: (h: (i: ConnectedInfo) => void) => {
       connected.push(h);
       return { dispose: () => connected.splice(connected.indexOf(h), 1) };
@@ -43,11 +44,12 @@ export function fakeCore(impl: Impl = {}, workspace: HostWorkspace | undefined =
       return { dispose: () => handlers.set(method, (handlers.get(method) ?? []).filter((x) => x !== h)) };
     },
     host: { focus: call('host.focus') },
+    whatsNew: { take: call('whatsNew.take') },
     session: {
       create: call('session.create'), open: call('session.open'), detach: call('session.detach'),
       input: call('session.input'), resize: call('session.resize'), focus: call('session.focus'),
       sendPrompt: call('session.sendPrompt'), closePlan: call('session.closePlan'),
-      rename: call('session.rename'), delete: call('session.delete'), list: call('session.list'),
+      rename: call('session.rename'), setPinned: call('session.setPinned'), delete: call('session.delete'), list: call('session.list'),
     },
     attachment: { save: call('attachment.save') },
     board: {

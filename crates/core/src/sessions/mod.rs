@@ -23,22 +23,26 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 
+use crate::adapter::opencode;
 use crate::adapter::{HarnessLocator, LaunchReq};
+use crate::chat_server::{self, ServerKey};
 use crate::contracts::{
-    CreatedSession, NewSession, RunningSession, RunningSessions, SessionLifecycle, ViewerLookup,
+    CreatedSession, NewSession, Reopened, RunningSession, RunningSessions, SessionLifecycle,
+    ViewerLookup,
 };
 use crate::core::{Core, HostId};
 use crate::error::CoreError;
 use crate::fsutil::now_iso;
 use crate::harness::Harness;
+use crate::hermes_tabs;
 use crate::protocol::{
-    Empty, Event, SessionClosePlanResult, SessionCreateResult, SessionDetachResult,
+    App, Empty, Event, SessionClosePlanResult, SessionCreateResult, SessionDetachResult,
     SessionListItem, SessionOpenResult, SessionRef, Snapshot, methods,
 };
 use crate::registry::{BoxFuture, Ctx, Registry};
-use crate::types::{SessionActivity, SessionKind, SessionMeta};
+use crate::types::{Seat, SessionActivity, SessionKind, SessionMeta};
 use crate::workspace_store::{self, SessionInit, SessionPatch};
-use list::{ActivityInput, compute_activity, iso_ms, ms, now_ms, read_at};
+use list::{ActivityInput, compute_activity, iso_ms, ms, now_ms, read_at, read_signal};
 use live::{B64, Live, LiveInit};
 
 /// 붙여넣기 뒤 `\r`까지(agy는 감싸지 않은 입력을 버린다).
@@ -108,7 +112,7 @@ impl Hub {
         self.live.lock().expect("live").values().cloned().collect()
     }
 
-    fn locator(&self) -> Arc<dyn HarnessLocator> {
+    pub(crate) fn locator(&self) -> Arc<dyn HarnessLocator> {
         self.locator.lock().expect("locator").clone()
     }
 
@@ -121,10 +125,12 @@ impl Hub {
         let viewed = workspace_store::get_session(p, &live.ws, &live.sid)
             .ok()
             .and_then(|m| m.last_opened_at.as_deref().and_then(iso_ms));
+        let (end_at, end_failed) = read_signal(&p.turn_signal_json(&live.ws, &live.sid));
         compute_activity(
             ActivityInput {
                 start_at: read_at(&p.turn_start_json(&live.ws, &live.sid)),
-                end_at: read_at(&p.turn_signal_json(&live.ws, &live.sid)),
+                end_at,
+                end_failed,
                 last_output_at: live.handle.last_output_at().map(ms),
                 viewed_at: viewed,
             },
@@ -183,7 +189,9 @@ impl Hub {
                 }
             }
         }
-        found.ok_or_else(|| CoreError::not_found(format!("세션이 없다: {sid}")))
+        found.ok_or_else(|| {
+            CoreError::not_found(format!("세션이 없다: {sid}")).with_text("session.not-found", [])
+        })
     }
 }
 
@@ -218,16 +226,26 @@ struct SpawnSpec {
     cwd: PathBuf,
     resume: bool,
     model_session_id: Option<String>,
+    hermes_home: Option<PathBuf>,
+    launch_args: Vec<String>,
     parent: Option<String>,
+    seat: Seat,
+    desktop: bool,
     model: Option<String>,
     effort: Option<String>,
     title: Option<String>,
     prompt: Option<String>,
+    files: Vec<String>,
     size: (u16, u16),
 }
 
 /// 실행 계획 → 턴 시작 표시 지우기 → PTY 띄우기 → 도는 세션 등록(spec/03 7.1절 2·3단계). 세션 줄 안에서 부른다.
-async fn spawn_session(core: &Core, hub: &Arc<Hub>, s: SpawnSpec) -> Result<Arc<Live>, CoreError> {
+/// 앞 대화를 이었는지를 함께 낸다.
+async fn spawn_session(
+    core: &Core,
+    hub: &Arc<Hub>,
+    s: SpawnSpec,
+) -> Result<(Arc<Live>, bool), CoreError> {
     let reservation = core.reserve_spawn()?;
     let req = LaunchReq {
         workspace_id: s.ws.clone(),
@@ -237,18 +255,41 @@ async fn spawn_session(core: &Core, hub: &Arc<Hub>, s: SpawnSpec) -> Result<Arc<
         cwd: s.cwd.clone(),
         resume: s.resume,
         model_session_id: s.model_session_id.clone(),
-        parent_session_id: s.parent.clone(),
+        hermes_home: s.hermes_home.clone(),
+        launch_args: s.launch_args.clone(),
+        seat: s.seat,
+        desktop: s.desktop,
         model: s.model.clone(),
         effort: s.effort.clone(),
         title: s.title.clone(),
         prompt: s.prompt.clone(),
+        files: s.files.clone(),
         cols: s.size.0,
         rows: s.size.1,
     };
     let locator = hub.locator();
     let launch = crate::adapter::plan(core, locator.as_ref(), &req).await?;
     let _ = std::fs::remove_file(core.paths().turn_start_json(&s.ws, &s.sid));
-    let handle = core.pty_host().spawn(launch.plan.clone())?;
+    let server = s.harness.filter(|h| h.uses_server()).map(|h| ServerKey {
+        harness: h,
+        hermes_home: launch.hermes_home.clone(),
+    });
+    if let Err(e) = keep_hermes_chat(core, &s, &launch).await {
+        if let (false, Some(key), Some(id)) = (s.resume, &server, &launch.model_session_id) {
+            chat_server::discard(core, key, id).await;
+        }
+        return Err(e);
+    }
+    let handle = match core.pty_host().spawn(launch.plan.clone()) {
+        Ok(handle) => handle,
+        Err(e) => {
+            if let (false, Some(key), Some(id)) = (s.resume, &server, &launch.model_session_id) {
+                chat_server::discard(core, key, id).await;
+                hermes_tabs::close(core.home(), &s.sid);
+            }
+            return Err(e);
+        }
+    };
     if s.resume && s.model_session_id.is_some() && launch.model_session_id.is_none() {
         let patch = SessionPatch {
             model_session_id: Some(None),
@@ -293,6 +334,7 @@ async fn spawn_session(core: &Core, hub: &Arc<Hub>, s: SpawnSpec) -> Result<Arc<
                 Some(Harness::Claude) => Some(s.sid.clone()),
                 _ => None,
             }),
+            server,
         },
         guard,
     ));
@@ -307,6 +349,35 @@ async fn spawn_session(core: &Core, hub: &Arc<Hub>, s: SpawnSpec) -> Result<Arc<
     // 세션 맵에 넣은 뒤 수락 작업을 놓는다(맵 잠금 밖).
     drop(op);
     tokio::spawn(live::pump(core.downgrade(), live.clone()));
+    if s.harness == Some(Harness::Hermes) {
+        let (core, hub, live) = (core.clone(), hub.clone(), live.clone());
+        tokio::spawn(async move {
+            // 대화가 이미 있으니 넣지 않은 이름을 지금 넣는다.
+            crate::harness_name::flush(&core, &hub, &live.ws, &live.sid).await;
+            let pid = live.handle.pid();
+            hermes_tabs::follow_tui(core.home(), &live.sid, pid, || live.is_ended()).await;
+        });
+    }
+    if let (Some(prompt), Some(id)) = (launch.api_prompt, launch.model_session_id) {
+        let (core, live) = (core.clone(), live.clone());
+        tokio::spawn(async move {
+            let instructions = core.paths().claude_instructions_md(&live.ws, &live.sid);
+            let ended = || live.is_ended();
+            let Err(e) =
+                opencode::send_first_prompt(&core, &id, &prompt, &instructions, ended).await
+            else {
+                return;
+            };
+            tracing::warn!(session = live.sid, "첫 지시를 API로 보내지 못했다: {e}");
+            // 답만 못 받았을 수 있다. 닿지 않은 것이 확실할 때만 화면에 붙여넣는다(같은 지시가 두 번 돌지 않게).
+            if !live.is_ended()
+                && opencode::is_blank(&core, &id).await
+                && let Err(e) = send_prompt_live(&live, &prompt.text).await
+            {
+                tracing::warn!(session = live.sid, "첫 지시를 넣지 못했다: {e}");
+            }
+        });
+    }
     let (weak, hub2, l2) = (core.downgrade(), hub.clone(), live.clone());
     tokio::spawn(async move {
         let info = l2.handle.wait().await;
@@ -318,7 +389,27 @@ async fn spawn_session(core: &Core, hub: &Arc<Hub>, s: SpawnSpec) -> Result<Arc<
             .run(|| end_session(&core, &hub2, &l2, Some(info.code)))
             .await;
     });
-    Ok(live)
+    Ok((live, launch.continued))
+}
+
+/// hermes의 대화는 실행 계획을 세우면서 만들어진다. 화면을 띄우기 전에 그 대화를 세션 기록과 화면별 대화 파일에 적는다.
+async fn keep_hermes_chat(
+    core: &Core,
+    s: &SpawnSpec,
+    launch: &crate::adapter::Launch,
+) -> Result<(), CoreError> {
+    let (Some(home), Some(id)) = (&launch.hermes_home, &launch.model_session_id) else {
+        return Ok(());
+    };
+    if s.hermes_home.as_ref() != Some(home) || s.model_session_id.as_ref() != Some(id) {
+        let patch = SessionPatch {
+            model_session_id: Some(Some(id.clone())),
+            hermes_home: Some(home.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        workspace_store::update_session(core, &s.ws, &s.sid, patch).await?;
+    }
+    Ok(hermes_tabs::open(core.home(), &s.sid, id)?)
 }
 
 /// 끝내는 순서(spec/03 7.4절): 진행 중인 턴 기록 → (스스로 끝났으면 남은 출력 보내기) → `replay.log` 닫기 → SIGTERM·3초·SIGKILL → `closedAt` →
@@ -333,6 +424,10 @@ pub(crate) async fn end_session(
         return false;
     }
     let viewers = live.viewers();
+    let conversation = live.model_session_id.lock().expect("msid").clone();
+    if let (Some(key), Some(id)) = (&live.server, &conversation) {
+        chat_server::interrupt(core, key, id).await;
+    }
     if let Some(h) = live.harness
         && let Err(e) = core
             .turn_events()
@@ -350,6 +445,9 @@ pub(crate) async fn end_session(
         tracing::warn!(session = live.sid, "replay.log를 온전히 닫지 못했다: {e}");
     }
     let info = live.handle.terminate().await;
+    if live.server.is_some() {
+        unlink_chats(core, &live.ws, &live.sid);
+    }
     {
         let mut map = hub.live.lock().expect("live");
         if map.get(&live.sid).is_some_and(|l| Arc::ptr_eq(l, live)) {
@@ -357,6 +455,9 @@ pub(crate) async fn end_session(
         }
     }
     live.release_running();
+    if live.harness == Some(Harness::Opencode) {
+        opencode::stop_later(core);
+    }
     let patch = SessionPatch {
         closed_at: Some(Some(now_iso())),
         ..Default::default()
@@ -367,6 +468,15 @@ pub(crate) async fn end_session(
     live.emit_exit(core, &viewers, exit_code.unwrap_or(info.code));
     core.session_meta_changed(&live.ws);
     true
+}
+
+/// 이 세션이 어느 대화를 보는지 하니스 플러그인에 알려 둔 파일들을 지운다.
+fn unlink_chats(core: &Core, ws: &str, sid: &str) {
+    hermes_tabs::close(core.home(), sid);
+    if let Ok(meta) = workspace_store::get_session(core.paths(), ws, sid) {
+        let prior = meta.prior_model_session_ids.unwrap_or_default();
+        opencode::unlink(core, ws, sid, prior.iter().chain(&meta.model_session_id));
+    }
 }
 
 /// 화면 하나를 뗀다. 붙은 화면·붙을 화면이 하나도 남지 않으면 끝낸다. `explicit`(`session.detach`)이면 붙을 화면 예약도
@@ -383,6 +493,7 @@ async fn detach_in_lane(
     }
     let empty = {
         let mut out = live.out.lock().expect("out");
+        let remote = out.is_remote(host);
         let r = if explicit || out.is_viewer(host) {
             out.detach(host)
         } else {
@@ -390,7 +501,8 @@ async fn detach_in_lane(
         };
         live.apply_resize(core, &mut out, r);
         out.expire_pending(Instant::now(), |h| core.host(h).is_some());
-        out.is_empty()
+        // 다른 기기의 화면이 떠나는 것으로는 끝내지 않는다(spec/03 7.4절).
+        !remote && out.is_empty()
     };
     if empty {
         return end_session(core, hub, live, None).await;
@@ -425,7 +537,7 @@ fn schedule_pending_check(core: &Core, hub: &Arc<Hub>, live: &Arc<Live>) {
     });
 }
 
-/// 그 화면들을 붙을 화면으로 잡고 `session.openTab`을 보낸다.
+/// 그 화면들을 붙을 화면으로 잡고 `session.openTab`을 보낸다. 다른 기기의 화면은 알리기만 하고 붙을 화면으로 치지 않는다.
 fn reserve_viewers(core: &Core, hub: &Arc<Hub>, live: &Arc<Live>, hosts: &[HostId]) {
     if hosts.is_empty() {
         return;
@@ -433,6 +545,9 @@ fn reserve_viewers(core: &Core, hub: &Arc<Hub>, live: &Arc<Live>, hosts: &[HostI
     {
         let mut out = live.out.lock().expect("out");
         for h in hosts {
+            if core.host(h).is_some_and(|i| i.remote) {
+                continue;
+            }
             out.reserve(h, Instant::now());
         }
     }
@@ -470,7 +585,8 @@ fn attach_and_reply<T: serde::Serialize + Clone>(
         live.handle.size(),
     );
     core.reply_snapshot_and_resume(ctx, epoch, &result)?;
-    let resize = out.attach(host, size, snap.seq);
+    let remote = core.host(host).is_some_and(|h| h.remote);
+    let resize = out.attach(host, remote, size, snap.seq);
     live.apply_resize(core, &mut out, resize);
     Ok(result)
 }
@@ -496,21 +612,49 @@ fn host_of(ctx: &Ctx) -> Result<HostId, CoreError> {
         .ok_or_else(|| CoreError::not_allowed("화면 연결만 부를 수 있다"))
 }
 
-fn live_of(hub: &Hub, sid: &str) -> Result<Arc<Live>, CoreError> {
-    hub.get(sid)
-        .filter(|l| !l.is_ended())
-        .ok_or_else(|| CoreError::not_found(format!("도는 세션이 아니다: {sid}")))
+/// 다른 기기의 화면이 세션을 띄우려 하면, 그 세션을 함께 열 이 기기의 데스크톱 화면(spec/03 7.4절). 이 기기의 화면이 띄우면 없다.
+fn desktop_for_remote(core: &Core, host: &str) -> Result<Vec<HostId>, CoreError> {
+    if !core.host(host).is_some_and(|h| h.remote) {
+        return Ok(vec![]);
+    }
+    core.local_desktop().map(|h| vec![h]).ok_or_else(|| {
+        CoreError::failed("원격 기기의 데스크톱 앱이 꺼져 있다").with_text("remote.app-off", [])
+    })
 }
 
-/// 세션의 작업 폴더: 격리 서브는 worktree(남아 있으면), 아니면 워크스페이스 폴더.
+/// 세션을 여는 화면에 데스크톱 앱이 있는가. 지시문에 브라우저 절을 넣을지 정한다(spec/05 1.6절).
+fn has_desktop(core: &Core, hosts: &[HostId]) -> bool {
+    hosts
+        .iter()
+        .any(|h| core.host(h).and_then(|i| i.app) == Some(App::Desktop))
+}
+
+fn live_of(hub: &Hub, sid: &str) -> Result<Arc<Live>, CoreError> {
+    hub.get(sid).filter(|l| !l.is_ended()).ok_or_else(|| {
+        CoreError::not_found(format!("도는 세션이 아니다: {sid}"))
+            .with_text("session.not-running", [])
+    })
+}
+
+/// 세션의 작업 폴더: 격리 서브는 worktree(남아 있으면), 격리하지 않은 서브는 부모의 작업 폴더, 아니면 워크스페이스 폴더.
 pub(crate) fn session_cwd(core: &Core, ws: &str, meta: &SessionMeta) -> PathBuf {
-    if let Some(name) = &meta.agent_name {
-        let tree = core.paths().tree_dir(ws, name);
-        if tree.is_dir() {
-            return tree;
-        }
+    let tree_of = |m: &SessionMeta| {
+        let tree = core.paths().tree_dir(ws, m.agent_name.as_deref()?);
+        tree.is_dir().then_some(tree)
+    };
+    if let Some(tree) = tree_of(meta) {
+        return tree;
     }
-    workspace_path(core, ws)
+    // 세션은 세 단계까지라 worktree를 가진 부모는 바로 위 하나뿐이다(spec/02 4.7절).
+    let parent = meta
+        .parent_session_id
+        .as_deref()
+        .filter(|_| meta.isolated != Some(true))
+        .and_then(|p| workspace_store::get_session(core.paths(), ws, p).ok());
+    parent
+        .as_ref()
+        .and_then(tree_of)
+        .unwrap_or_else(|| workspace_path(core, ws))
 }
 
 fn workspace_path(core: &Core, ws: &str) -> PathBuf {
@@ -520,18 +664,24 @@ fn workspace_path(core: &Core, ws: &str) -> PathBuf {
         .unwrap_or_default()
 }
 
-/// 새 세션 칸: claude는 미리 발급한 id가 곧 하니스 세션 id다. codex·agy의 이름은 하니스 세션이 생긴 뒤 넣는다.
+/// 새 세션 칸: claude는 미리 발급한 id가 곧 하니스 세션 id다. opencode의 대화 id도 미리 발급한다
+/// (`conversation`). codex·agy의 이름은 하니스 세션이 생긴 뒤 넣는다.
 fn add_new_session(
     doc: &mut workspace_store::WorkspaceDoc,
     init: &SessionInit,
+    conversation: Option<String>,
     now: &str,
 ) -> Result<SessionMeta, CoreError> {
     let (meta, _) = doc.add_session(init, now)?;
-    if init.model == Some(Harness::Claude) {
+    let issued = match init.model {
+        Some(Harness::Claude) => Some(init.session_id.clone()),
+        _ => conversation,
+    };
+    if issued.is_some() {
         doc.update_session(
             &init.session_id,
             &SessionPatch {
-                model_session_id: Some(Some(init.session_id.clone())),
+                model_session_id: Some(issued),
                 ..Default::default()
             },
             now,
@@ -552,7 +702,10 @@ fn session_init(
         _ => SessionInit::shell(sid, shell),
     };
     if let Some(t) = title.filter(|t| !t.trim().is_empty()) {
-        if matches!(harness, Some(Harness::Codex | Harness::Agy)) {
+        if matches!(
+            harness,
+            Some(Harness::Codex | Harness::Agy | Harness::Opencode | Harness::Hermes)
+        ) {
             init.pending_harness_title = Some(t.clone());
         }
         init.title = Some(t);
@@ -562,9 +715,11 @@ fn session_init(
 
 struct CreateSpec {
     ws: String,
+    desktop: bool,
     init: SessionInit,
     cwd: PathBuf,
     prompt: Option<String>,
+    files: Vec<String>,
     size: (u16, u16),
 }
 
@@ -576,8 +731,11 @@ async fn create_in_lane(
 ) -> Result<Arc<Live>, CoreError> {
     let sid = c.init.session_id.clone();
     let init = c.init.clone();
+    let conversation = (init.model == Some(Harness::Opencode) && init.kind == SessionKind::Cli)
+        .then(opencode::new_conversation_id);
+    let issued = conversation.clone();
     workspace_store::mutate(core, &c.ws, move |doc, now| {
-        add_new_session(doc, &init, now)
+        add_new_session(doc, &init, issued, now)
     })
     .await?;
     if let Err(e) = std::fs::create_dir_all(core.paths().session_dir(&c.ws, &sid)) {
@@ -591,20 +749,32 @@ async fn create_in_lane(
         shell: c.init.shell.clone(),
         cwd: c.cwd,
         resume: false,
-        model_session_id: None,
+        model_session_id: conversation.clone(),
+        hermes_home: None,
+        launch_args: c.init.launch_args.clone(),
         parent: c.init.parent_session_id.clone(),
+        seat: Seat::of(c.init.parent_session_id.as_deref(), c.init.agent_role),
+        desktop: c.desktop,
         model: c.init.sub_model.clone(),
         effort: c.init.sub_effort.clone(),
         title: c.init.title.clone(),
         prompt: c.prompt,
+        files: c.files,
         size: c.size,
     };
     match spawn_session(core, hub, spec).await {
-        Ok(l) => {
+        Ok((l, _)) => {
             core.session_meta_changed(&c.ws);
             Ok(l)
         }
         Err(e) => {
+            if let Some(id) = &conversation {
+                let key = ServerKey {
+                    harness: Harness::Opencode,
+                    hermes_home: None,
+                };
+                chat_server::discard(core, &key, id).await;
+            }
             rollback_registration(core, &c.ws, &sid, "띄우기 실패 뒤").await;
             Err(e)
         }
@@ -619,15 +789,23 @@ async fn rollback_registration(core: &Core, ws: &str, sid: &str, when: &str) {
 }
 
 /// 끝난 세션을 이어 연다(셸은 같은 셸을 새로 띄운다). 실패하면 기록을 그대로 둔다. 세션 줄 안에서 부른다.
+/// 앞 대화를 이었는지를 함께 낸다.
 async fn resume_in_lane(
     core: &Core,
     hub: &Arc<Hub>,
     ws: &str,
     meta: &SessionMeta,
+    desktop: bool,
     size: (u16, u16),
-) -> Result<Arc<Live>, CoreError> {
+    prompt: Option<String>,
+) -> Result<(Arc<Live>, bool), CoreError> {
+    if core.paths().trash_session_dir(&meta.session_id).exists() {
+        return Err(deleting(&meta.session_id));
+    }
     if meta.cleaned_at.is_some() {
-        return Err(CoreError::not_found("정리된 서브는 다시 열 수 없다"));
+        return Err(
+            CoreError::not_found("정리된 서브는 다시 열 수 없다").with_text("agent.gone", [])
+        );
     }
     let shell = meta.kind == Some(SessionKind::Shell);
     let spec = SpawnSpec {
@@ -638,14 +816,19 @@ async fn resume_in_lane(
         cwd: session_cwd(core, ws, meta),
         resume: !shell,
         model_session_id: meta.model_session_id.clone(),
+        hermes_home: meta.hermes_home.as_ref().map(PathBuf::from),
+        launch_args: meta.launch_args.clone().unwrap_or_default(),
         parent: meta.parent_session_id.clone(),
+        seat: Seat::of(meta.parent_session_id.as_deref(), meta.agent_role),
+        desktop,
         model: meta.sub_model.clone(),
         effort: meta.sub_effort.clone(),
         title: meta.title.clone(),
-        prompt: None,
+        prompt,
+        files: vec![],
         size,
     };
-    let live = spawn_session(core, hub, spec).await?;
+    let opened = spawn_session(core, hub, spec).await?;
     let patch = SessionPatch {
         closed_at: Some(None),
         last_chatted_at: Some(now_iso()),
@@ -655,7 +838,54 @@ async fn resume_in_lane(
         tracing::warn!(session = meta.session_id, "열린 표시를 쓰지 못했다: {e}");
     }
     core.session_meta_changed(ws);
-    Ok(live)
+    Ok(opened)
+}
+
+fn deleting(sid: &str) -> CoreError {
+    CoreError::not_found(format!("삭제 중인 세션이다: {sid}")).with_text("session.deleting", [])
+}
+
+/// 메인 세션을 고정하거나 푼다(spec/02 2.2절). 바뀌었으면 참이다. 이미 고정된 것은 처음 고정한 시각을 지킨다.
+pub(crate) async fn set_pinned(
+    core: &Core,
+    ws: &str,
+    sid: &str,
+    pinned: bool,
+) -> Result<bool, CoreError> {
+    if !core.settings().experimental_coordinator {
+        return Err(CoreError::not_allowed(
+            "실험 기능 '코디네이터'가 꺼져 있어 고정할 수 없다. 사용자가 설정에서 켠다.",
+        )
+        .with_text("session.pin-off", []));
+    }
+    let id = sid.to_owned();
+    let changed = workspace_store::mutate(core, ws, move |doc, now| {
+        let meta = doc
+            .sessions()
+            .into_iter()
+            .find(|s| s.session_id == id)
+            .ok_or_else(|| CoreError::not_found(format!("세션이 없다: {id}")))?;
+        if meta.parent_session_id.is_some() {
+            return Err(CoreError::not_allowed("서브 세션은 고정할 수 없다."));
+        }
+        if meta.model.is_none() {
+            return Err(CoreError::not_allowed("셸 세션은 고정할 수 없다."));
+        }
+        if meta.pinned_at.is_some() == pinned {
+            return Ok(false);
+        }
+        let patch = SessionPatch {
+            pinned_at: Some(pinned.then(|| now.to_owned())),
+            ..Default::default()
+        };
+        doc.update_session(&id, &patch, now)?;
+        Ok(true)
+    })
+    .await?;
+    if changed {
+        core.session_meta_changed(ws);
+    }
+    Ok(changed)
 }
 
 // ─── 프롬프트 ───
@@ -703,9 +933,14 @@ pub async fn send_prompt(core: &Core, session_id: &str, text: &str) -> Result<()
 async fn list_items(core: &Core, hub: &Hub, ws: &str) -> Result<Vec<SessionListItem>, CoreError> {
     let metas = list::filter_and_sort(workspace_store::list_sessions(core.paths(), ws)?);
     let ws_path = workspace_path(core, ws);
+    let pins = core.settings().experimental_coordinator;
     Ok(list::tree_order(&metas)
         .into_iter()
-        .map(|m| {
+        .map(|mut m| {
+            // 실험 기능이 꺼져 있으면 두 화면에서 고정된 세션이 없는 것과 같다. 기록은 남긴다(spec/02 2.2절).
+            if !pins {
+                m.pinned_at = None;
+            }
             let live = hub.get(&m.session_id).filter(|l| !l.is_ended());
             let (running, activity, viewers, cwd) = match &live {
                 Some(l) => (
@@ -751,12 +986,8 @@ pub async fn recover(core: &Core) -> Result<(), CoreError> {
         if ws.starts_with('.') || !workspace_store::exists(core.paths(), &ws) {
             continue;
         }
-        let open: Vec<String> = match workspace_store::list_sessions(core.paths(), &ws) {
-            Ok(l) => l
-                .into_iter()
-                .filter(|m| m.closed_at.is_none())
-                .map(|m| m.session_id)
-                .collect(),
+        let open: Vec<SessionMeta> = match workspace_store::list_sessions(core.paths(), &ws) {
+            Ok(l) => l.into_iter().filter(|m| m.closed_at.is_none()).collect(),
             Err(err) => {
                 tracing::error!(ws, "세션 명부를 읽지 못했다: {err}");
                 first_err.get_or_insert(CoreError::new(
@@ -772,11 +1003,21 @@ pub async fn recover(core: &Core) -> Result<(), CoreError> {
         if open.is_empty() {
             continue;
         }
+        // 앞 core가 죽어 화면만 사라진 대화는 하니스 서버에서 아직 돌 수 있다.
+        for m in &open {
+            let Some(key) = ServerKey::of(m) else {
+                continue;
+            };
+            if let Some(id) = &m.model_session_id {
+                chat_server::interrupt(core, &key, id).await;
+            }
+            unlink_chats(core, &ws, &m.session_id);
+        }
         let at = started.clone();
         let r = workspace_store::mutate(core, &ws, move |doc, now| {
-            for sid in &open {
+            for m in &open {
                 doc.update_session(
-                    sid,
+                    &m.session_id,
                     &SessionPatch {
                         closed_at: Some(Some(at.clone())),
                         ..Default::default()
@@ -850,13 +1091,18 @@ impl SessionLifecycle for Service {
             );
             init.parent_session_id = req.parent_session_id.clone();
             init.agent_name = req.agent_name.clone();
+            init.agent_role = req.agent_role;
+            init.isolated = req.isolated;
             init.sub_model = req.model.clone();
             init.sub_effort = req.effort.clone();
+            init.launch_args = req.launch_args.clone();
             let spec = CreateSpec {
                 ws: req.workspace_id.clone(),
+                desktop: has_desktop(&core, &req.open_tab_hosts),
                 init,
                 cwd: req.cwd.clone(),
                 prompt: req.prompt.clone(),
+                files: vec![],
                 size,
             };
             let hub2 = hub.clone();
@@ -875,6 +1121,40 @@ impl SessionLifecycle for Service {
                 session_id: sid,
                 model_session_id: msid,
             })
+        })
+    }
+
+    fn reopen(
+        &self,
+        core: Core,
+        session_id: String,
+        prompt: String,
+        open_tab_hosts: Vec<HostId>,
+    ) -> BoxFuture<'static, Result<Reopened, CoreError>> {
+        let hub = self.0.clone();
+        Box::pin(async move {
+            let lane = core.queues().session(&session_id);
+            lane.run(|| async {
+                if hub.get(&session_id).is_some_and(|l| !l.is_ended()) {
+                    return Ok(Reopened::Running);
+                }
+                let (ws, meta) = hub.locate(&core, &session_id)?;
+                let desktop = has_desktop(&core, &open_tab_hosts);
+                let size = meta
+                    .parent_session_id
+                    .as_deref()
+                    .and_then(|p| hub.get(p))
+                    .map_or(DEFAULT_SIZE, |l| l.handle.size());
+                let (live, continued) =
+                    resume_in_lane(&core, &hub, &ws, &meta, desktop, size, Some(prompt)).await?;
+                reserve_viewers(&core, &hub, &live, &open_tab_hosts);
+                Ok(if continued {
+                    Reopened::Continued
+                } else {
+                    Reopened::Fresh
+                })
+            })
+            .await?
         })
     }
 
@@ -947,7 +1227,10 @@ pub fn register(r: &mut Registry) {
                     if core.is_closing() {
                         return;
                     }
-                    hub2.refresh_activity(&core, &hub2.all());
+                    let lives = hub2.all();
+                    crate::capture::watch_codex_failures(&core, &lives).await;
+                    crate::capture::watch_hermes_failures(&core, &lives).await;
+                    hub2.refresh_activity(&core, &lives);
                 }
             });
             Ok(())
@@ -984,13 +1267,17 @@ pub fn register(r: &mut Registry) {
             let spec = CreateSpec {
                 cwd: workspace_path(&core, &ws),
                 ws,
+                desktop: has_desktop(&core, std::slice::from_ref(&host)),
                 init,
                 prompt: p.prompt.clone(),
+                files: p.files.clone().unwrap_or_default(),
                 size: (p.cols, p.rows),
             };
             let lane = core.queues().session(&sid);
             lane.run(|| async {
+                let desktop = desktop_for_remote(&core, &host)?;
                 let live = create_in_lane(&core, &hub, spec).await?;
+                reserve_viewers(&core, &hub, &live, &desktop);
                 let r = attach_and_reply(&ctx, &live, &host, (p.cols, p.rows), |snapshot, _| {
                     SessionCreateResult {
                         session_id: sid.clone(),
@@ -1023,13 +1310,29 @@ pub fn register(r: &mut Registry) {
             let lane = core.queues().session(&sid);
             lane.run(|| async {
                 if core.paths().trash_session_dir(&sid).exists() {
-                    return Err(CoreError::not_found(format!("삭제 중인 세션이다: {sid}")));
+                    return Err(deleting(&sid));
                 }
                 let (live, spawned) = match hub.get(&sid).filter(|l| !l.is_ended()) {
                     Some(l) => (l, false),
+                    None if p.resume == Some(false) => {
+                        return Ok(SessionOpenResult {
+                            snapshot: Snapshot {
+                                seq: 0,
+                                data_base64: String::new(),
+                            },
+                            cols: p.cols,
+                            rows: p.rows,
+                            running: false,
+                        });
+                    }
                     None => {
                         let (ws, meta) = hub.locate(&core, &sid)?;
-                        let l = resume_in_lane(&core, &hub, &ws, &meta, (p.cols, p.rows)).await?;
+                        let desktop = desktop_for_remote(&core, &host)?;
+                        let on_desktop = has_desktop(&core, std::slice::from_ref(&host));
+                        let size = (p.cols, p.rows);
+                        let (l, _) =
+                            resume_in_lane(&core, &hub, &ws, &meta, on_desktop, size, None).await?;
+                        reserve_viewers(&core, &hub, &l, &desktop);
                         (l, true)
                     }
                 };
@@ -1110,7 +1413,7 @@ pub fn register(r: &mut Registry) {
                 let live = live_of(&hub, &p.session_id)?;
                 let mut out = live.out.lock().expect("out");
                 let resize = out.resize(&host, (p.cols, p.rows));
-                live.apply_resize(&ctx.core, &mut out, resize);
+                live.answer_size(&ctx.core, &mut out, &host, resize);
                 Ok(Empty {})
             }
         },
@@ -1132,7 +1435,7 @@ pub fn register(r: &mut Registry) {
                     {
                         let mut out = live.out.lock().expect("out");
                         let resize = out.touch(&host, Some((p.cols, p.rows)));
-                        live.apply_resize(&core, &mut out, resize);
+                        live.answer_size(&core, &mut out, &host, resize);
                     }
                     let patch = SessionPatch {
                         last_opened_at: Some(now_iso()),
@@ -1181,15 +1484,55 @@ pub fn register(r: &mut Registry) {
     });
 
     let h = hub.clone();
+    r.handle::<methods::SessionEnd, _, _>(move |ctx, p| {
+        let hub = h.clone();
+        async move {
+            host_of(&ctx)?;
+            check_sid(&p.session_id)?;
+            let core = ctx.core.clone();
+            let lane = core.queues().session(&p.session_id);
+            lane.run(|| async {
+                if let Some(l) = hub.get(&p.session_id).filter(|l| !l.is_ended()) {
+                    // 끝난 화면이 남지 않게 이 기기의 탭을 먼저 닫는다. 다른 기기의 탭은 그 기기의 화면이 정한다.
+                    for h in core.hosts().iter().filter(|h| !h.remote) {
+                        core.emit_to(
+                            &h.host_id,
+                            Event::SessionCloseTab(SessionRef {
+                                session_id: p.session_id.clone(),
+                            }),
+                        );
+                    }
+                    end_session(&core, &hub, &l, None).await;
+                }
+            })
+            .await?;
+            Ok(Empty {})
+        }
+    });
+
+    let h = hub.clone();
     r.handle::<methods::SessionRename, _, _>(move |ctx, p| {
         let hub = h.clone();
         async move {
             check_sid(&p.session_id)?;
             if p.title.trim().is_empty() {
-                return Err(CoreError::invalid("빈 이름은 저장하지 않는다"));
+                return Err(
+                    CoreError::invalid("빈 이름은 저장하지 않는다").with_text("rename.empty", [])
+                );
             }
             let (ws, _) = hub.locate(&ctx.core, &p.session_id)?;
             crate::harness_name::rename(&ctx.core, &hub, &ws, &p.session_id, &p.title).await?;
+            Ok(Empty {})
+        }
+    });
+
+    let h = hub.clone();
+    r.handle::<methods::SessionSetPinned, _, _>(move |ctx, p| {
+        let hub = h.clone();
+        async move {
+            check_sid(&p.session_id)?;
+            let (ws, _) = hub.locate(&ctx.core, &p.session_id)?;
+            set_pinned(&ctx.core, &ws, &p.session_id, p.pinned).await?;
             Ok(Empty {})
         }
     });
@@ -1266,6 +1609,8 @@ pub fn register(r: &mut Registry) {
                 });
             }
             while set.join_next().await.is_some() {}
+            crate::refine::wait_closed().await;
+            opencode::stop_on_close(&core).await;
         }
     });
 }

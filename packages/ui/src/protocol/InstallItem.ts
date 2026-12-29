@@ -3,6 +3,6 @@ import type { Harness } from "./Harness";
 
 export type InstallItem = { harness: Harness, path: string, installed: boolean,
 /**
- * 스킬의 AgentBridge 버전 표지.
+ * 스킬의 Ergane 버전 표지.
  */
 version?: string, };

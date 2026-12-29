@@ -7,7 +7,7 @@
 pub mod codec;
 pub mod methods;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -41,6 +41,24 @@ pub struct Empty {}
 
 // ─── 틀 ───
 
+/// 화면이 자기 표시 언어로 만들 문구(spec/03 5.1절). `code`의 문장은 `packages/ui/src/messages`에 있다.
+/// 값이 `@<code>`면 화면이 그 문구로 채운다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Text {
+    pub code: String,
+    pub args: BTreeMap<String, String>,
+}
+
+impl Text {
+    pub fn new<const N: usize>(code: &str, args: [(&str, String); N]) -> Self {
+        Text {
+            code: code.to_owned(),
+            args: args.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
+        }
+    }
+}
+
 /// JSON-RPC 오류 객체의 `data`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -56,6 +74,9 @@ pub struct ErrorData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub reason: Option<CloseReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text: Option<Text>,
 }
 
 /// JSON-RPC 오류 객체. 표준 오류(-32700·-32600·-32601)는 `data`가 없다.
@@ -79,6 +100,7 @@ impl From<&CoreError> for RpcError {
                 core_version: e.core_version.clone(),
                 running_sessions: e.running_sessions,
                 reason: e.close_reason,
+                text: e.text.clone(),
             }),
         }
     }
@@ -115,6 +137,7 @@ impl RpcError {
                 core_version: d.core_version.clone(),
                 running_sessions: d.running_sessions,
                 close_reason: d.reason,
+                text: d.text.clone(),
             },
             None => CoreError::failed(self.message.clone()),
         }
@@ -140,12 +163,12 @@ pub enum App {
     Desktop,
 }
 
-/// CLI·훅이 싣는 세션 신원(환경 변수 `AGENTBRIDGE_WS_DIR`·`AGENTBRIDGE_WS_SESSION`).
+/// CLI·훅이 싣는 세션 신원(환경 변수 `ERGANE_WS_DIR`·`ERGANE_WS_SESSION`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct HelloSession {
     pub workspace_dir: String,
-    /// `AGENTBRIDGE_WS_SESSION`이 비었으면 없다.
+    /// `ERGANE_WS_SESSION`이 비었으면 없다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub session_id: Option<String>,
@@ -160,6 +183,18 @@ pub struct HelloParams {
     pub app: Option<App>,
     pub version: String,
     pub protocol: u32,
+    /// 화면의 제품 버전(익스텐션 · 데스크톱 버전, spec/03 5.2절). `host` 연결만 싣는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub app_version: Option<String>,
+    /// 다른 기기에서 SSH로 붙은 화면(spec/03 5.2 · 7.4절). `host` 연결만 싣는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub remote: Option<bool>,
+    /// 그 앱의 고정 id. 같은 id로 다시 붙으면 옛 연결을 닫는다. `remote`인 연결만 싣는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub client_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub session: Option<HelloSession>,
@@ -174,6 +209,10 @@ pub struct HelloResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub host_id: Option<String>,
+    /// '폴더 없음' 워크스페이스의 폴더(spec/02 2.9절). `host` 연결에만 있다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scratchpad_path: Option<String>,
     pub running_sessions: u32,
 }
 
@@ -241,6 +280,10 @@ pub struct SessionCreateParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub prompt: Option<String>,
+    /// 첫 지시와 함께 내용까지 보낼 파일의 절대 경로. opencode만 쓴다(spec/03 7.7절).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub files: Option<Vec<String>>,
     /// 셸 세션의 셸. 없으면 `$SHELL`, 그것도 없으면 `/bin/zsh`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -262,6 +305,10 @@ pub struct SessionOpenParams {
     pub session_id: String,
     pub cols: u16,
     pub rows: u16,
+    /// 거짓이면 끝난 세션을 이어 띄우지 않고 `running: false`로 답한다(붙지 않는다, spec/03 14.1절). 없으면 참이다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub resume: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -324,6 +371,14 @@ pub struct SubReceipt {
     pub isolated: bool,
     pub ok: bool,
     pub text: String,
+    /// 지운 브랜치.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub branch: Option<String>,
+    /// 지운 브랜치의 끝 커밋. 화면이 되살리는 명령을 만든다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sha: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -340,6 +395,13 @@ pub struct SessionClosePlanResult {
 pub struct SessionRenameParams {
     pub session_id: String,
     pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSetPinnedParams {
+    pub session_id: String,
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -368,8 +430,57 @@ pub struct SessionListItem {
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentSaveParams {
     pub workspace_id: String,
+    /// 첨부를 붙인 세션(그 워크스페이스의 세션).
+    pub session_id: String,
     pub name: String,
     pub data_base64: String,
+    /// 조각으로 나눠 보내는 파일(spec/03 5.4절 첨부). 없으면 한 번에 저장한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub upload: Option<AttachmentUpload>,
+}
+
+/// 디스크의 파일 하나를 그 세션의 첨부로 복사한다(데스크톱 앱의 Finder 끌어 놓기 · 새 세션 '+', spec/03 5.3절 첨부).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentImportParams {
+    pub workspace_id: String,
+    pub session_id: String,
+    /// 복사할 파일의 절대 경로.
+    pub path: String,
+}
+
+/// 모든 워크스페이스 세션들의 첨부 전부, 붙인 시각이 최근인 순(라이브러리 화면, spec/02 6.5절).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentListResult {
+    pub files: Vec<AttachmentFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentFile {
+    pub path: String,
+    pub size: u64,
+    /// 붙인 시각(파일 수정 시각, ISO 8601).
+    pub added_at: String,
+    pub session_id: String,
+    pub workspace_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentDeleteParams {
+    pub path: String,
+}
+
+/// 조각 전송: 같은 `id`의 조각을 받은 차례로 이어 붙이고 `last`에서 제자리로 옮긴다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentUpload {
+    /// 화면이 정한 임의 id(파일 이름 한 조각에 쓸 수 있는 글자).
+    pub id: String,
+    pub last: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -443,6 +554,22 @@ pub struct BoardSetHiddenParams {
 pub struct WorkspaceRenameParams {
     pub workspace_id: String,
     pub title: String,
+}
+
+/// `workspace.list`: Ergane 저장소(`workspaces/`)에 있는 워크스페이스 전부(화면이 열었든 안 열었든). 최근에 바뀐 것부터.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceListResult {
+    pub workspaces: Vec<WorkspaceInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceInfo {
+    pub workspace_id: String,
+    pub title: String,
+    /// 사용자의 프로젝트 폴더(정규화된 절대 경로). 지금은 없을 수도 있다.
+    pub workspace_path: String,
 }
 
 // ─── 맥락 ───
@@ -541,6 +668,17 @@ pub struct MemorySetPinnedParams {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+pub struct MemoryDeleteParams {
+    pub scope: MemoryScope,
+    pub name: String,
+    /// `project` 기억을 지울 때 어느 워크스페이스의 프로젝트인지.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub workspace_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct MemoryPathsResult {
     /// 전역 기억 폴더(`docs/`).
     pub global: String,
@@ -630,6 +768,10 @@ pub struct ModelsSetParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub tier: Option<ModelTier>,
+    /// 등급을 적을 하니스. 비우면 모든 하니스에 같은 등급을 적는다. `tier` 없이는 거절한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub harness: Option<Harness>,
 }
 
 // ─── 설정 ───
@@ -660,7 +802,7 @@ pub struct SettingsMigrateResult {
     pub written: bool,
 }
 
-/// 설정 JSON Schema(`agentbridge settings-schema`와 같은 값).
+/// 설정 JSON Schema(`ergane settings-schema`와 같은 값).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(transparent)]
 pub struct JsonSchema(#[ts(type = "Record<string, unknown>")] pub serde_json::Value);
@@ -673,7 +815,7 @@ pub struct InstallItem {
     pub harness: Harness,
     pub path: String,
     pub installed: bool,
-    /// 스킬의 AgentBridge 버전 표지.
+    /// 스킬의 Ergane 버전 표지.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub version: Option<String>,
@@ -693,6 +835,30 @@ pub struct InstallStatusResult {
     /// claude `permissions.allow` 규칙, codex 규칙 파일.
     pub allow_rules: Vec<InstallItem>,
     pub issues: Vec<HookIssue>,
+}
+
+/// 하니스 하나의 설치·로그인 상태(설정의 에이전트 페이지).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessInstallInfo {
+    pub harness: Harness,
+    /// 로그인 셸에서 찾은 실행 파일 절대 경로. 못 찾으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<String>,
+    /// 그 실행 파일 `--version` 출력의 첫 줄. 실행하지 못했거나 시한을 넘기면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub version: Option<String>,
+    /// 사용량 조회가 읽는 인증 정보가 있는가.
+    pub logged_in: bool,
+}
+
+/// `claude`·`codex`·`agy` 순서로 셋 다 담는다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallHarnessesResult {
+    pub harnesses: Vec<HarnessInstallInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -759,6 +925,8 @@ pub struct SearchSessionHit {
     pub title: String,
     /// 워크스페이스 제목.
     pub workspace_title: String,
+    /// 세션의 마지막 활동 시각(ISO 8601). 마지막 대화, 없으면 생성 시각.
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -792,6 +960,8 @@ pub struct SearchConversationHit {
     pub title: String,
     /// 찾은 대목.
     pub excerpt: String,
+    /// 그 기록을 남긴 시각(ISO 8601). 원문 턴은 턴이 끝난 시각, 요약은 요약을 마지막으로 고친 시각, 스냅샷은 보관한 시각.
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -808,6 +978,10 @@ pub struct SearchQueryResult {
 pub struct LabelValue {
     pub label: String,
     pub value: f64,
+    /// `#rgb`·`#rrggbb`. 없으면 기본 색.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -816,6 +990,9 @@ pub struct MonitorSeries {
     pub label: String,
     /// `[x, y]` 쌍.
     pub points: Vec<(f64, f64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub color: Option<String>,
 }
 
 /// 모니터 항목의 종류별 칸(spec/02 6.9절).
@@ -828,6 +1005,9 @@ pub enum MonitorBody {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        color: Option<String>,
     },
     Text {
         text: String,
@@ -860,6 +1040,24 @@ pub struct MonitorItem {
     #[serde(flatten)]
     pub body: MonitorBody,
     pub updated_at: String,
+    /// 갱신 명령(`monitor watch`). 없으면 `monitor set`으로만 바뀐다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub watch: Option<MonitorWatch>,
+    /// 마지막 갱신이 실패한 문구. 다음 갱신이 성공하면 빠진다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+}
+
+/// 모니터 항목의 갱신 명령과 주기(spec/02 6.9절).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorWatch {
+    /// `/bin/sh -c`로 돌릴 명령. 항목 JSON을 표준 출력으로 낸다.
+    pub cmd: String,
+    /// 한 번 끝난 뒤 다음 실행까지 기다리는 초.
+    pub every: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -867,6 +1065,124 @@ pub struct MonitorItem {
 pub struct MonitorListResult {
     /// 넣은 순서.
     pub items: Vec<MonitorItem>,
+}
+
+// ─── 코드 그래프 ───
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum GraphState {
+    /// 첫 색인이 끝나지 않았다.
+    Indexing,
+    Ready,
+    /// 설정에서 껐다.
+    Off,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphChanged {
+    pub workspace_id: String,
+    pub state: GraphState,
+    /// 읽은 파일 수와 전체 파일 수.
+    pub done: usize,
+    pub total: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphOverviewResult {
+    pub state: GraphState,
+    pub done: usize,
+    pub total: usize,
+    pub files: Vec<GraphFileNode>,
+    /// 이어진 두 파일. 값은 `files`의 순번이다.
+    pub links: Vec<(u32, u32)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphFileNode {
+    pub path: String,
+    /// 담긴 심볼 수.
+    pub symbols: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphFileParams {
+    pub workspace_id: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphFileResult {
+    pub functions: Vec<GraphFunction>,
+    pub calls: Vec<GraphCall>,
+    pub links: Vec<GraphLink>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphFunction {
+    pub name: String,
+    pub line: u32,
+}
+
+/// 같은 파일 안의 호출. `from`과 `to`는 `functions`의 순번이다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphCall {
+    pub from: u32,
+    pub to: u32,
+    pub certain: bool,
+}
+
+/// 다른 파일과의 관계.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphLink {
+    pub path: String,
+    /// 이 파일의 함수(`functions`의 순번). 함수 밖의 관계(import 등)면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub function: Option<u32>,
+    /// 저쪽의 심볼 이름. 심볼이 아니라 파일과의 관계면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
+    pub direction: GraphDirection,
+    pub certain: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum GraphDirection {
+    /// 저쪽이 이 파일을 쓴다.
+    In,
+    /// 이 파일이 저쪽을 쓴다.
+    Out,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphSearchParams {
+    pub workspace_id: String,
+    pub text: String,
+}
+
+/// 이름이 맞는 파일이나 심볼. 파일이면 `function`과 `line`이 없다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphHit {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub function: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub line: Option<u32>,
 }
 
 // ─── 알림 ───
@@ -915,7 +1231,11 @@ pub struct NoticeEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub harness: Option<Harness>,
+    /// 로그와, 이 `text`를 모르는 화면이 쓰는 국문.
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text: Option<Text>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub actions: Option<Vec<NoticeButton>>,
@@ -926,6 +1246,28 @@ pub struct NoticeEvent {
 pub struct NoticeActionParams {
     pub notice_id: String,
     pub action_id: String,
+}
+
+// ─── 업데이트 안내 ───
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WhatsNewTakeParams {
+    /// 화면의 표시 언어(`ko`, `en`, `en-us` …). 앞 두 글자로 문서를 고른다.
+    pub locale: String,
+}
+
+/// 보일 안내가 없으면 두 칸 모두 없다(`{}`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WhatsNewTakeResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub version: Option<String>,
+    /// 푼 마크다운 문서의 절대 경로.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<String>,
 }
 
 // ─── core ───
@@ -951,6 +1293,24 @@ pub struct CoreInfo {
     pub version: String,
     pub protocol: u32,
     pub started_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserCommandParams {
+    pub request_id: String,
+    pub session_id: String,
+    pub workspace_id: String,
+    pub argv: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserResultParams {
+    pub request_id: String,
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
 }
 
 // ─── CLI·훅 ───
@@ -1040,13 +1400,19 @@ pub struct HookOutput {
 impl HookOutput {
     /// 맥락을 넣지 않는 기본 응답. core가 실패해도 헬퍼는 이것을 낸다.
     pub fn empty_for(agent: Harness, event: &str) -> HookOutput {
+        // `Interrupt`는 빈 객체다. codex는 이 이벤트의 출력에서 모르는 칸을 거절한다(spec/03 10.3절).
+        if event == "Interrupt" {
+            return HookOutput::default();
+        }
         let stop = event == "Stop" || event == "StopFailure";
         match (agent, stop) {
             (Harness::Agy, true) => HookOutput {
                 decision: Some("stop".into()),
                 ..Default::default()
             },
-            (Harness::Agy, false) => HookOutput::default(),
+            (Harness::Agy, false) | (Harness::Opencode | Harness::Hermes, _) => {
+                HookOutput::default()
+            }
             (_, true) => HookOutput {
                 suppress_output: Some(true),
                 ..Default::default()
@@ -1101,6 +1467,9 @@ pub enum Event {
     SessionExit(SessionExitParams),
     #[serde(rename = "session.removed")]
     SessionRemoved(SessionRef),
+    /// core가 그 세션을 끝내려 한다. 화면은 그 탭을 확인 없이 닫는다(끝난 PTY 화면이 남지 않게 끝내기 전에 보낸다).
+    #[serde(rename = "session.closeTab")]
+    SessionCloseTab(SessionRef),
     #[serde(rename = "sessions.changed")]
     SessionsChanged(WorkspaceRef),
     #[serde(rename = "session.reveal")]
@@ -1121,8 +1490,14 @@ pub enum Event {
     SettingsChanged,
     #[serde(rename = "viewer.fileChanged")]
     ViewerFileChanged(ViewerRef),
+    #[serde(rename = "browser.command")]
+    BrowserCommand(BrowserCommandParams),
     #[serde(rename = "monitor.changed")]
     MonitorChanged(WorkspaceRef),
+    #[serde(rename = "graph.changed")]
+    GraphChanged(GraphChanged),
+    #[serde(rename = "attachments.changed")]
+    AttachmentsChanged,
     #[serde(rename = "notice")]
     Notice(NoticeEvent),
     #[serde(rename = "core.closing")]
@@ -1226,5 +1601,7 @@ mod tests {
         );
         assert_eq!(s(Harness::Agy, "PreInvocation"), "{}");
         assert_eq!(s(Harness::Agy, "Stop"), r#"{"decision":"stop"}"#);
+        // codex는 `Interrupt` 출력에서 모르는 칸을 거절한다(spec/03 10.3절).
+        assert_eq!(s(Harness::Codex, "Interrupt"), "{}");
     }
 }

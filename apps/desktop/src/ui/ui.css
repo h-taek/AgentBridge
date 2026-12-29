@@ -1,0 +1,240 @@
+/* 공통 부품. 값은 목업 07(.cseg·.ln2·.doc), 09(.tgl·.sel), 10(.dh)에서 옮겼다. */
+svg.i {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+  display: block;
+}
+svg.dot {
+  flex-shrink: 0;
+  display: block;
+}
+svg.dot.spin {
+  /* 한 바퀴 18단계라 초당 20번만 움직인다. linear로 두면 화면 주사율(120Hz)마다 창 전체를 다시 합성한다(research 13 20절). */
+  animation: dot-spin 0.9s steps(18) infinite;
+}
+/* 시작 각도를 꼭 적는다. 없으면 WebKit이 스타일을 다시 계산할 때마다(탭에 마우스를 올릴 때 등) 그 순간의 각도를 시작으로 잡아 도는
+   범위가 줄다가 멈춘다(research 13 9절). */
+@keyframes dot-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+button.ui-reset,
+.ui-rsec,
+.ui-seg button,
+.ui-tgl,
+.ui-sel,
+.ui-lines .l {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  text-align: inherit;
+}
+
+.ui-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+}
+.ui-seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  color: var(--dim);
+  cursor: pointer;
+}
+.ui-seg button.on {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--ink);
+}
+.ui-seg em {
+  font-style: normal;
+  color: var(--dim2);
+}
+
+/* 옆의 24px 알약(고르기 · 단추)보다 4px 낮다. 밝게 채운 면은 테두리만 있는 알약보다 커 보여, 같아 보이게 줄인 값이다. */
+.ui-tgl {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.ui-tgl i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #9d9d9d;
+  transition:
+    left 0.15s,
+    background 0.15s;
+}
+.ui-tgl.on {
+  background: #e6e6e6;
+}
+.ui-tgl.on i {
+  left: 16px;
+  background: #1b1b1b;
+}
+.ui-tgl:disabled,
+.ui-sel:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.ui-sel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 72px;
+  height: 24px;
+  padding: 0 8px 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line2);
+  font-size: 12.5px;
+  color: var(--fg);
+  cursor: pointer;
+}
+.ui-sel svg.i {
+  color: var(--dim);
+}
+
+.ui-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 22px;
+  padding: 0 8px 0 14px;
+  background: transparent;
+}
+/* 본문이 스크롤돼 머리 아래로 글이 깔리면 아래 선을 긋는다(선은 줄 높이 안쪽). */
+.ui-head.scrolled {
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+/* 머리 줄(22px) 안의 아이콘 단추는 20px로 줄인다. */
+.ui-head .ib {
+  width: 20px;
+  height: 20px;
+}
+
+.ui-lines .l {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px 0 12px;
+  border-radius: 6px;
+  font-size: 13.5px;
+  color: var(--fg);
+  cursor: pointer;
+}
+.ui-lines .l:hover {
+  background: var(--hover);
+}
+.ui-lines .ln.open .l {
+  color: var(--ink);
+}
+.ui-lines .cv-sp {
+  width: 18px;
+  flex-shrink: 0;
+}
+.ui-lines .d {
+  padding: 0 8px 10px 32px;
+}
+
+.ui-doc {
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--fg);
+}
+.ui-doc h1,
+.ui-doc h2 {
+  margin: 30px 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ui-doc h3 {
+  margin: 22px 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ui-doc p {
+  margin: 0 0 10px;
+}
+.ui-doc ul,
+.ui-doc ol {
+  margin: 0;
+  padding-left: 20px;
+}
+.ui-doc li {
+  margin: 0 0 12px;
+  padding-left: 2px;
+}
+.ui-doc li::marker {
+  color: var(--dim2);
+}
+.ui-doc strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.ui-doc code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.07);
+  font:
+    12.5px ui-monospace,
+    Menlo,
+    monospace;
+  color: var(--ink);
+}
+.ui-doc a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: rgba(255, 255, 255, 0.3);
+  text-underline-offset: 3px;
+}
+
+.ui-rsec {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  height: 26px;
+  padding: 0 8px 0 10px;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--dim);
+  cursor: pointer;
+}
+.ui-rsec .meta {
+  color: var(--dim2);
+  margin-left: 4px;
+  font-size: 12px;
+}

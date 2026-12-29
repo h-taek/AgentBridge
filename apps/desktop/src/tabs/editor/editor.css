@@ -1,0 +1,278 @@
+/* 편집기 탭(목업 10 .ed·.dh·.eband·.eb). 글·줄 번호·문법 색은 cm.ts의 테마. */
+.ed {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.ed .ui-head .dp {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 12.5px ui-monospace, Menlo, monospace;
+  color: var(--fg);
+}
+.ed .ui-head .sp,
+.eband .sp {
+  flex: 1;
+}
+.eband {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 8px 0 14px;
+  background: rgba(242, 181, 68, 0.08);
+  border-top: 1px solid rgba(242, 181, 68, 0.22);
+  border-bottom: 1px solid rgba(242, 181, 68, 0.22);
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.eband svg.i {
+  flex-shrink: 0;
+  color: var(--quiet);
+}
+.eband .bt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.eband .bb {
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 10px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  border: 1px solid var(--line2);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.eband .bb:hover,
+.eband .bb[aria-pressed='true'] {
+  background: var(--hover);
+}
+.ed .eb {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.ed .eb[hidden] {
+  display: none;
+}
+.ed .eb.merge .cm-mergeView {
+  height: 100%;
+  overflow: auto;
+}
+.ed .emsg {
+  padding: 20px;
+  font-size: 13px;
+  color: var(--dim);
+}
+.ed .emsg .btn2 {
+  display: block;
+  margin-top: 12px;
+}
+/* md 미리보기. VS Code 마크다운 미리보기(markdown.css)의 생김새를 따른다. 본문은 탭 폭을 다 쓴다. */
+.ed .md-preview {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 26px 40px;
+  font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
+  font-size: var(--preview-font-size);
+  line-height: var(--preview-line-height);
+  color: var(--fg);
+  word-wrap: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.md-preview > :first-child {
+  margin-top: 0;
+}
+.md-preview h1,
+.md-preview h2,
+.md-preview h3,
+.md-preview h4,
+.md-preview h5,
+.md-preview h6 {
+  /* 크기·간격은 em이라 미리보기 글자 크기(--preview-font-size)를 따라 커진다. 굵기는 본문 굵은 글씨(strong)와 같다. */
+  margin: 1.5em 0 1em;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #e6e6e6;
+}
+.md-preview h1 {
+  font-size: 2em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.18);
+}
+.md-preview h2 {
+  font-size: 1.5em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.18);
+}
+.md-preview h3 {
+  font-size: 1.25em;
+}
+.md-preview p,
+.md-preview ul,
+.md-preview ol,
+.md-preview blockquote,
+.md-preview pre,
+.md-preview table {
+  margin: 0 0 16px;
+}
+.md-preview ul,
+.md-preview ol {
+  padding-left: 2em;
+}
+.md-preview li + li {
+  margin-top: 0.25em;
+}
+.md-preview a {
+  color: #3794ff;
+  text-decoration: none;
+  cursor: pointer;
+}
+.md-preview a:hover {
+  text-decoration: underline;
+}
+.md-preview strong {
+  font-weight: 700;
+  color: #e6e6e6;
+}
+.md-preview code {
+  font: 0.9em var(--mono-font);
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.md-preview pre {
+  padding: 12px 16px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  overflow: auto;
+  line-height: 1.45;
+}
+.md-preview pre code {
+  padding: 0;
+  background: none;
+}
+.md-preview blockquote {
+  padding: 0 16px 0 10px;
+  border-left: 5px solid rgba(255, 255, 255, 0.18);
+  background: rgba(127, 127, 127, 0.1);
+}
+.md-preview hr {
+  height: 1px;
+  margin: 24px 0;
+  border: 0;
+  background: rgba(255, 255, 255, 0.18);
+}
+.md-preview table {
+  border-collapse: collapse;
+}
+.md-preview th,
+.md-preview td {
+  padding: 5px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+}
+.md-preview th {
+  font-weight: 600;
+}
+.md-preview img {
+  max-width: 100%;
+}
+
+.ed .media {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+/* 그림 보기(VS Code imagePreview.css): 맞춤이면 탭에서 20px 덜한 크기까지 줄이고, 확대하면 스크롤한다. 바탕은 체커보드, 1px 테두리. */
+.ed .media-image {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  overflow: auto;
+  user-select: none;
+}
+.ed .media-image.ready.zoom-in {
+  cursor: zoom-in;
+}
+.ed .media-image.ready.zoom-out {
+  cursor: zoom-out;
+}
+.ed .media-image img {
+  margin: auto;
+  max-width: none;
+  max-height: none;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background-position: 0 0, 8px 8px;
+  background-size: 16px 16px;
+  background-image:
+    linear-gradient(45deg, rgb(20, 20, 20) 25%, transparent 25%, transparent 75%, rgb(20, 20, 20) 75%, rgb(20, 20, 20)),
+    linear-gradient(45deg, rgb(20, 20, 20) 25%, transparent 25%, transparent 75%, rgb(20, 20, 20) 75%, rgb(20, 20, 20));
+}
+.ed .media-image img.scale-to-fit {
+  max-width: calc(100% - 20px);
+  max-height: calc(100% - 20px);
+  object-fit: contain;
+}
+.ed .media-image img.pixelated {
+  image-rendering: pixelated;
+}
+.ed .media-size {
+  margin-right: 10px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.ed .media-zoom {
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+.ed .media-zoom:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+/* 영상 · 소리 · PDF: 가운데. webm은 영상 아래 캔버스가 화면을 대신 그린다. */
+.ed .media-video {
+  position: relative;
+  margin: auto;
+  max-width: 100%;
+  max-height: 100%;
+  display: flex;
+}
+.ed .media-video video {
+  position: relative;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.ed .media-canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+.ed .media[data-kind='audio'] audio {
+  margin: auto;
+  width: min(480px, 90%);
+}
+.ed .media iframe {
+  flex: 1;
+  border: 0;
+  background: #fff;
+}

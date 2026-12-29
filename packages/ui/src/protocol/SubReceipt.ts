@@ -7,4 +7,12 @@ export type SubReceipt = { name: string,
 /**
  * 지운 worktree나 브랜치가 있었는가.
  */
-isolated: boolean, ok: boolean, text: string, };
+isolated: boolean, ok: boolean, text: string,
+/**
+ * 지운 브랜치.
+ */
+branch?: string,
+/**
+ * 지운 브랜치의 끝 커밋. 화면이 되살리는 명령을 만든다.
+ */
+sha?: string, };

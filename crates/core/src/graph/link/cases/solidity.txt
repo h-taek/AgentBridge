@@ -1,0 +1,179 @@
+#### `using L for T`로 붙인 함수는 앞에 붙은 것이 첫 인자다
+== a.sol
+library L {
+    function add(uint256 a) internal pure returns (uint256) { return a + 1; }
+    function add(uint256 a, uint256 b) internal pure returns (uint256) { return a + b; }
+}
+contract C {
+    using L for uint256;
+    function test(uint256 x) external pure returns (uint256) {
+        return x.add(2);
+    }
+}
+== 기대
+a.sol:test -> a.sol:3
+
+#### 함수에 붙인 modifier도 부르는 것이다
+== a.sol
+contract C {
+    modifier onlyOwner() { _; }
+    function test() external onlyOwner {}
+}
+== 기대
+a.sol:test -> a.sol:2
+
+#### 여러 문법으로 묶은 이름은 바깥의 같은 이름이 아니다
+== a.sol
+contract A { function run() public {} }
+contract B { function run() public {} }
+contract S {
+  B item;
+  function t02() public { (uint x, A item) = f(); item.run(); }
+  function t03() public returns (A item) { item.run(); }
+  function t05(A a) public { try a.x() returns (A item) { item.run(); } catch {} }
+  function t07() public { (, A item) = f(); item.run(); }
+}
+== 기대
+a.sol:t02 a.sol:t03 a.sol:t05 a.sol:t07 !> a.sol:2
+a.sol:t02 a.sol:t03 a.sol:t05 a.sol:t07 +> a.sol:1
+
+#### using 오버로드
+== a.sol
+library SetLib {
+    struct AddressSet { uint256 a; }
+    struct UintSet { uint256 b; }
+    function length(AddressSet storage s) internal view returns (uint256) { return s.a; }
+    function length(UintSet storage s) internal view returns (uint256) { return s.b; }
+}
+contract C {
+    using SetLib for SetLib.AddressSet;
+    using SetLib for SetLib.UintSet;
+    SetLib.AddressSet private holders;
+    SetLib.UintSet private ids;
+    function size() external view returns (uint256) { return holders.length(); }
+    function count() external view returns (uint256) { return ids.length(); }
+}
+== 기대
+a.sol:size => a.sol:4
+a.sol:count => a.sol:5
+
+#### 문법마다 하나씩
+== a.sol
+pragma solidity ^0.8.0;
+import { Lib } from "./l.sol";
+error Bad(uint256 x);
+interface I { function go() external returns (uint256); }
+abstract contract Base {
+  event Ev(uint256 x);
+  modifier only() { _check(); _; }
+  constructor(uint256 x) { _check(); }
+  function _check() internal virtual {}
+  function hook() internal virtual {}
+}
+contract C is Base {
+  using Lib for uint256;
+  using { free } for uint256;
+  struct S { I i; uint256 n; }
+  I public dep;
+  mapping(address => I) public deps;
+  I[] public list;
+  S s;
+  constructor(I d) Base(1) { dep = d; }
+  function _check() internal override { super._check(); }
+  function a1() external only { dep.go(); }
+  function a2(address x) external { I(x).go(); }
+  function a3(address x) external { deps[x].go(); }
+  function a4() external { list[0].go(); }
+  function a5() external { s.i.go(); }
+  function a6() external { emit Ev(1); }
+  function a7() external { revert Bad(1); }
+  function a8(uint256 x) external { x.lf(); }
+  function a9(uint256 x) external { Lib.lf(x); }
+  function a10() external { this.a6(); }
+  function a11(address x) external { try I(x).go() returns (uint256 v) { hook(); } catch { _check(); } }
+  function a12() external { C c = new C(dep); c.a6(); }
+  function a13(uint256 x) external { x.free(); free(x); }
+  function a14() external payable { dep.go{value: 1}(); }
+  function a15() external { Base.hook(); }
+  function a16() external { require(cond(), "x"); }
+  function cond() internal returns (bool) { return true; }
+  function a17() external { (uint256 q, I w) = pair(); w.go(); }
+  function pair() internal returns (uint256, I) { return (1, dep); }
+  function a18() external { I w = dep; w.go(); }
+  function a19() external returns (uint256) { return dep.go() + 1; }
+  function a20(I[] memory xs) external { for (uint i; i < xs.length; ++i) { xs[i].go(); } }
+  receive() external payable { hook(); }
+  fallback() external { _check(); }
+  function a21() external { unchecked { hook(); } }
+  function a22() external { assembly { function yf(q) -> r { r := q } let z := yf(1) } }
+  function a23(bool b) external { b ? hook() : _check(); }
+  function a24() external { require(false, Bad(1)); }
+}
+function free(uint256 x) pure {}
+== l.sol
+library Lib { function lf(uint256 x) internal pure {} }
+== 기대
+a.sol:a1 +> a.sol:4, a.sol:7
+a.sol:a2 +> a.sol:4
+a.sol:a3 +> a.sol:4
+a.sol:a4 +> a.sol:4
+a.sol:a5 +> a.sol:4
+a.sol:a6 +> a.sol:6
+a.sol:a7 +> a.sol:3
+a.sol:a8 +> l.sol:1
+a.sol:a9 +> l.sol:1
+a.sol:a10 +> a.sol:27
+a.sol:a11 +> a.sol:10, a.sol:4
+a.sol:a12 +> a.sol:27
+a.sol:a13 +> a.sol:51
+a.sol:a14 +> a.sol:4
+a.sol:a15 +> a.sol:10
+a.sol:a16 +> a.sol:38
+a.sol:a17 +> a.sol:4
+a.sol:a18 +> a.sol:4
+a.sol:a19 +> a.sol:4
+a.sol:a20 +> a.sol:4
+a.sol:a21 +> a.sol:10
+a.sol:a23 +> a.sol:10
+a.sol:a24 +> a.sol:3
+
+#### using과 인자 수
+== a.sol
+library CR {
+  function rev(bytes4 s) internal pure {}
+  function rev(bytes4 s, address a) internal pure {}
+  function rev(bytes4 s, int24 v) internal pure {}
+}
+contract C { error Inv(); using CR for bytes4;
+  function f() public { Inv.selector.rev(); } }
+== 기대
+a.sol:f +> a.sol:2
+
+#### 지역 변수에 담은 함수
+== a.sol
+contract C {
+ function hit() internal {}
+ function b() internal {}
+ function one() public {function() internal f = hit; f();}
+ function two() public {function() internal f = hit; f = b; f();}
+}
+== 기대
+a.sol:one => a.sol:2
+a.sol:two => a.sol:3
+
+#### sol 자유 함수를 붙인 것과 다른 계약의 이벤트
+== a.sol
+function freeAdd(uint256 a, uint256 b) pure returns (uint256) { return a + b; }
+interface IToken { event Transfer(address from, address to, uint256 val); }
+contract Item { function ping() public {} }
+contract Store { Item public current; }
+contract Vault {
+ using { freeAdd } for uint256;
+ function dep(uint256 a, uint256 b) public { a.freeAdd(b); }
+ function em(address t) public { emit IToken.Transfer(t, t, 1); }
+ function get(Store s) public { s.current().ping(); }
+}
+== 기대
+a.sol:dep => a.sol:1
+a.sol:em => a.sol:2
+a.sol:get => a.sol:3

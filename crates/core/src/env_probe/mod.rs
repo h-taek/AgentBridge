@@ -25,9 +25,9 @@ const ENV_TTL: Duration = Duration::from_secs(60);
 /// 탭이 아닌 실행(정제·모델 조회·토큰 갱신·이름 바꾸기)의 자식에서 뺄 세션 신원 변수. 하니스 훅이 이것을 물려받으면
 /// 헤드리스 실행의 턴 신호가 그 세션의 것으로 기록된다.
 const HEADLESS_DROP: [&str; 5] = [
-    "AGENTBRIDGE_WS_DIR",
-    "AGENTBRIDGE_WS_SESSION",
-    "AGENTBRIDGE_CLI",
+    "ERGANE_WS_DIR",
+    "ERGANE_WS_SESSION",
+    "ERGANE_CLI",
     "CODEX_THREAD_ID",
     "ANTIGRAVITY_CONVERSATION_ID",
 ];
@@ -90,7 +90,8 @@ fn child_env(mut env: ShellEnv) -> ShellEnv {
     env
 }
 
-fn headless_env(mut env: ShellEnv) -> ShellEnv {
+/// 세션 신원 변수를 뺀다.
+pub(crate) fn headless_env(mut env: ShellEnv) -> ShellEnv {
     for key in HEADLESS_DROP {
         env.remove(key);
     }
@@ -159,6 +160,7 @@ fn absolute_executable(text: &str) -> Option<PathBuf> {
 pub async fn command(harness: Harness) -> Result<Command, crate::error::CoreError> {
     let path = resolve(harness).await.ok_or_else(|| {
         crate::error::CoreError::not_found(format!("{harness} CLI를 찾을 수 없다"))
+            .with_text("cli.not-found", [("harness", harness.to_string())])
     })?;
     let mut command = Command::new(path);
     command.env_clear().envs(headless_env(shell_env().await));
@@ -189,11 +191,11 @@ mod tests {
     #[test]
     fn headless_environment_drops_session_identity() {
         let env = headless_env(child_env(parse_env(
-            "AGENTBRIDGE_WS_DIR=/x\nAGENTBRIDGE_WS_SESSION=s\nAGENTBRIDGE_CLI=/c\nCODEX_THREAD_ID=t\nANTIGRAVITY_CONVERSATION_ID=a\nAGENTBRIDGE_OTHER=keep\nPATH=/bin\n",
+            "ERGANE_WS_DIR=/x\nERGANE_WS_SESSION=s\nERGANE_CLI=/c\nCODEX_THREAD_ID=t\nANTIGRAVITY_CONVERSATION_ID=a\nERGANE_OTHER=keep\nPATH=/bin\n",
         )));
         assert_eq!(
             env.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["AGENTBRIDGE_OTHER", "COLORTERM", "PATH", "TERM"]
+            ["COLORTERM", "ERGANE_OTHER", "PATH", "TERM"]
         );
     }
 

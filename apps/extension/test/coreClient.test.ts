@@ -6,7 +6,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { CoreClient, CoreRequestError, type CoreClientOptions } from '../src/core/coreClient';
 import { createCoreApi } from '../src/core/coreApi';
-import type { SelfInstallOutcome, ServeHandle } from '../src/core/coreInstall';
+import { compareVersions, type SelfInstallOutcome, type ServeHandle } from '../src/core/coreInstall';
 
 const OLD = '0.12.2';
 const NEW = '0.13.0';
@@ -19,6 +19,10 @@ class FakeCore {
   readonly received: string[] = [];
   readonly handlers: Record<string, Handler> = {};
   running = 0;
+  /** 메시지 규약 세대(spec/03 2.2절). */
+  protocol = 1;
+  /** 마지막으로 받은 hello 인자. */
+  hello: { version: string; protocol: number; appVersion?: string } | null = null;
   closing = false;
   /** 내려가는 중에 받은 요청의 closing 오류에 싣는 이유(core가 `error.data.reason`으로 준다). */
   closeReason: 'replace' | 'idle' | undefined;
@@ -96,11 +100,13 @@ class FakeCore {
       return;
     }
     if (msg.method === 'hello') {
-      if (msg.params.version !== this.version) {
+      this.hello = msg.params;
+      // 화면이 더 새것이거나 세대가 다르면 거절, 같거나 옛것이고 세대가 같으면 붙인다(spec/03 5.2절).
+      if (compareVersions(msg.params.version, this.version) > 0 || msg.params.protocol !== this.protocol) {
         return err({ kind: 'version-mismatch', coreVersion: this.version, runningSessions: this.running });
       }
       this.hosts.add(c);
-      return ok({ coreVersion: this.version, protocol: 1, hostId: `h${this.hosts.size}`, runningSessions: this.running });
+      return ok({ coreVersion: this.version, protocol: 1, hostId: `h${this.hosts.size}`, scratchpadPath: '/ab/scratchpad', runningSessions: this.running });
     }
     if (msg.method === 'core.replace') {
       if (msg.params.expectedSessions !== this.running) return err({ kind: 'sessions-changed', runningSessions: this.running });
@@ -197,11 +203,12 @@ describe('coreClient', () => {
   });
 
   function client(version: string, extra: Partial<CoreClientOptions> = {}) {
-    const calls = { confirm: [] as number[], updateNeeded: [] as (string | null)[], failed: [] as Error[], install: 0, spawn: 0 };
+    const calls = { confirm: [] as number[], updateNeeded: [] as (string | null)[], failed: [] as Error[], oldWindows: 0, install: 0, spawn: 0 };
     const m = machine.options(version);
     const c = new CoreClient({
       sockPath: sock,
       app: 'vscode',
+      appVersion: '1.2.3',
       install: () => {
         calls.install++;
         return m.install();
@@ -215,6 +222,7 @@ describe('coreClient', () => {
         return true;
       },
       updateNeeded: (v) => calls.updateNeeded.push(v),
+      oldWindows: () => calls.oldWindows++,
       failed: (e) => calls.failed.push(e),
       timing: TIMING,
       ...extra,
@@ -247,6 +255,19 @@ describe('coreClient', () => {
     assert.strictEqual(machine.spawns, 2);
     assert.deepStrictEqual(c.workspaces(), [{ path: '/w/project', workspaceId: 'ws-1' }]);
     assert.deepStrictEqual(machine.core!.received, ['hello', 'host.workspaces.set', 'core.ping']);
+  });
+
+  // 잡는 결함: 폴더 없는 창이 core가 알려 준 '폴더 없음' 폴더를 등록하지 않아, 그 창에서 세션을 열지 못한다(spec/02 2.9절).
+  it('폴더 없는 창은 hello가 준 scratchpad를 워크스페이스로 알린다', async () => {
+    machine = new Machine(sock, NEW);
+    await machine.startCore(NEW);
+    const { c } = client(NEW);
+    c.setWorkspaces('scratchpad');
+    const pinged = c.request('core.ping', {});
+    c.start(NEW);
+    await pinged;
+    assert.deepStrictEqual(c.workspaces(), [{ path: '/ab/scratchpad', workspaceId: 'ws-1' }]);
+    assert.strictEqual(c.scratchpadPath(), '/ab/scratchpad');
   });
 
   it('옛 core에 도는 세션이 없으면 묻지 않고 바꾼다', async () => {
@@ -304,9 +325,11 @@ describe('coreClient', () => {
     ['semver', OLD, NEW],
     ['같은 semver의 개발 빌드 시각', '0.13.0+dev.20261216100000000.ab12', '0.13.0+dev.20261216110000000.cd34'],
   ] as const) {
-    it(`화면이 core보다 옛 버전이면 core를 내리지 않고 업데이트를 안내한다 (${title})`, async () => {
+    // 잡는 결함: 세대가 다른 새 core를 옛 화면이 내리거나 그대로 쓴다.
+    it(`화면이 세대가 다른 더 새 core를 만나면 core를 내리지 않고 업데이트를 안내한다 (${title})`, async () => {
       machine = new Machine(sock, theirs);
       const core = await machine.startCore(theirs);
+      core.protocol = 2;
       const { c, calls } = client(mine);
       c.start(mine);
       await waitFor(() => calls.updateNeeded.length === 1, '업데이트 안내');
@@ -315,6 +338,31 @@ describe('coreClient', () => {
       await assert.rejects(c.request('core.ping', {}), (e: CoreRequestError) => e.kind === 'unavailable');
     });
   }
+
+  // 잡는 결함: 같은 세대의 더 새 core를 옛 화면이 쓰지 못하거나 내린다(spec/03 2.2절), 제품 버전을 hello에 싣지 않는다.
+  it('화면이 같은 세대의 더 새 core를 만나면 그대로 붙고 hello에 제품 버전을 싣는다', async () => {
+    machine = new Machine(sock, NEW);
+    const core = await machine.startCore(NEW);
+    const { c, calls } = client(OLD);
+    c.start(OLD);
+    await c.request('core.ping', {});
+    assert.strictEqual(c.state, 'ready');
+    assert.deepStrictEqual(calls.updateNeeded, []);
+    assert.ok(!core.received.includes('core.replace'));
+    assert.strictEqual(core.hello?.appVersion, '1.2.3');
+  });
+
+  // 잡는 결함: core가 내려가 있고 설치본이 더 새것일 때 옛 화면이 업데이트 안내에서 멈춘다(spec/03 12.1절).
+  it('설치본이 더 새것이면 업데이트 안내 대신 설치본으로 core를 띄워 붙는다', async () => {
+    machine = new Machine(sock, NEW);
+    const { c, calls } = client(OLD);
+    c.start(OLD);
+    await c.request('core.ping', {});
+    assert.strictEqual(c.state, 'ready');
+    assert.deepStrictEqual(calls.updateNeeded, []);
+    assert.strictEqual(machine.installs, 0);
+    assert.strictEqual(machine.core!.version, NEW);
+  });
 
   it('끊기면 답을 못 받은 요청을 실패시키고, 다시 띄워 붙은 뒤에도 이벤트 구독이 이어진다', async () => {
     machine = new Machine(sock, NEW);
@@ -421,7 +469,7 @@ describe('coreClient', () => {
 
   // ─── 검토 라운드 1 ───
 
-  it('교체로 내려간 core를 본 옛 창은 설치·띄우기 없이 다시 붙어 보고, 새 core면 업데이트를 안내한다', async () => {
+  it('교체로 내려간 core를 본 옛 창은 설치·띄우기 없이 다시 붙어 보고, 같은 세대 새 core면 그대로 붙는다', async () => {
     machine = new Machine(sock, OLD);
     await oldCore(0);
     const oldWin = client(OLD);
@@ -429,8 +477,9 @@ describe('coreClient', () => {
     await waitFor(() => oldWin.c.state === 'ready', '옛 창 ready');
     const newWin = client(NEW);
     newWin.c.start(NEW);
-    await waitFor(() => newWin.c.state === 'ready' && oldWin.calls.updateNeeded.length === 1, '교체와 안내');
-    assert.deepStrictEqual(oldWin.calls.updateNeeded, [NEW]);
+    await waitFor(() => newWin.c.state === 'ready' && machine.coresStarted === 2, '교체');
+    await waitFor(() => oldWin.c.state === 'ready' && machine.core!.received.filter((m) => m === 'hello').length === 2, '옛 창이 새 core에 붙음');
+    assert.deepStrictEqual(oldWin.calls.updateNeeded, []);
     assert.strictEqual(oldWin.calls.install, 0);
     assert.strictEqual(oldWin.calls.spawn, 0);
     assert.strictEqual(machine.coresStarted, 2);
@@ -525,6 +574,19 @@ describe('coreClient', () => {
     await api.session.open({ sessionId: 's1', cols: 80, rows: 24 }, { onSnapshot });
     await waitFor(() => log.length === 2, '다시 연 뒤 출력');
     assert.deepStrictEqual(log, ['snapshot#7', 's1#8']);
+  });
+
+  // 잡는 결함: 옛 창이 남은 동안 core를 띄워 빈 저장소로 시작하거나, 안내를 되풀이하거나, 창이 없어져도 붙지 않는다.
+  it('옛 이름의 창이 남아 있으면 한 번만 알리고, 없어지면 이어서 붙는다', async () => {
+    machine = new Machine(sock, NEW);
+    let left = 3;
+    const ready = machine.options(NEW).install;
+    const { c, calls } = client(NEW, { install: () => (left-- > 0 ? Promise.resolve('old-windows') : ready()) });
+    c.start(NEW);
+    await waitFor(() => left <= 0, '세 번 시도');
+    assert.strictEqual(calls.oldWindows, 1);
+    assert.strictEqual(calls.spawn, 0);
+    await waitFor(() => c.state === 'ready', 'ready');
   });
 
   it('붙는 중 dispose하면 재시도 타이머를 남기지 않는다', async () => {
@@ -896,7 +958,7 @@ describe('coreClient', () => {
     await waitFor(() => c.state === 'ready', 'ready');
     const big = 'A'.repeat(16 * 1024 * 1024);
     await assert.rejects(
-      c.request('attachment.save', { workspaceId: 'ws-1', name: 'big.bin', dataBase64: big }),
+      c.request('attachment.save', { workspaceId: 'ws-1', sessionId: 's1', name: 'big.bin', dataBase64: big }),
       (e: CoreRequestError) => e.kind === 'invalid',
     );
     await c.request('core.ping', {});

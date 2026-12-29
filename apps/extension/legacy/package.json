@@ -1,0 +1,26 @@
+{
+  "name": "agentbridge",
+  "displayName": "%displayName%",
+  "description": "%description%",
+  "version": "0.13.0",
+  "publisher": "h-taek",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/h-taek/Ergane.git"
+  },
+  "homepage": "https://github.com/h-taek/Ergane#readme",
+  "categories": [
+    "Other"
+  ],
+  "engines": {
+    "vscode": "^1.106.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "icon": "icon.png",
+  "extensionDependencies": [
+    "h-taek.ergane"
+  ]
+}

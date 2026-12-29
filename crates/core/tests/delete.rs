@@ -13,19 +13,19 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agentbridge_core::adapter::HarnessLocator;
-use agentbridge_core::capture;
-use agentbridge_core::contracts::fake::FakePtyHost;
-use agentbridge_core::contracts::{
+use common::{Client, kind};
+use ergane_core::adapter::HarnessLocator;
+use ergane_core::capture;
+use ergane_core::contracts::fake::FakePtyHost;
+use ergane_core::contracts::{
     ExitInfo, OutputSubscription, PtyHandle, PtyHost, PtySnapshot, SpawnPlan,
 };
-use agentbridge_core::error::CoreError;
-use agentbridge_core::harness::Harness;
-use agentbridge_core::harness_delete::{self, CrashPoint};
-use agentbridge_core::protocol::CloseReason;
-use agentbridge_core::registry::BoxFuture;
-use agentbridge_core::workspace_store::{self, SessionPatch};
-use common::{Client, kind};
+use ergane_core::error::CoreError;
+use ergane_core::harness::Harness;
+use ergane_core::harness_delete::{self, CrashPoint};
+use ergane_core::protocol::CloseReason;
+use ergane_core::registry::BoxFuture;
+use ergane_core::workspace_store::{self, SessionPatch};
 use fake_harness::{Rig, RigOptions, until};
 use serde_json::{Value, json};
 
@@ -213,9 +213,11 @@ async fn recover_again(rig: &Rig) {
 }
 
 // 잡는 결함: 삭제가 claude 기록 일부(다른 프로젝트 폴더의 사본, `<id>/`, `session-env/<id>/`)를 남기거나, 세션 기록·폴더를
-// 남기거나, 도는 세션을 끝내지 않거나, 화면에 `session.removed`를 보내지 않는다. 워크스페이스 공용 기록(turns·ir·archive)의
+// 남기거나, 도는 세션을 끝내지 않거나, 끝내기 전에 `session.closeTab`을 보내지 않거나(탭에 끝난 PTY 화면이 남는다), 화면에
+// `session.removed`를 보내지 않는다. 워크스페이스 공용 기록(turns·ir·archive)의
 // 그 세션 턴까지 지운다. `modelSessionId`가 null인 옛 claude 기록이면 하니스 파일을 남긴다.
-// 기대값 출처: spec/03 7.6절 표·2·7단계·끝 문단, spec/02 2.1절.
+// 그 세션의 첨부 폴더도 지운다.
+// 기대값 출처: spec/03 7.6절 표·2·3·7단계·끝 문단, spec/02 2.1절.
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_delete_removes_all_copies() {
     let rig = rig_in(None).await;
@@ -237,6 +239,7 @@ async fn claude_delete_removes_all_copies() {
         .iter()
         .map(|f| std::fs::read_to_string(f).unwrap())
         .collect();
+    let attachment = put(&p.attachments_dir().join(&sid).join("a.png"), "x");
     let reply = delete(&mut host, &sid).await.unwrap();
     assert_eq!(reply, json!({ "receipts": [] }), "서브가 없으면 빈 목록");
     assert_deleted(&rig, &ws, &sid, &h);
@@ -249,11 +252,31 @@ async fn claude_delete_removes_all_copies() {
         "워크스페이스 대화 기록·요약의 그 세션 턴은 남는다"
     );
     assert!(rig.pty.last().fake().was_terminated(), "도는 세션을 끝낸다");
+    assert_eq!(
+        host.first_of(
+            &["session.closeTab", "session.exit"],
+            Duration::from_secs(5)
+        )
+        .await
+        .as_deref(),
+        Some("session.closeTab"),
+        "끝내기 전에 탭부터 닫게 한다"
+    );
     let ev = host
         .next_event_named("session.removed", Duration::from_secs(5))
         .await
         .unwrap();
     assert_eq!(ev["params"]["sessionId"], sid.as_str());
+    assert!(
+        !attachment.parent().unwrap().exists(),
+        "그 세션의 첨부 폴더를 지운다"
+    );
+    assert!(
+        host.next_event_named("attachments.changed", Duration::from_secs(5))
+            .await
+            .is_some(),
+        "열린 첨부 화면이 지운 첨부를 빼게 알린다"
+    );
     assert_eq!(
         kind(&delete(&mut host, &sid).await.unwrap_err()),
         "not-found"
@@ -434,19 +457,167 @@ async fn main_delete_cleans_subs() {
     assert_eq!(receipts[0]["ok"], true);
     let text = receipts[0]["text"].as_str().unwrap();
     assert!(
-        text.contains("golden-gate을 정리했다") && text.contains("agentbridge/golden-gate"),
+        text.contains("golden-gate을 정리했다") && text.contains("ergane/golden-gate"),
         "{text}"
     );
     assert!(sub_pty.fake().was_terminated(), "서브 PTY를 끝낸다");
     assert!(!tree.exists(), "서브 worktree를 지운다");
     let out = std::process::Command::new("git")
-        .args(["branch", "--list", "agentbridge/*"])
+        .args(["branch", "--list", "ergane/*"])
         .current_dir(&rig.proj)
         .output()
         .unwrap();
     assert!(out.stdout.is_empty(), "서브 브랜치를 지운다");
     assert!(!has_session(&rig, &ws, &main) && !has_session(&rig, &ws, &sub));
     assert!(!rig.core.paths().session_dir(&ws, &sub).exists());
+}
+
+// 잡는 결함: 메인을 지울 때 오케스트레이터만 정리하고 그 아래 서브의 프로세스와 기록을 남긴다(`agent close`와 다른 길이다).
+// 기대값 출처: spec/02 2.1·4.13절.
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_main_cleans_two_levels() {
+    let rig = rig_in(None).await;
+    let (mut host, ws) = rig.host(true).await;
+    let (main, _) = rig.create(&mut host, "claude", json!({})).await;
+    let mut parent = main.clone();
+    for extra in [&["--orchestrator"][..], &[]] {
+        let mut c = Client::connect(&rig.sock()).await;
+        c.hello_cli(&rig.core.paths().workspace_dir(&ws), &parent)
+            .await
+            .unwrap();
+        let argv = [&["agent", "start", "--title", "t", "--prompt", "p"], extra].concat();
+        let r = c.request("cli.run", json!({ "argv": argv })).await.unwrap();
+        assert_eq!(r["exitCode"], 0, "{r}");
+        parent = rig.workspace_json(&ws)["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["parentSessionId"] == parent.as_str())
+            .unwrap()["sessionId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    }
+    let worker = rig.pty.last();
+    let reply = delete(&mut host, &main).await.unwrap();
+    assert_eq!(reply["receipts"].as_array().unwrap().len(), 2, "{reply}");
+    assert!(worker.fake().was_terminated());
+    assert_eq!(rig.workspace_json(&ws)["sessions"], json!([]));
+}
+
+async fn coordinator(host: &mut Client, on: bool) {
+    host.request(
+        "settings.set",
+        json!({ "patch": { "experimental.coordinator": on } }),
+    )
+    .await
+    .unwrap();
+}
+
+// 잡는 결함: 고정된 세션이 삭제되거나, 고정 때문에 프로젝트를 지울 수 없다. 서브가 자기를 고정한다. 다시 고정하면 시각이 바뀌어
+// 목록의 자리가 옮겨진다. 실험 기능을 껐는데 고정이 되거나 남고, 화면이 그것을 모른다.
+// 기대값 출처: spec/02 2.2절.
+#[tokio::test(flavor = "multi_thread")]
+async fn pinned_session_is_kept_until_unpinned() {
+    let rig = rig_in(None).await;
+    let (mut host, ws) = rig.host(true).await;
+    let (first, _) = rig
+        .create(&mut host, "claude", json!({ "title": "코디" }))
+        .await;
+    let (second, _) = rig.create(&mut host, "codex", json!({})).await;
+    let run = async |sid: &str, argv: &[&str]| {
+        let mut c = Client::connect(&rig.sock()).await;
+        c.hello_cli(&rig.core.paths().workspace_dir(&ws), sid)
+            .await
+            .unwrap();
+        let r = c.request("cli.run", json!({ "argv": argv })).await.unwrap();
+        format!(
+            "{}{}",
+            r["stdout"].as_str().unwrap(),
+            r["stderr"].as_str().unwrap()
+        )
+    };
+    let pin = ["session", "pin"];
+    assert_eq!(
+        run(&first, &pin).await,
+        "ergane: 실험 기능 '코디네이터'가 꺼져 있어 고정할 수 없다. 사용자가 설정에서 켠다.\n"
+    );
+    assert!(rig.session_json(&ws, &first)["pinnedAt"].is_null());
+    coordinator(&mut host, true).await;
+    assert_eq!(run(&first, &pin).await, "이 세션을 고정했다.\n");
+    let at = rig.session_json(&ws, &first)["pinnedAt"].clone();
+    assert!(at.is_string());
+    assert_eq!(run(&first, &pin).await, "이 세션은 이미 고정돼 있다.\n");
+    assert_eq!(rig.session_json(&ws, &first)["pinnedAt"], at);
+    assert_eq!(
+        run(&second, &pin).await,
+        "이 세션을 고정했다.\n고정된 다른 세션: 코디\n"
+    );
+    run(&first, &["agent", "start", "--title", "t", "--prompt", "p"]).await;
+    let sub = rig.workspace_json(&ws)["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["parentSessionId"] == first.as_str())
+        .unwrap()["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        run(&sub, &pin).await,
+        "ergane: 서브 세션은 고정할 수 없다.\n"
+    );
+
+    let e = delete(&mut host, &first).await.unwrap_err();
+    assert_eq!(
+        e["message"],
+        "고정된 세션은 지울 수 없다. 고정을 먼저 푼다."
+    );
+    assert!(has_session(&rig, &ws, &first) && has_session(&rig, &ws, &sub));
+    host.request(
+        "session.setPinned",
+        json!({ "sessionId": first, "pinned": false }),
+    )
+    .await
+    .unwrap();
+    delete(&mut host, &first).await.unwrap();
+    assert!(!has_session(&rig, &ws, &first));
+
+    // 끄면 고정하지 않은 것과 같고, 고정한 기록은 남는다.
+    let listed = async |host: &mut Client| {
+        let r = host
+            .request("session.list", json!({ "workspaceId": ws }))
+            .await
+            .unwrap();
+        let mine = r
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["sessionId"] == second.as_str());
+        mine.unwrap()["pinnedAt"].clone()
+    };
+    let at = listed(&mut host).await;
+    assert!(at.is_string());
+    let (mut screen, _) = rig.host(true).await;
+    coordinator(&mut host, false).await;
+    screen
+        .next_event_named("sessions.changed", Duration::from_secs(2))
+        .await
+        .expect("화면이 목록을 다시 받아야 한다");
+    drop(screen);
+    assert!(listed(&mut host).await.is_null());
+    coordinator(&mut host, true).await;
+    assert_eq!(listed(&mut host).await, at);
+    coordinator(&mut host, false).await;
+    delete(&mut host, &second).await.unwrap();
+    coordinator(&mut host, true).await;
+
+    let (third, _) = rig.create(&mut host, "codex", json!({})).await;
+    run(&third, &pin).await;
+    host.request("workspace.delete", json!({ "workspaceId": ws }))
+        .await
+        .unwrap();
+    assert!(!rig.core.paths().workspace_dir(&ws).exists());
 }
 
 /// 삭제를 `at`에서 멈추게 하고 core를 다시 띄운다.
@@ -457,7 +628,7 @@ async fn crash_then_restart(rig: Rig, host: &mut Client, sid: &str, at: CrashPoi
     restart(rig).await
 }
 
-// 잡는 결함: core가 삭제 4~7단계 사이에서 죽은 뒤 다시 뜰 때, 하니스 쪽과 AgentBridge 쪽 중 한쪽만 지워진 상태로 남거나
+// 잡는 결함: core가 삭제 4~7단계 사이에서 죽은 뒤 다시 뜰 때, 하니스 쪽과 Ergane 쪽 중 한쪽만 지워진 상태로 남거나
 // (옮긴 파일을 되돌리지 않음, committed인데 기록을 안 지움, 기록을 쓰다 죽은 빈 trash를 남김), 같은 복구를 다시 돌리면
 // 결과가 달라진다. `modelSessionId`가 null인 옛 claude 기록이면 하니스 파일을 남긴다.
 // 기대값 출처: spec/03 7.6절 2단계·'뜰 때' 규칙.
@@ -654,7 +825,7 @@ async fn recovery_refuses_moves_outside() {
     }
 }
 
-// 잡는 결함: 하니스 쪽 폴더를 읽지 못한 것(권한·입출력 오류)을 '없음'으로 여겨, claude 기록을 못 찾은 채 AgentBridge 쪽만
+// 잡는 결함: 하니스 쪽 폴더를 읽지 못한 것(권한·입출력 오류)을 '없음'으로 여겨, claude 기록을 못 찾은 채 Ergane 쪽만
 // 지우거나, codex rollout이 남았는데 지워졌다고 판정하거나, `trash/`를 못 읽었는데 복구를 성공으로 끝낸다.
 // 기대값 출처: 배치 4 검토 I1 판정 — NotFound만 없음, 나머지 오류는 삭제 실패(아무것도 안 바뀜)·복구 실패.
 #[tokio::test(flavor = "multi_thread")]
@@ -779,8 +950,7 @@ async fn sub_cleanup_failure_stops_delete() {
     let sub = start_isolated_sub(&rig, &ws, &main).await;
     // 브랜치 ref를 잠가 브랜치 삭제 단계가 실패하게 한다.
     let lock = put(
-        &rig.proj
-            .join(".git/refs/heads/agentbridge/golden-gate.lock"),
+        &rig.proj.join(".git/refs/heads/ergane/golden-gate.lock"),
         "",
     );
     assert!(delete(&mut host, &main).await.is_err());
@@ -791,7 +961,7 @@ async fn sub_cleanup_failure_stops_delete() {
     assert!(!has_session(&rig, &ws, &main) && !has_session(&rig, &ws, &sub));
     assert!(!trash(&rig, &main).exists());
     let out = std::process::Command::new("git")
-        .args(["branch", "--list", "agentbridge/*"])
+        .args(["branch", "--list", "ergane/*"])
         .current_dir(&rig.proj)
         .output()
         .unwrap();
@@ -1256,4 +1426,121 @@ async fn hook_wait_is_released_on_cancel_and_timeout() {
     // 멈춘 훅의 시험 연결은 자기 응답 시한(10초)을 이미 넘겼다.
     pause.release.notify_one();
     hook.abort();
+}
+
+// ─── opencode ───
+
+const OC_MAIN: &str = "ses_main";
+const OC_PRIOR: &str = "ses_prior";
+const OC_SHARED: &str = "ses_shared";
+
+/// 대화 id만 아는 가짜 opencode 서버. 등록 파일의 자리와 대화 목록을 돌려준다.
+async fn opencode_server(home: &Path) -> (PathBuf, String, Arc<Mutex<Vec<String>>>) {
+    use axum::extract::{Path as UrlPath, State};
+    use axum::http::StatusCode;
+    use axum::{Json, Router, routing::get};
+    type Ids = Arc<Mutex<Vec<String>>>;
+
+    let ids: Ids = Arc::new(Mutex::new(
+        [OC_MAIN, OC_PRIOR, OC_SHARED].map(str::to_owned).to_vec(),
+    ));
+    let app = Router::new()
+        .route(
+            "/api/session",
+            get(|| async { Json(json!({ "data": [], "cursor": {} })) }),
+        )
+        .route(
+            "/api/session/{id}",
+            get(
+                |State(ids): State<Ids>, UrlPath(id): UrlPath<String>| async move {
+                    if ids.lock().unwrap().contains(&id) {
+                        (StatusCode::OK, Json(json!({ "data": { "id": id } })))
+                    } else {
+                        (
+                            StatusCode::NOT_FOUND,
+                            Json(json!({ "message": "not found" })),
+                        )
+                    }
+                },
+            )
+            .delete(
+                |State(ids): State<Ids>, UrlPath(id): UrlPath<String>| async move {
+                    ids.lock().unwrap().retain(|x| *x != id);
+                    StatusCode::NO_CONTENT
+                },
+            ),
+        )
+        .with_state(ids.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let file = home.join(".local/state/opencode/service.json");
+    let text = json!({ "url": url, "password": "p", "version": "2.5.1" }).to_string();
+    put(&file, &text);
+    (file, text, ids)
+}
+
+/// 닫힌 opencode 세션을 기록에 더한다.
+async fn opencode_session(rig: &Rig, ws: &str, msid: &str, prior: &[&str]) -> String {
+    use ergane_core::types::SessionKind;
+    use ergane_core::workspace_store::SessionInit;
+
+    let sid = uuid::Uuid::new_v4().to_string();
+    let init = SessionInit::new(&sid, Harness::Opencode, SessionKind::Cli);
+    let patch = SessionPatch {
+        model_session_id: Some(Some(msid.to_owned())),
+        prior_model_session_ids: Some(prior.iter().map(|p| (*p).to_owned()).collect()),
+        ..Default::default()
+    };
+    let id = sid.clone();
+    workspace_store::mutate(&rig.core, ws, move |doc, now| {
+        doc.add_session(&init, now)?;
+        doc.update_session(&id, &patch, now)
+    })
+    .await
+    .unwrap();
+    sid
+}
+
+// 잡는 결함: 대화를 지운 직후 core가 죽으면 지워진 대화의 세션이 되살아나거나, 서버에 묻지 못했는데 지워졌다고(또는 남았다고)
+// 판정한다. 넘어가기 전 대화가 남거나, 다른 세션이 쓰는 대화까지 지운다.
+// 기대값 출처: spec/03 7.6절 5단계 opencode·'뜰 때' 규칙.
+#[tokio::test(flavor = "multi_thread")]
+async fn opencode_delete_is_judged_by_the_server_after_a_crash() {
+    let rig = rig_in(None).await;
+    let (mut host, ws) = rig.host(true).await;
+    let (file, text, ids) = opencode_server(rig.home.path()).await;
+    let other = opencode_session(&rig, &ws, OC_SHARED, &[]).await;
+    let sid = opencode_session(&rig, &ws, OC_MAIN, &[OC_PRIOR, OC_SHARED]).await;
+    let listed = |rig: &Rig, sid: &str| {
+        workspace_store::list_sessions(rig.core.paths(), &ws)
+            .unwrap()
+            .iter()
+            .any(|m| m.session_id == sid)
+    };
+
+    // 지우기 전에 죽었다: 대화가 남아 있으니 세션도 그대로다.
+    let rig = crash_then_restart(rig, &mut host, &sid, CrashPoint::CommandSpawned).await;
+    assert!(listed(&rig, &sid));
+    assert!(!rig.core.paths().trash_session_dir(&sid).exists());
+    assert_eq!(ids.lock().unwrap().len(), 3);
+
+    // 지운 뒤에 죽었고 다시 뜰 때 서버가 꺼져 있다: 판정을 미룬다.
+    let (mut host, _) = rig.host(true).await;
+    let at = CrashPoint::AfterCommand;
+    let rig = crash_then_restart_with(rig, &mut host, &sid, at, |_| {
+        std::fs::remove_file(&file).unwrap();
+    })
+    .await;
+    assert!(rig.core.readonly_reason().is_none());
+    assert!(listed(&rig, &sid));
+    assert!(rig.core.paths().trash_session_dir(&sid).exists());
+
+    // 서버가 있을 때 다시 뜨면 마저 지운다.
+    std::fs::write(&file, &text).unwrap();
+    let rig = restart(rig).await;
+    assert!(!listed(&rig, &sid));
+    assert!(!rig.core.paths().trash_session_dir(&sid).exists());
+    assert!(listed(&rig, &other));
+    assert_eq!(*ids.lock().unwrap(), [OC_SHARED]);
 }

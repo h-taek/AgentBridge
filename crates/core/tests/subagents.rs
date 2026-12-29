@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::Client;
-use fake_harness::{Rig, until};
+use fake_harness::{Rig, RigOptions, until};
 use serde_json::{Value, json};
 
 /// CLI 연결로 명령 하나. `(stdout, stderr, 종료 코드)`.
@@ -92,15 +92,39 @@ fn sub_id(rig: &Rig, ws: &str, name: &str) -> String {
         .to_owned()
 }
 
+/// 화면이 그 서브 탭을 연다(붙은 화면에만 `session.exit`이 간다).
+async fn open(host: &mut Client, sid: &str) {
+    host.request(
+        "session.open",
+        json!({ "sessionId": sid, "cols": 80, "rows": 24 }),
+    )
+    .await
+    .unwrap();
+}
+
+/// 서브를 끝낼 때 탭을 닫으라는 알림이 PTY가 끝났다는 알림보다 먼저 온다(spec/03 7.4절).
+async fn assert_tab_closed_first(host: &mut Client) {
+    assert_eq!(
+        host.first_of(
+            &["session.closeTab", "session.exit"],
+            Duration::from_secs(5)
+        )
+        .await
+        .as_deref(),
+        Some("session.closeTab"),
+        "끝내기 전에 탭부터 닫게 한다"
+    );
+}
+
 fn branches(repo: &Path) -> String {
-    git(repo, &["branch", "--list", "agentbridge/*"])
+    git(repo, &["branch", "--list", "ergane/*"])
 }
 
 // 잡는 결함: 격리 서브의 시작 → 변경 → diff → merge(깨끗함·충돌) → close → 라운드 정리 흐름에서 worktree·브랜치·기록·
 // 출력이 spec과 어긋난다. 예: 서브 cwd가 worktree가 아님, 안내문이 빠짐, 충돌인데 원본을 반쯤 고침, 머지 표시를 안 남겨
 // 라운드가 엉뚱한 것을 남김, 정리 뒤 폴더나 브랜치 한쪽만 남음, 마감 커밋 없이 지워 작업물을 잃음, 직전 라운드에서 남긴
-// 서브를 또 남김.
-// 기대값 출처: spec/02 4.9·4.12·4.13절 문구, spec/05 4절.
+// 서브를 또 남김. 정리가 PTY를 끝낸 뒤에야 탭을 닫게 해 정리하는 동안 끝난 화면이 남음.
+// 기대값 출처: spec/02 4.9·4.12·4.13절 문구, spec/05 4절, spec/03 7.4절.
 #[tokio::test(flavor = "multi_thread")]
 async fn isolated_start_diff_merge_close_round() {
     let rig = Rig::start().await;
@@ -133,7 +157,7 @@ async fn isolated_start_diff_merge_close_round() {
     let gg = p.tree_dir(&ws, "golden-gate");
     let lb = p.tree_dir(&ws, "london-bridge");
     assert!(gg.join("a.txt").is_file() && lb.join("a.txt").is_file());
-    assert!(branches(&rig.proj).contains("agentbridge/golden-gate"));
+    assert!(branches(&rig.proj).contains("ergane/golden-gate"));
     let rec = subs(&rig, &ws);
     assert_eq!(rec.len(), 2);
     assert!(
@@ -148,7 +172,7 @@ async fn isolated_start_diff_merge_close_round() {
         gg.display()
     )));
     assert!(prompt.contains("Also missing here (gitignored in the original repo): ignored/."));
-    assert!(prompt.ends_with("handle it yourself as needed.\n\n해라"));
+    assert!(prompt.ends_with("leave it ready to run from this directory.\n\n해라"));
     // 부른 세션을 보던 화면에 서브 탭이 열린다.
     let tab = host
         .next_event_named("session.openTab", Duration::from_secs(5))
@@ -213,12 +237,13 @@ async fn isolated_start_diff_merge_close_round() {
 
     // close: 마감 커밋 → 폴더 → 브랜치 → 기록.
     let lb_sid = sub_id(&rig, &ws, "london-bridge");
+    open(&mut host, &lb_sid).await;
     let receipt = ok(&rig, &ws, &main, &["agent", "close", "london-bridge"]).await;
     let lines: Vec<&str> = receipt.lines().collect();
     assert_eq!(lines[0], "london-bridge을 정리했다 — 파일 1개 변경(+1/-1).");
     assert_eq!(
         lines[1],
-        "  폴더 trees/london-bridge와 브랜치 agentbridge/london-bridge를 지웠다."
+        "  폴더 trees/london-bridge와 브랜치 ergane/london-bridge를 지웠다."
     );
     let sha = lines[2]
         .strip_prefix("  되살리려면: git checkout -b london-bridge-복구 ")
@@ -234,6 +259,7 @@ async fn isolated_start_diff_merge_close_round() {
     assert!(!p.session_dir(&ws, &lb_sid).exists());
     let list = ok(&rig, &ws, &main, &["agent", "list"]).await;
     assert!(list.starts_with("## 서브 1개\n\n  golden-gate  (claude, "));
+    assert_tab_closed_first(&mut host).await;
     host.next_event_named("session.removed", Duration::from_secs(5))
         .await
         .expect("session.removed");
@@ -273,6 +299,227 @@ async fn isolated_start_diff_merge_close_round() {
     );
 }
 
+/// `agent start` 하나로 격리 서브 하나를 띄우고 그 이름을 낸다.
+async fn start_isolated(rig: &Rig, ws: &str, sid: &str, extra: &[&str]) -> String {
+    let mut argv = vec![
+        "agent",
+        "start",
+        "--title",
+        "t",
+        "--prompt",
+        "p",
+        "--isolate",
+    ];
+    argv.extend(extra);
+    let out = ok(rig, ws, sid, &argv).await;
+    out.lines()
+        .find_map(|l| l.strip_prefix("  ")?.split("  ").next())
+        .unwrap()
+        .to_owned()
+}
+
+// 잡는 결함: 작업 서브가 오케스트레이터의 커밋이 아니라 원본에서 갈라지거나, 그 변경이 사용자가 확인하기 전의 원본 폴더에
+// 얹힌다. 작업 서브가 서브를 더 띄우거나 오케스트레이터가 오케스트레이터·메인 세션을 연다. 오케스트레이터를 멈추거나 정리한 뒤
+// 아래 서브의 프로세스·worktree가 남는다. 오케스트레이터가 서브를 띄우지 말라는 지시문을 받는다.
+// 기대값 출처: spec/02 4.7·4.9·4.10·4.12·4.13절, spec/05 1.5절.
+#[tokio::test(flavor = "multi_thread")]
+async fn orchestrator_owns_its_subs() {
+    let rig = Rig::start().await;
+    init_repo(&rig.proj);
+    let (mut host, ws) = rig.host(true).await;
+    let (main, _) = rig.create(&mut host, "claude", json!({})).await;
+    let p = rig.core.paths().clone();
+
+    let orch = start_isolated(&rig, &ws, &main, &["--orchestrator"]).await;
+    let orch_sid = sub_id(&rig, &ws, &orch);
+    let told_orchestrator = || {
+        std::fs::read_to_string(p.claude_instructions_md(&ws, &orch_sid))
+            .unwrap()
+            .contains("This session is an orchestrator")
+    };
+    assert!(told_orchestrator());
+    let orch_tree = p.tree_dir(&ws, &orch);
+    std::fs::write(orch_tree.join("plan.txt"), "plan\n").unwrap();
+    git(&orch_tree, &["add", "-A"]);
+    git(&orch_tree, &["commit", "-qm", "plan"]);
+
+    let worker = start_isolated(&rig, &ws, &orch_sid, &[]).await;
+    let worker_sid = sub_id(&rig, &ws, &worker);
+    let worker_tree = p.tree_dir(&ws, &worker);
+    assert!(
+        worker_tree.join("plan.txt").is_file(),
+        "오케스트레이터의 커밋에서 갈라진다"
+    );
+    // 지침 파일과 무시된 파일은 원본에만 있어 안내문은 원본을 가리킨다.
+    let plan = rig
+        .pty
+        .plans()
+        .into_iter()
+        .find(|pl| pl.cwd == worker_tree)
+        .unwrap();
+    let prompt = plan.args.last().unwrap();
+    let proj = std::fs::canonicalize(&rig.proj).unwrap();
+    assert!(
+        prompt.contains(&format!(
+            "The parent repository is at: {}\n",
+            proj.display()
+        )) && prompt.contains("in the original repo): ignored/."),
+        "{prompt}"
+    );
+
+    // 격리하지 않은 작업 서브는 오케스트레이터의 폴더에서 돌고, 다시 열어도 그렇다.
+    ok(
+        &rig,
+        &ws,
+        &orch_sid,
+        &["agent", "start", "--title", "조사", "--prompt", "p"],
+    )
+    .await;
+    assert_eq!(rig.pty.last_plan().cwd, orch_tree);
+    let reader = subs(&rig, &ws)
+        .iter()
+        .find(|s| s["title"] == "조사")
+        .unwrap()["agentName"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    ok(&rig, &ws, &orch_sid, &["agent", "stop", &reader]).await;
+    open(&mut host, &sub_id(&rig, &ws, &reader)).await;
+    assert_eq!(rig.pty.last_plan().cwd, orch_tree);
+
+    let start = ["agent", "start", "--title", "t", "--prompt", "p"];
+    let nested = refused(&rig, &ws, &worker_sid, &start).await;
+    assert!(
+        nested.starts_with("ergane: 서브 세션에서는 새 세션을 띄우지 않는다."),
+        "{nested}"
+    );
+    assert_eq!(
+        refused(&rig, &ws, &orch_sid, &["session", "new"]).await,
+        nested
+    );
+    let second = [&start[..], &["--orchestrator"]].concat();
+    assert_eq!(
+        refused(&rig, &ws, &orch_sid, &second).await,
+        "ergane: 오케스트레이터는 메인 세션만 띄운다.\n"
+    );
+
+    std::fs::write(worker_tree.join("a.txt"), "worker\n").unwrap();
+    ok(&rig, &ws, &orch_sid, &["agent", "merge", &worker]).await;
+    let read = |d: &Path| std::fs::read_to_string(d.join("a.txt")).unwrap();
+    assert_eq!(read(&orch_tree), "worker\n");
+    assert_eq!(read(&rig.proj), "one\n", "원본은 그대로다");
+    assert_eq!(git(&rig.proj, &["status", "--porcelain"]), "");
+
+    ok(&rig, &ws, &main, &["agent", "stop", &orch]).await;
+    for sid in [&orch_sid, &worker_sid] {
+        assert!(rig.session_json(&ws, sid)["closedAt"].is_string());
+    }
+
+    // 멈춘 오케스트레이터에 지침을 보내면 제 폴더에서 다시 열리고 여전히 서브를 다룬다.
+    let send = |name: &str| ["agent", "send", name, "--prompt", "더"].map(str::to_owned);
+    let to_orch = send(&orch);
+    let to_worker = send(&worker);
+    let to_orch: Vec<&str> = to_orch.iter().map(String::as_str).collect();
+    let to_worker: Vec<&str> = to_worker.iter().map(String::as_str).collect();
+    let sent = ok(&rig, &ws, &main, &to_orch).await;
+    assert_eq!(
+        sent,
+        format!("{orch}을 다시 열고 지침을 보냈다. 하니스에 앞 대화가 없어 새 대화로 열었다.\n")
+    );
+    let plan = rig.pty.last_plan();
+    assert_eq!(plan.cwd, orch_tree);
+    assert_eq!(plan.args.last().unwrap(), "더");
+    assert!(told_orchestrator(), "다시 열어도 같은 지시문이다");
+    assert!(plan.args.join(" ").contains("--effort high"), "{plan:?}");
+    // worktree가 사라진 서브는 원본 폴더에서 열지 않는다.
+    let aside = worker_tree.with_extension("aside");
+    std::fs::rename(&worker_tree, &aside).unwrap();
+    assert_eq!(
+        refused(&rig, &ws, &orch_sid, &to_worker).await,
+        format!("ergane: {worker}의 작업 폴더가 없어 다시 열 수 없다.\n")
+    );
+    std::fs::rename(&aside, &worker_tree).unwrap();
+    ok(&rig, &ws, &orch_sid, &to_worker).await;
+    assert_eq!(rig.pty.last_plan().cwd, worker_tree);
+
+    let receipt = ok(&rig, &ws, &main, &["agent", "close", &orch]).await;
+    let at = |name: &str| receipt.find(&format!("{name}을 정리했다")).unwrap();
+    assert!(at(&worker) < at(&orch), "{receipt}");
+    assert!(!orch_tree.exists() && !worker_tree.exists());
+    assert_eq!(branches(&rig.proj), "");
+}
+
+// 잡는 결함: 자기 서브를 기다리려고 턴을 끝낸 오케스트레이터가 끝난 것으로 보고된다(서브가 도는 동안, 그리고 끝난 서브의 보고가
+// 오케스트레이터에 닿기 전). 반대로 실패로 끝났거나 서브의 보고를 받고 답한 오케스트레이터가 보고되지 않는다.
+// 기대값 출처: spec/02 4.10절.
+#[tokio::test(flavor = "multi_thread")]
+async fn waiting_orchestrator_is_not_done() {
+    let rig = Rig::start().await;
+    let (mut host, ws) = rig.host(true).await;
+    let (main, _) = rig.create(&mut host, "claude", json!({})).await;
+    let p = rig.core.paths().clone();
+    let start = ["agent", "start", "--title", "t", "--prompt", "p"];
+    ok(
+        &rig,
+        &ws,
+        &main,
+        &[&start[..], &["--orchestrator"]].concat(),
+    )
+    .await;
+    let orch = sub_id(&rig, &ws, "golden-gate");
+    ok(&rig, &ws, &orch, &start).await;
+    let worker = subs(&rig, &ws)
+        .iter()
+        .find(|s| s["parentSessionId"] == orch.as_str())
+        .unwrap()["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let t = now_ms() - 20_000;
+    let begin = |sid: &str, at: u64| write_at(&p.turn_start_json(&ws, sid), json!({ "at": at }));
+    let end = |sid: &str, at: u64, failed: bool| {
+        write_at(
+            &p.turn_signal_json(&ws, sid),
+            json!({ "complete": !failed, "failed": failed, "at": at }),
+        );
+    };
+    let check = async || cli(&rig, &ws, &main, &["agent", "check"]).await;
+
+    begin(&orch, t);
+    end(&orch, t + 1_000, false);
+    let (out, _, _) = check().await;
+    assert!(
+        out.contains("서브를 기다리는 중"),
+        "막 띄운 서브의 첫 턴이 아직 시작되지 않았다: {out}"
+    );
+    begin(&worker, t + 500);
+    let (out, _, _) = check().await;
+    assert!(
+        out.contains("golden-gate  (claude, 서브를 기다리는 중)"),
+        "{out}"
+    );
+    end(&orch, t + 1_000, true);
+    let (out, _, code) = check().await;
+    assert_eq!(code, 3, "실패는 늘 알린다: {out}");
+
+    end(&orch, t + 1_000, false);
+    end(&worker, t + 2_000, false);
+    let (out, _, _) = check().await;
+    assert!(
+        out.contains("서브를 기다리는 중"),
+        "끝난 서브의 보고를 아직 못 받았다: {out}"
+    );
+    begin(&orch, t + 3_000);
+    let (out, _, _) = check().await;
+    assert!(!out.starts_with("## 끝난"), "보고를 받아 다시 돈다: {out}");
+    end(&orch, t + 4_000, false);
+    let (out, _, _) = check().await;
+    assert!(
+        out.starts_with("## 끝난 서브 1개\n\n  golden-gate"),
+        "{out}"
+    );
+}
+
 // 잡는 결함: 기록 없이 `trees/`에 남은 폴더(비정상 종료의 흔적)를 화면이 워크스페이스를 열 때 치우지 않거나, 기록이 있는
 // (닫힘 표시만 있는) 서브의 폴더까지 지우거나, 폴더만 지우고 브랜치를 남기거나, 알리지 않는다.
 // 기대값 출처: spec/02 4.13절 '정리 시점', spec/03 5.5절 `orphan-trees-cleaned`.
@@ -301,7 +548,7 @@ async fn orphan_trees_are_swept_on_open() {
     let orphan = rig.core.paths().tree_dir(&ws, "pont-royal");
     drop(host);
     rig.core
-        .shutdown(agentbridge_core::protocol::CloseReason::Idle)
+        .shutdown(ergane_core::protocol::CloseReason::Idle)
         .await;
     let Rig { home, .. } = rig;
 
@@ -314,7 +561,7 @@ async fn orphan_trees_are_swept_on_open() {
             "add",
             "-q",
             "-b",
-            "agentbridge/pont-royal",
+            "ergane/pont-royal",
             orphan.to_str().unwrap(),
         ],
     );
@@ -373,8 +620,10 @@ fn now_ms() -> u64 {
 // 읽다 실패했는데 읽음 표시를 써 보고를 놓치거나, `check`가 읽음을 끄거나, 출력이 멈춘 서브를 '모름'으로 깨우지 않는다.
 // `agent read`가 지금 화면을 붙이는 조건(마지막 턴 답이 비었거나 도는 중·모름)이 틀린다. 그리고 stop·send의 끝난 서브
 // 문구, 서브 세션의 `agent start`·`session new` 거절, 모르는 이름 거절, 저장소가 아닌 곳의 격리 거절이 spec과 다르다.
-// 저장소 폴더가 사라진 곳의 비격리 서브 정리가 git 조회 실패로 멈춘다.
-// 기대값 출처: spec/02 4.7·4.9·4.10·4.11·4.13절 문구.
+// 실패로 끝난 서브(실패 종료 신호)를 깨우지 않거나, 종료 코드 3을 내지 않거나, 하니스가 준 오류를 고쳐 싣거나, 목록에 `턴 실패`로
+// 보이지 않는다. // 저장소 폴더가 사라진 곳의 비격리 서브 정리가 git 조회 실패로 멈춘다. stop이 서브 탭을 닫게 하지 않거나 PTY를 끝낸 뒤에야
+// 닫게 해 끝난 화면이 남는다.
+// 기대값 출처: spec/02 4.7·4.9·4.10·4.11·4.13절 문구, spec/03 7.4절.
 #[tokio::test(flavor = "multi_thread")]
 async fn report_check_read_stop_send() {
     let rig = Rig::start().await;
@@ -401,7 +650,7 @@ async fn report_check_read_stop_send() {
     assert_eq!(
         not_git,
         format!(
-            "agentbridge: 이 프로젝트는 git 저장소가 아니라 격리할 수 없다 ({}). --isolate 없이 띄우거나 먼저 git init 한다.\n",
+            "ergane: 이 프로젝트는 git 저장소가 아니라 격리할 수 없다 ({}). --isolate 없이 띄우거나 먼저 git init 한다.\n",
             proj.display()
         )
     );
@@ -424,9 +673,9 @@ async fn report_check_read_stop_send() {
     );
     assert_eq!(
         refused(&rig, &ws, &main, &["agent", "read", "nope"]).await,
-        "agentbridge: 그런 서브가 없다: nope. 지금 있는 것: golden-gate\n"
+        "ergane: 그런 서브가 없다: nope. 지금 있는 것: golden-gate\n"
     );
-    let nested = "agentbridge: 서브 세션에서는 새 세션을 띄우지 않는다. 다른 에이전트가 필요한 일은 보고에 적어 메인에게 넘긴다.\n";
+    let nested = "ergane: 서브 세션에서는 새 세션을 띄우지 않는다. 다른 에이전트가 필요한 일은 보고에 적어 메인에게 넘긴다.\n";
     assert_eq!(
         refused(
             &rig,
@@ -478,7 +727,7 @@ async fn report_check_read_stop_send() {
     ] {
         assert_eq!(
             refused(&rig, &ws, &main, &argv).await,
-            format!("agentbridge: {msg}\n"),
+            format!("ergane: {msg}\n"),
             "{argv:?}"
         );
     }
@@ -585,7 +834,7 @@ async fn report_check_read_stop_send() {
             &["agent", "read", "golden-gate", "--screen", "--last", "1"]
         )
         .await,
-        "agentbridge: --screen은 --last와 함께 쓰지 않는다\n"
+        "ergane: --screen은 --last와 함께 쓰지 않는다\n"
     );
 
     // 지금 화면은 턴 기록 뒤에 붙는다: 도는 중.
@@ -628,24 +877,48 @@ async fn report_check_read_stop_send() {
         "모름이면 지금 화면을 붙인다: {unknown}"
     );
 
-    // 끝내기. 끝난 서브의 마지막 턴에 완료 신호가 없으면 지금 화면을 붙인다.
+    // 실패로 끝난 서브는 하니스가 준 오류를 그대로 실어 깨우고 종료 코드 3으로 끝난다(spec/02 4.10절).
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    write_at(
+        &p.turn_start_json(&ws, &sid),
+        json!({ "at": now_ms() - 2_000 }),
+    );
+    write_at(
+        &p.turn_signal_json(&ws, &sid),
+        json!({ "complete": false, "failed": true, "at": now_ms(),
+                "failure": { "error": "rate_limit", "last_assistant_message": "API Error: Rate limit reached" } }),
+    );
+    let (failed, _, code) = cli(
+        &rig,
+        &ws,
+        &main,
+        &["agent", "check", "--wait", "--for", "5"],
+    )
+    .await;
+    assert_eq!(code, 3, "{failed}");
+    assert!(
+        failed.starts_with(
+            "## 실패로 끝난 서브 1개\n\n  golden-gate  (claude)  일\n    오류: {\"error\":\"rate_limit\",\"last_assistant_message\":\"API Error: Rate limit reached\"}\n"
+        ),
+        "{failed}"
+    );
+    assert!(
+        ok(&rig, &ws, &main, &["agent", "list"])
+            .await
+            .contains("  golden-gate  (claude, 턴 실패)  일"),
+    );
+    ok(&rig, &ws, &main, &["agent", "read", "golden-gate"]).await;
+
+    // 끝내기. 끝난 서브의 마지막 턴에 완료 신호가 없으면 지금 화면을 붙인다. 보던 탭은 끝내기 전에 닫힌다.
+    open(&mut host, &sub_id(&rig, &ws, "golden-gate")).await;
     assert_eq!(
         ok(&rig, &ws, &main, &["agent", "stop", "golden-gate"]).await,
         "golden-gate을 끝냈다.\n"
     );
+    assert_tab_closed_first(&mut host).await;
     assert_eq!(
         ok(&rig, &ws, &main, &["agent", "stop", "golden-gate"]).await,
         "golden-gate은 이미 끝나 있다.\n"
-    );
-    assert_eq!(
-        refused(
-            &rig,
-            &ws,
-            &main,
-            &["agent", "send", "golden-gate", "--prompt", "x"]
-        )
-        .await,
-        "agentbridge: golden-gate은 지금 도는 세션이 아니다. 탭이 닫혔으면 끝난 것이다.\n"
     );
     std::fs::write(dir.join("replay-size.json"), r#"{"cols":20,"rows":5}"#).unwrap();
     assert_eq!(
@@ -693,10 +966,10 @@ async fn session_new_opens_main_tab() {
             &["session", "new", "--harness", "claude,codex"]
         )
         .await,
-        "agentbridge: session new는 하니스를 하나만 받는다\n"
+        "ergane: session new는 하니스를 하나만 받는다\n"
     );
     assert_eq!(
-        ok(&rig, &ws, &main, &["session", "new"]).await,
+        ok(&rig, &ws, &main, &["session", "new", "--args", "--search"]).await,
         "새 메인 세션을 열었다 (codex).\n"
     );
     let sessions = rig.workspace_json(&ws)["sessions"]
@@ -708,6 +981,7 @@ async fn session_new_opens_main_tab() {
         .find(|s| s["sessionId"] != main.as_str())
         .unwrap();
     assert_eq!(new["model"], "codex");
+    assert_eq!(new["launchArgs"], json!(["--search"]));
     assert!(new.get("parentSessionId").is_none() && new.get("agentName").is_none());
     let tab = host
         .next_event_named("session.openTab", Duration::from_secs(5))
@@ -727,7 +1001,7 @@ async fn session_new_opens_main_tab() {
 // 잡는 결함: 고아 청소가 `trees/` 아래 기록 없는 이름이면 소유를 확인하지 않고 강제로 정리해, 그 자리에 놓인 사용자
 // worktree(다른 브랜치)를 지우거나 심링크를 따라가 다른 저장소에 마감 커밋을 만든다.
 // 기대값 출처: 배치 4 검토 C3 판정 — 심링크 아닌 실제 폴더 + 그 저장소 worktree 목록에 그 절대 경로로 등록 + 브랜치가
-// `agentbridge/<이름>`일 때만 지운다.
+// `ergane/<이름>`일 때만 지운다.
 #[tokio::test(flavor = "multi_thread")]
 async fn orphan_sweep_leaves_foreign_trees() {
     let rig = Rig::start().await;
@@ -735,7 +1009,7 @@ async fn orphan_sweep_leaves_foreign_trees() {
     let (_host, ws) = rig.host(true).await;
     let trees = rig.core.paths().trees_dir(&ws);
     std::fs::create_dir_all(&trees).unwrap();
-    // 같은 저장소의 사용자 worktree. 브랜치가 agentbridge/<이름>이 아니다.
+    // 같은 저장소의 사용자 worktree. 브랜치가 ergane/<이름>이 아니다.
     let user_tree = trees.join("tower-bridge");
     git(
         &rig.proj,
@@ -757,7 +1031,7 @@ async fn orphan_sweep_leaves_foreign_trees() {
     let other_head = git(&other, &["rev-parse", "HEAD"]);
     std::os::unix::fs::symlink(&other, trees.join("pont-royal")).unwrap();
 
-    let swept = agentbridge_core::subagents::sweep_orphans(&rig.core, &ws, &rig.proj).await;
+    let swept = ergane_core::subagents::sweep_orphans(&rig.core, &ws, &rig.proj).await;
     assert!(swept.is_empty(), "{swept:?}");
     assert!(user_tree.join("wip.txt").is_file());
     assert!(git(&rig.proj, &["branch", "--list", "feature"]).contains("feature"));
@@ -776,9 +1050,7 @@ async fn isolated_start_skips_failed_sub() {
     let (mut host, ws) = rig.host(true).await;
     let (main, _) = rig.create(&mut host, "claude", json!({})).await;
     // 둘째로 발급되는 이름의 브랜치 ref를 잠가 그 worktree만 만들지 못하게 한다.
-    let lock = rig
-        .proj
-        .join(".git/refs/heads/agentbridge/london-bridge.lock");
+    let lock = rig.proj.join(".git/refs/heads/ergane/london-bridge.lock");
     std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
     std::fs::write(&lock, "").unwrap();
     let start = [
@@ -805,7 +1077,7 @@ async fn isolated_start_skips_failed_sub() {
     rig.pty.fail(true);
     assert_eq!(
         refused(&rig, &ws, &main, &start).await,
-        "agentbridge: 서브를 하나도 띄우지 못했다\n"
+        "ergane: 서브를 하나도 띄우지 못했다\n"
     );
     assert_eq!(subs(&rig, &ws).len(), 1);
     let b = branches(&rig.proj);
@@ -824,7 +1096,7 @@ async fn isolated_start_skips_failed_sub() {
     chmod(&ws_dir, 0o755);
     assert_eq!(code, 2);
     assert!(
-        err.starts_with("agentbridge: golden-gate의 변경 1개 파일을 원본에 얹었다.\n")
+        err.starts_with("ergane: golden-gate의 변경 1개 파일을 원본에 얹었다.\n")
             && err.contains("\n\n머지 표시를 남기지 못했다 — "),
         "{err}"
     );
@@ -856,6 +1128,66 @@ async fn concurrent_starts_issue_distinct_names() {
 // 잡는 결함: `--effort` 없이 띄운 서브에 기본 effort(high)를 남기지 않거나, 끝난 서브 탭을 다시 열 때 남은 모델·effort를(모델
 // 없이 기본 effort만 남은 경우도) 다시 넘기지 않거나, 부모 id를 빠뜨려 메인처럼 열거나(지시문이 메인 것), worktree가 남았는데
 // 원본 폴더에서 연다. 서브 행의 괄호에 모델·effort가 빠진다.
+// 잡는 결함: `--args`가 서브에 붙지 않거나 다시 열면 사라진다. 금지 인자나 여러 하니스인데도 서브가 뜬다.
+// 기대값 출처: spec/02 2.3·4.9절.
+#[tokio::test(flavor = "multi_thread")]
+async fn session_args_reach_the_sub_and_survive_reopen() {
+    let rig = Rig::start_with(RigOptions {
+        settings: Some(json!({
+            "launchArgs.claude": ["--permission-mode", "plan", "--verbose"],
+        })),
+        ..Default::default()
+    })
+    .await;
+    let (mut host, ws) = rig.host(true).await;
+    let (main, _) = rig.create(&mut host, "claude", json!({})).await;
+    let start = ["agent", "start", "--title", "t", "--prompt", "p", "--args"];
+    let with = |rest: &[&'static str]| [&start[..], rest].concat();
+    assert_eq!(
+        refused(&rig, &ws, &main, &with(&["--model x"])).await,
+        "ergane: claude의 --args에 넣을 수 없는 인자다: --model x. Ergane가 정하는 값이라 받지 않는다. \
+         모델과 effort는 agent start의 --model · --effort로 정한다.\n"
+    );
+    assert_eq!(
+        refused(
+            &rig,
+            &ws,
+            &main,
+            &with(&["--verbose", "--harness", "claude,codex"])
+        )
+        .await,
+        "ergane: --args는 하니스를 하나만 받는다. 하니스마다 따로 부른다\n"
+    );
+    assert!(subs(&rig, &ws).is_empty());
+
+    ok(
+        &rig,
+        &ws,
+        &main,
+        &with(&["--permission-mode auto --add-dir '/a b'"]),
+    )
+    .await;
+    let added = [
+        "--verbose",
+        "--permission-mode",
+        "auto",
+        "--add-dir",
+        "/a b",
+    ];
+    let args = rig.pty.last_plan().args;
+    assert_eq!(args[..5], added, "{args:?}");
+    let sid = sub_id(&rig, &ws, "golden-gate");
+    ok(&rig, &ws, &main, &["agent", "stop", "golden-gate"]).await;
+    host.request(
+        "session.open",
+        json!({ "sessionId": sid, "cols": 80, "rows": 24 }),
+    )
+    .await
+    .unwrap();
+    let args = rig.pty.last_plan().args;
+    assert_eq!(args[..5], added, "{args:?}");
+}
+
 // 기대값 출처: spec/02 4.9절 '모델과 effort'(subEffort, 다시 열 때, 서브 행 괄호), spec/03 7.2절 인자 표.
 #[tokio::test(flavor = "multi_thread")]
 async fn reopened_sub_keeps_model_parent_and_tree() {
@@ -982,7 +1314,7 @@ async fn leftover_cleanup_progress_is_recovered_only_for_cleaned_subs() {
     let leftover = r#"{"changedFiles":1,"insertions":2,"deletions":0,"untracked":0,"recoverySha":"abc123","sealed":true}"#;
     std::fs::write(&cleaned_file, "{broken").unwrap();
     std::fs::write(&live_file, leftover).unwrap();
-    agentbridge_core::subagents::recover_cleanup_progress(&rig.core, &ws).await;
+    ergane_core::subagents::recover_cleanup_progress(&rig.core, &ws).await;
     assert!(cleaned_file.exists(), "읽지 못한 기록은 남긴다");
     assert!(
         live_file.exists(),
@@ -992,7 +1324,7 @@ async fn leftover_cleanup_progress_is_recovered_only_for_cleaned_subs() {
     std::fs::write(&cleaned_file, leftover).unwrap();
     drop(host);
     rig.core
-        .shutdown(agentbridge_core::protocol::CloseReason::Idle)
+        .shutdown(ergane_core::protocol::CloseReason::Idle)
         .await;
     let Rig { home, .. } = rig;
     let rig = Rig::start_in(home, Default::default()).await;

@@ -9,9 +9,9 @@
     ".gemini/antigravity-cli/settings.json": "{\n  \"theme\": \"dark\",\n  \"nested\": {\n    \"keep\": [\n      1,\n      2\n    ]\n  },\n  \"trustedWorkspaces\": [\n    \"/existing/ws\",\n    \"/fixed/trees/Tower-Bridge\"\n  ]\n}"
   },
   "codexConfigToml": {
-    "fresh": "# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n",
-    "preserveUserSection": "# user comment\n[user_section]\nmy_setting = \"preserved\"\n\n# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n",
-    "migrateLegacyMarker": "[model]\nname = \"o3\"\n\n\n# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n",
+    "fresh": "# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n",
+    "preserveUserSection": "# user comment\n[user_section]\nmy_setting = \"preserved\"\n\n# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n",
+    "migrateLegacyMarker": "[model]\nname = \"o3\"\n\n\n# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n",
     "userAlreadyHasFeaturesWithStaleBlock": "[features]\nhooks = true\nweb_search = true\n\n",
     "userAlreadyHasFeaturesNoBlock": "[features]\nhooks = false\n"
   },

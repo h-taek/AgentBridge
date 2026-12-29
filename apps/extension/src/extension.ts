@@ -2,32 +2,35 @@
 import * as vscode from 'vscode';
 import { homedir } from 'os';
 import { join } from 'path';
-import type { App } from '@agentbridge/ui/protocol';
-import { CoreClient } from './core/coreClient';
+import type { App } from '@ergane/ui/protocol';
+import { CoreClient, setErrorSentence } from './core/coreClient';
 import { createCoreApi } from './core/coreApi';
 import { coreLocation, readVersion, selfInstall, spawnServe } from './core/coreInstall';
+import { errorSentence, sentence } from './core/language';
 import * as output from './log/output';
 import { markShuttingDown, registerSessionTabs } from './views/chatPanel';
 import { registerSidebar } from './views/sidebar';
 
 export function activate(context: vscode.ExtensionContext): void {
-  // 개발 창(F5)은 개발 core(~/agentbridge/dev)에 붙는다(spec/03 4절). AGENTBRIDGE_DEV_HOME이 있으면 그 HOME에서 띄운다
+  setErrorSentence(errorSentence);
+  // 개발 창(F5)은 개발 core(~/ergane/dev)에 붙는다(spec/03 4절). ERGANE_DEV_HOME이 있으면 그 HOME에서 띄운다
   // (.vscode/launch.json — 실제 하니스 설정과 떨어진 격리 HOME).
   const dev = context.extensionMode === vscode.ExtensionMode.Development;
-  const home = (dev && process.env.AGENTBRIDGE_DEV_HOME) || homedir();
+  const home = (dev && process.env.ERGANE_DEV_HOME) || homedir();
   const env = home === homedir() ? process.env : { ...process.env, HOME: home };
   const loc = coreLocation({ home, dev, extensionPath: context.extensionPath });
 
   const client = new CoreClient({
     sockPath: loc.sock,
     app: detectApp(),
+    appVersion: (context.extension.packageJSON as { version: string }).version,
     // 개발 core는 싣고 온 실행 파일로 바로 띄운다. self-install은 설치본 루트의 잠금과 실행 파일을 다루므로 부르지 않는다.
     install: () => (dev ? Promise.resolve('unchanged') : selfInstall(loc.bundledExe, env)),
     spawnServe: () => spawnServe(dev ? loc.bundledExe : loc.installedExe, dev, env),
     confirmReplace: async (running) => {
-      const replace = vscode.l10n.t('Switch to New Core');
+      const replace = vscode.l10n.t('Switch to new version');
       const answer = await vscode.window.showWarningMessage(
-        vscode.l10n.t('AgentBridge: Switching to the new version will end {0} running session(s).', running),
+        vscode.l10n.t('Ergane: Switch to the new version? Running sessions that will end: {0}', running),
         { modal: true },
         replace,
       );
@@ -35,27 +38,45 @@ export function activate(context: vscode.ExtensionContext): void {
     },
     updateNeeded: () => {
       void vscode.window.showWarningMessage(
-        vscode.l10n.t('AgentBridge: A newer AgentBridge core is in use. Update this extension.'),
+        vscode.l10n.t('Ergane: A newer version of Ergane core is running. Update this extension.'),
+      );
+    },
+    oldWindows: () => {
+      void vscode.window.showWarningMessage(
+        vscode.l10n.t('Ergane: AgentBridge is still running. Update or uninstall the AgentBridge extension, then reload every open IDE window. Your data will be moved automatically.'),
       );
     },
     failed: (e) => {
-      void vscode.window.showErrorMessage(vscode.l10n.t('AgentBridge: Could not connect to the core: {0}', e.message));
+      output.error(e.message);
+      void vscode.window.showErrorMessage(`Ergane: ${sentence({ code: 'core.start-failed', args: {} })}`);
     },
     log: (line) => output.log(line),
   });
+  // 폴더 없는 창은 '폴더 없음' 워크스페이스를 연 창이다(spec/02 2.9절).
   const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-  if (folder) client.setWorkspaces([folder]);
+  client.setWorkspaces(folder ? [folder] : 'scratchpad');
   void readVersion(loc.bundledExe, env).then(
     (version) => client.start(version),
     (e: Error) => {
       output.error(e.message);
       void vscode.window.showErrorMessage(
-        vscode.l10n.t('AgentBridge: Could not read the bundled core executable: {0}', e.message),
+        `Ergane: ${sentence({ code: 'core.start-failed', args: {} })}`,
       );
     },
   );
 
   const api = createCoreApi(client);
+  // 업데이트 안내(spec/02 2.10절): 붙을 때마다 묻고, core가 이 화면 종류에 아직 안 보인 안내를 줄 때만 미리보기 탭으로 연다.
+  context.subscriptions.push(
+    api.onConnected(() => {
+      api.whatsNew
+        .take({ locale: vscode.env.language })
+        .then((r) => {
+          if (r.path) void vscode.commands.executeCommand('markdown.showPreview', vscode.Uri.file(r.path));
+        })
+        .catch((e: unknown) => output.warn(`업데이트 안내를 받지 못했다: ${String(e)}`));
+    }),
+  );
   // 보드에서 연 세션을 어느 창에 보낼지 core가 고르는 근거(spec/03 5.3절).
   const sendFocus = () => {
     if (vscode.window.state.focused) api.host.focus({}).catch(() => { /* 붙지 못했으면 다시 붙을 때 보낸다 */ });

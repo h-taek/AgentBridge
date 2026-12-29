@@ -94,6 +94,8 @@ struct Conn {
     shared: Arc<ConnShared>,
     state: State,
     app: Option<crate::protocol::App>,
+    /// hello의 `appVersion`(화면 제품 버전).
+    app_version: Option<String>,
 }
 
 async fn serve_conn(core: Core, stream: UnixStream, conn_id: u64) {
@@ -130,6 +132,7 @@ async fn serve_conn(core: Core, stream: UnixStream, conn_id: u64) {
         shared: shared.clone(),
         state: State::AwaitHello,
         app: None,
+        app_version: None,
     };
     let mut splitter = LineSplitter::new();
     let mut chunk = vec![0u8; READ_CHUNK];
@@ -182,6 +185,7 @@ impl Conn {
             kind,
             host_id,
             app: self.app,
+            app_version: self.app_version.clone(),
             session,
         }
     }
@@ -375,15 +379,19 @@ impl Conn {
             return Err(CoreError::closing().with_close_reason(reason));
         }
         let running = core.session_count();
-        let result = |host_id: Option<String>| HelloResult {
+        let result = |host_id: Option<String>, scratchpad_path: Option<String>| HelloResult {
             core_version: core.version().to_owned(),
             protocol: PROTOCOL,
             host_id,
+            scratchpad_path,
             running_sessions: running,
         };
         match p.client {
             ClientKind::Host => {
-                if p.version != core.version() {
+                // 화면이 실은 core가 더 새것이면 화면이 바꾸고, 세대(`protocol`)가 다르면 옛 화면이 업데이트를 안내한다.
+                // 같거나 옛것이고 세대가 같으면 붙인다(spec/03 2.2 · 5.2절).
+                let newer = crate::install::compare_versions(&p.version, core.version()).is_gt();
+                if newer || p.protocol != PROTOCOL {
                     self.state = State::Mismatched;
                     return Err(CoreError::new(
                         ErrorKind::VersionMismatch,
@@ -393,6 +401,7 @@ impl Conn {
                     .with_running_sessions(running));
                 }
                 self.app = p.app;
+                self.app_version = p.app_version.clone();
                 // 넘침 처리는 붙기 전에 건다(붙은 직후의 넘침도 처리기로 가게).
                 let weak = core.downgrade();
                 let cid = self.shared.id;
@@ -401,9 +410,32 @@ impl Conn {
                         c.conn_overflow_started(cid, epoch);
                     }
                 }));
-                let host_id = core.attach_host(p.app, self.shared.clone())?;
+                let remote = p.remote.unwrap_or(false).then(|| crate::core::Remote {
+                    client_id: p.client_id.clone(),
+                });
+                let host_id = core.attach_host(p.app, remote, self.shared.clone())?;
                 self.state = State::Host(host_id.clone());
-                Ok(serde_json::to_value(result(Some(host_id)))?)
+                // '폴더 없음' 워크스페이스의 폴더(spec/02 2.9절). 만들지 못하면 알리지 않는다(화면은 그 기능을 끈다).
+                // 읽기 전용 core는 디스크를 바꾸지 않으므로 만들지 않고 경로만 알린다(세션도 만들지 않는다).
+                let scratchpad = core.paths().scratchpad_dir();
+                let made = if core.readonly_reason().is_some() {
+                    Ok(())
+                } else {
+                    std::fs::create_dir_all(&scratchpad)
+                };
+                // 워크스페이스가 저장되는 경로와 같은 모양으로 알린다(실경로 · NFC). 글자 그대로 주면 디스크의 대소문자가 다르거나
+                // 심링크가 낀 홈에서 화면이 같은 폴더를 두 경로로 등록해 중복으로 거절된다.
+                let scratchpad_path = match made {
+                    Ok(()) => Some(crate::workspace_id::canonical_workspace_path(&scratchpad)),
+                    Err(e) => {
+                        tracing::warn!("scratchpad 폴더를 만들지 못했다: {e}");
+                        None
+                    }
+                };
+                Ok(serde_json::to_value(result(
+                    Some(host_id),
+                    scratchpad_path,
+                ))?)
             }
             ClientKind::Cli | ClientKind::Hook => {
                 if p.protocol != PROTOCOL {
@@ -417,12 +449,12 @@ impl Conn {
                 let s = p
                     .session
                     .ok_or_else(|| CoreError::invalid("CLI·훅 연결은 session을 싣는다"))?;
-                let ws_dir = PathBuf::from(&s.workspace_dir);
-                let workspace_id = match Paths::from_ws_dir(core.home(), &ws_dir) {
+                let mut ws_dir = PathBuf::from(&s.workspace_dir);
+                let mut workspace_id = match Paths::from_ws_dir(core.home(), &ws_dir) {
                     Some((paths, id)) if paths.root() == core.paths().root() => id,
                     _ => {
                         return Err(CoreError::invalid(
-                            "AGENTBRIDGE_WS_DIR가 이 core의 저장소 루트 밖을 가리킨다",
+                            "ERGANE_WS_DIR가 이 core의 저장소 루트 밖을 가리킨다",
                         ));
                     }
                 };
@@ -431,6 +463,14 @@ impl Conn {
                     && !crate::cli_dispatch::valid_session_id(sid)
                 {
                     return Err(CoreError::invalid(format!("세션 id 형식이 틀렸다: {sid}")));
+                }
+                // hermes는 대화를 만들 때의 환경을 고정한다. 프로젝트 폴더를 옮기면 그 값은 없는 워크스페이스를 가리킨다.
+                if let Some(sid) = &session_id
+                    && !core.paths().workspace_json(&workspace_id).exists()
+                    && let Some(now) = core.paths().workspace_of_session(sid)
+                {
+                    ws_dir = core.paths().workspace_dir(&now);
+                    workspace_id = now;
                 }
                 let ident = SessionIdentity {
                     workspace_dir: ws_dir,
@@ -442,7 +482,7 @@ impl Conn {
                 } else {
                     State::Hook(ident)
                 };
-                Ok(serde_json::to_value(result(None))?)
+                Ok(serde_json::to_value(result(None, None))?)
             }
         }
     }

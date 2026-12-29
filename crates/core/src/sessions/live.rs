@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use base64::Engine;
 
+use crate::chat_server::ServerKey;
 use crate::contracts::{PtyHandle, SubscriptionEvent, TurnTarget};
 use crate::core::{Core, HostId, RunningGuard, WeakCore};
 use crate::harness::Harness;
@@ -42,7 +43,11 @@ pub(crate) struct Live {
     pub after_start: Mutex<Option<String>>,
     pub agy_csrf_token: Option<String>,
     pub model_session_id: Mutex<Option<String>>,
+    /// 대화가 있는 서버(opencode · hermes).
+    pub server: Option<ServerKey>,
     pub last_activity: Mutex<Option<SessionActivity>>,
+    /// codex rollout 실패 감시가 읽은 자리: (턴 id, 다음 읽을 위치)(capture `watch_codex_failures`).
+    pub codex_rollout_read: Mutex<Option<(String, u64)>>,
     /// 출력 흘리기(`pump`)가 끝났다(구독이 닫혀 남은 출력을 다 보냈다).
     pumped: tokio::sync::watch::Sender<bool>,
 }
@@ -57,6 +62,7 @@ pub(crate) struct LiveInit {
     pub after_start: Option<String>,
     pub agy_csrf_token: Option<String>,
     pub model_session_id: Option<String>,
+    pub server: Option<ServerKey>,
 }
 
 impl Live {
@@ -76,7 +82,9 @@ impl Live {
             after_start: Mutex::new(i.after_start),
             agy_csrf_token: i.agy_csrf_token,
             model_session_id: Mutex::new(i.model_session_id),
+            server: i.server,
             last_activity: Mutex::new(None),
+            codex_rollout_read: Mutex::new(None),
             pumped: tokio::sync::watch::Sender::new(false),
         }
     }
@@ -167,6 +175,25 @@ impl Live {
                 }),
             );
         }
+    }
+
+    /// 크기 요청(`session.resize`·`session.focus`)의 결과를 알린다. 바꿨으면 모든 화면에, 바꾸지 않았으면 보낸 화면에만 지금
+    /// 크기를 보낸다 — 자기가 주인이라 여겨 창 크기로 먼저 그린 화면이 틀렸으면 이것으로 돌아온다(spec/03 7.3절).
+    pub fn answer_size(&self, core: &Core, out: &mut ViewState, host: &str, size: Resize) {
+        let before = out.size();
+        self.apply_resize(core, out, size);
+        if out.size() != before {
+            return;
+        }
+        let (cols, rows) = out.size();
+        core.emit_to(
+            host,
+            Event::SessionSize(SessionSizeParams {
+                session_id: self.sid.clone(),
+                cols,
+                rows,
+            }),
+        );
     }
 
     /// 끝난 뒤 붙었던 화면에 `session.exit`을 보낸다.

@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use agentbridge_core::contracts::{OutputChunk, PtyHandle, PtyHost, SpawnPlan, SubscriptionEvent};
-use agentbridge_core::error::{CoreError, ErrorKind};
-use agentbridge_core::pty_host::PortablePtyHost;
-use agentbridge_core::types::SessionKind;
+use ergane_core::contracts::{OutputChunk, PtyHandle, PtyHost, SpawnPlan, SubscriptionEvent};
+use ergane_core::error::{CoreError, ErrorKind};
+use ergane_core::pty_host::PortablePtyHost;
+use ergane_core::types::SessionKind;
 
 fn fake_child(name: &str) -> String {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -79,7 +79,7 @@ async fn wait_screen(h: &dyn PtyHandle, needle: &str) {
 }
 
 fn terminal(cols: u16, rows: u16) -> vt100::Parser {
-    vt100::Parser::new(rows, cols, agentbridge_core::screen::SCROLLBACK_LINES)
+    vt100::Parser::new(rows, cols, ergane_core::screen::SCROLLBACK_LINES)
 }
 
 /// 상태 전체(스크롤백·대체 화면과 그 밑 화면·저장 커서·모드)의 비교값.
@@ -109,7 +109,7 @@ async fn late_viewer_sees_same_screen_as_from_start() {
         .expect("자식이 끝나지 않는다");
     assert_eq!(exit.code, 0);
 
-    async fn drain(sub: &mut agentbridge_core::contracts::OutputSubscription) -> Vec<OutputChunk> {
+    async fn drain(sub: &mut ergane_core::contracts::OutputSubscription) -> Vec<OutputChunk> {
         let mut out = Vec::new();
         loop {
             match tokio::time::timeout(Duration::from_secs(10), sub.recv()).await {

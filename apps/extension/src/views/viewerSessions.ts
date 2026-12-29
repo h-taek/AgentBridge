@@ -3,7 +3,7 @@
 // 순수 함수로 작성되어 VS Code API나 웹뷰에 의존하지 않는다.
 
 import * as path from 'path';
-import type { SessionListItem } from '@agentbridge/ui/protocol';
+import type { SessionListItem } from '@ergane/ui/protocol';
 import type { CliKind } from '../shared/types';
 
 export interface ViewerSession {

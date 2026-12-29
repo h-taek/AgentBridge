@@ -7,15 +7,15 @@ mod fake_harness;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agentbridge_core::contracts::fake::FakeSessionDirectory;
-use agentbridge_core::protocol::{
+use common::{Client, TestCore, kind};
+use ergane_core::contracts::fake::FakeSessionDirectory;
+use ergane_core::protocol::{
     CliRunResult, CloseReason, Event, MAX_LINE_BYTES, PROTOCOL, SessionOutputParams,
 };
-use agentbridge_core::{VERSION, protocol::methods};
-use common::{Client, TestCore, kind};
+use ergane_core::{VERSION, protocol::methods};
 use serde_json::{Value, json};
 
-// 잡는 결함: 연결 종류별 허용 요청·버전 판정이 틀려, 옛 화면이 새 core를 쓰거나 CLI가 화면 요청을 부른다.
+// 잡는 결함: 연결 종류별 허용 요청·버전 판정이 틀려, 같은 세대 옛 화면을 거절하거나 다른 세대 화면이 core를 쓰거나 CLI가 화면 요청을 부른다.
 #[tokio::test]
 async fn hello_and_connection_kinds() {
     let t = TestCore::start_with(|r| {
@@ -28,19 +28,44 @@ async fn hello_and_connection_kinds() {
     let a = t.host().await;
     let b = t.host().await;
     assert_ne!(a.host_id, b.host_id);
+    // host는 '폴더 없음' 워크스페이스의 폴더를 실경로로 받고(시험 HOME은 /tmp → /private/tmp), core가 그 폴더를 만들어 둔다
+    // (spec/03 5.2절). 잡는 결함: 글자 그대로 알려, 워크스페이스로 저장된 실경로와 갈라져 같은 폴더가 중복으로 거절된다.
+    let mut c = Client::connect(&t.sock()).await;
+    let r = c.hello_host().await.unwrap();
+    let scratchpad = t.core.paths().scratchpad_dir();
+    assert_eq!(
+        r["scratchpadPath"],
+        json!(
+            std::fs::canonicalize(&scratchpad)
+                .unwrap()
+                .to_string_lossy()
+        )
+    );
+    assert!(scratchpad.is_dir());
     let mut cli = Client::connect(&t.sock()).await;
     let r = cli.hello_cli(&t.ws_dir("app-1a2b"), "s1").await.unwrap();
     assert_eq!(r["protocol"], json!(PROTOCOL));
     assert!(r.get("hostId").is_none());
+    assert!(r.get("scratchpadPath").is_none());
 
     // cli가 화면 요청을 부르면 not-allowed.
     let e = cli.request("core.ping", json!({})).await.unwrap_err();
     assert_eq!(kind(&e), "not-allowed");
 
-    // 버전이 다른 host: version-mismatch + 도는 세션 수, 그 뒤 core.replace 말고는 not-allowed.
+    // 옛 host라도 세대(protocol)가 같으면 붙는다(spec/03 2.2절, 새 core는 옛 화면을 받는다).
+    let mut older = Client::connect(&t.sock()).await;
+    let r = older
+        .hello(
+            json!({ "client": "host", "app": "vscode", "version": "0.0.1", "protocol": PROTOCOL }),
+        )
+        .await
+        .unwrap();
+    assert!(r["hostId"].is_string());
+
+    // 세대가 다른 옛 host: version-mismatch + 도는 세션 수, 그 뒤 core.replace 말고는 not-allowed.
     let mut old = Client::connect(&t.sock()).await;
     let e = old
-        .hello(json!({ "client": "host", "version": "0.0.1", "protocol": PROTOCOL }))
+        .hello(json!({ "client": "host", "version": "0.0.1", "protocol": PROTOCOL + 1 }))
         .await
         .unwrap_err();
     assert_eq!(kind(&e), "version-mismatch");
@@ -383,7 +408,7 @@ async fn cli_run_dispatch() {
         r["stderr"]
             .as_str()
             .unwrap()
-            .contains("사용법: agentbridge <명령>")
+            .contains("사용법: ergane <명령>")
     );
     assert_eq!(
         *calls.lock().unwrap(),
@@ -392,7 +417,7 @@ async fn cli_run_dispatch() {
 }
 
 fn methods_cli_run() -> &'static str {
-    <methods::CliRun as agentbridge_core::protocol::Method>::NAME
+    <methods::CliRun as ergane_core::protocol::Method>::NAME
 }
 
 // ─── 묶음 검토 회귀 시험 ───
@@ -416,7 +441,7 @@ async fn replace_waits_for_accepted_work() {
                 e.notify_one();
                 rl.notified().await;
                 o.lock().unwrap().push("rename done");
-                Ok(agentbridge_core::protocol::Empty {})
+                Ok(ergane_core::protocol::Empty {})
             }
         });
         r.on_shutdown(move |_core, _reason| {
@@ -470,11 +495,12 @@ async fn control_event_overflow_closes_connection() {
     for _ in 0..600 {
         t.core.emit_to(
             &host,
-            Event::Notice(agentbridge_core::protocol::NoticeEvent {
+            Event::Notice(ergane_core::protocol::NoticeEvent {
                 notice_id: "n".into(),
-                kind: agentbridge_core::protocol::NoticeKind::RefineFailed,
+                kind: ergane_core::protocol::NoticeKind::RefineFailed,
                 harness: None,
                 message: big.clone(),
+                text: None,
                 actions: None,
             }),
         );
@@ -578,10 +604,10 @@ async fn failed_start_removes_socket() {
         .prefix("ab")
         .tempdir_in("/tmp")
         .unwrap();
-    let root = home.path().join("agentbridge");
+    let root = home.path().join("ergane");
     // core.json 자리에 비지 않은 폴더를 두어 쓰기를 실패시킨다.
     std::fs::create_dir_all(root.join("core.json/x")).unwrap();
-    let r = agentbridge_core::Core::start_in_process(home.path(), false).await;
+    let r = ergane_core::Core::start_in_process(home.path(), false).await;
     assert!(r.is_err());
     assert!(
         !root.join("core.sock").exists(),
@@ -592,7 +618,7 @@ async fn failed_start_removes_socket() {
 // 잡는 결함(검토 16): cargo만으로 만든 개발 빌드가 배포와 같은 semver를 달아 버전 비교가 같은 것으로 본다.
 #[test]
 fn cargo_only_build_is_marked_local() {
-    if option_env!("AGENTBRIDGE_BUILD_VERSION").is_none() {
+    if option_env!("ERGANE_BUILD_VERSION").is_none() {
         assert!(VERSION.ends_with("+dev.local"), "버전: {VERSION}");
     }
 }
@@ -613,7 +639,7 @@ async fn session_input_keeps_accept_order() {
                         gate.notified().await; // 시험이 풀 때까지 막힌다.
                     }
                     g.lock().unwrap().push(p.data_base64);
-                    Ok(agentbridge_core::protocol::Empty {})
+                    Ok(ergane_core::protocol::Empty {})
                 }
             },
         );
@@ -649,9 +675,7 @@ async fn session_input_keeps_accept_order() {
 async fn failed_recovery_makes_core_read_only() {
     let t = TestCore::start_with(|r| {
         r.on_startup(|_core| async {
-            Err(agentbridge_core::CoreError::failed(
-                "세션 메타를 읽지 못했다",
-            ))
+            Err(ergane_core::CoreError::failed("세션 메타를 읽지 못했다"))
         });
     })
     .await;
@@ -676,6 +700,81 @@ async fn failed_recovery_makes_core_read_only() {
     h.request("settings.get", json!({})).await.unwrap();
 }
 
+// 잡는 결함: `memory.delete`가 기억 파일·목차 줄을 지우지 않거나, 지우고도 화면에 `memory.changed`가 가지 않아 목록이 낡은
+// 채 남거나, 없는 이름·워크스페이스 없는 프로젝트 지정이 오류가 아니다. 복구가 실패한 읽기 전용 core에서는 지우지 않는다.
+// (`memory.changed`는 폴더 감시도 내므로 이 시험이 요청 쪽 발행까지 따로 증명하지는 않는다.)
+#[tokio::test]
+async fn memory_delete_removes_and_notifies_and_is_refused_when_read_only() {
+    use ergane_core::memory::{self, Side, store};
+    use ergane_core::types::MemoryType;
+
+    let t = TestCore::start().await;
+    let ws = t.ws_dir("w-1");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(
+        ws.join("workspace.json"),
+        json!({ "workspacePath": t.home.path().join("no-repo") }).to_string(),
+    )
+    .unwrap();
+    let key = memory::project_key_for_workspace_dir(&t.core, &ws)
+        .await
+        .unwrap();
+    let side = Side::project(key);
+    let input = store::AddInput {
+        name: "gone".into(),
+        description: "d".into(),
+        memory_type: MemoryType::Project,
+        body: "x".into(),
+    };
+    let paths = t.core.paths();
+    store::add(
+        paths,
+        &side,
+        std::slice::from_ref(&side),
+        &input,
+        "2026-01-01T00:00:00.000Z",
+    )
+    .unwrap();
+
+    let mut h = t.host().await;
+    let gone = json!({ "scope": "project", "name": "gone", "workspaceId": "w-1" });
+    h.request("memory.read", gone.clone()).await.unwrap();
+    h.request("memory.delete", gone.clone()).await.unwrap();
+    assert!(
+        h.next_event_named("memory.changed", Duration::from_secs(5))
+            .await
+            .is_some(),
+        "지운 뒤 화면에 memory.changed가 간다"
+    );
+    let e = h.request("memory.read", gone.clone()).await.unwrap_err();
+    assert_eq!(kind(&e), "not-found");
+    assert!(
+        !std::fs::read_to_string(side.index_path(paths))
+            .unwrap()
+            .contains("gone"),
+        "목차에서 빠진다"
+    );
+    let e = h.request("memory.delete", gone).await.unwrap_err();
+    assert_eq!(kind(&e), "not-found");
+    let e = h
+        .request("memory.delete", json!({ "scope": "project", "name": "x" }))
+        .await
+        .unwrap_err();
+    assert_eq!(kind(&e), "invalid");
+
+    let ro = TestCore::start_with(|r| {
+        r.on_startup(|_core| async { Err(ergane_core::CoreError::failed("복구 실패")) });
+    })
+    .await;
+    let mut h = ro.host().await;
+    let e = h
+        .request("memory.delete", json!({ "scope": "global", "name": "a" }))
+        .await
+        .unwrap_err();
+    assert_eq!(kind(&e), "failed");
+    assert!(e["message"].as_str().unwrap().starts_with("복구 실패"));
+}
+
 // 잡는 결함(검토 9): 워크스페이스 최초 초기화가 한 번 실패하면 core가 도는 동안 다시 하지 않는다.
 #[tokio::test]
 async fn workspace_init_is_retried_until_success() {
@@ -688,7 +787,7 @@ async fn workspace_init_is_retried_until_success() {
                 let mut n = c.lock().unwrap();
                 *n += 1;
                 if *n == 1 {
-                    Err(agentbridge_core::CoreError::failed("폴더를 만들지 못했다"))
+                    Err(ergane_core::CoreError::failed("폴더를 만들지 못했다"))
                 } else {
                     Ok(())
                 }
@@ -721,7 +820,7 @@ async fn late_after_reply_still_runs() {
                         let _ = tx.send(());
                     });
                 });
-                Ok(agentbridge_core::protocol::Empty {})
+                Ok(ergane_core::protocol::Empty {})
             }
         });
     })
@@ -754,13 +853,11 @@ async fn hello_counts_spawn_reservations() {
 
 /// 기동 복구가 실패한(읽기 전용) core.
 async fn read_only_core(
-    configure: impl FnOnce(&mut agentbridge_core::Registry) + Send + 'static,
+    configure: impl FnOnce(&mut ergane_core::Registry) + Send + 'static,
 ) -> TestCore {
     TestCore::start_with(move |r| {
         r.on_startup(|_core| async {
-            Err(agentbridge_core::CoreError::failed(
-                "세션 메타를 읽지 못했다",
-            ))
+            Err(ergane_core::CoreError::failed("세션 메타를 읽지 못했다"))
         });
         configure(r);
     })
@@ -772,7 +869,7 @@ async fn read_only_core(
 async fn read_only_refuses_session_focus() {
     let t = read_only_core(|r| {
         r.handle::<methods::SessionFocus, _, _>(|_ctx, _p| async {
-            Ok(agentbridge_core::protocol::Empty {})
+            Ok(ergane_core::protocol::Empty {})
         });
     })
     .await;
@@ -792,18 +889,19 @@ async fn read_only_refuses_session_focus() {
 async fn read_only_notice_actions_by_button() {
     let t = read_only_core(|r| {
         r.notice_action(
-            agentbridge_core::protocol::NoticeKind::HookFailed,
+            ergane_core::protocol::NoticeKind::HookFailed,
             |_core, _a| async { Ok(()) },
         );
     })
     .await;
     let mut h = t.host().await;
     let id = t.core.notify(
-        agentbridge_core::NoticeTarget::All,
-        agentbridge_core::NewNotice {
-            kind: agentbridge_core::protocol::NoticeKind::HookFailed,
+        ergane_core::NoticeTarget::All,
+        ergane_core::NewNotice {
+            kind: ergane_core::protocol::NoticeKind::HookFailed,
             harness: None,
             message: "훅 실패".into(),
+            text: ergane_core::protocol::Text::new("hook.run-failed", []),
             actions: vec![],
         },
     );
@@ -889,7 +987,7 @@ async fn no_detach_handler_after_shutdown() {
     .await;
     let mut h = t.host().await;
     t.core
-        .shutdown(agentbridge_core::protocol::CloseReason::Idle)
+        .shutdown(ergane_core::protocol::CloseReason::Idle)
         .await;
     while h.read_line().await.is_some() {}
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -903,7 +1001,7 @@ async fn panicking_handler_answers_failed_and_frees_slot() {
         r.handle::<methods::SessionRename, _, _>(|_ctx, _p| async {
             panic!("처리기 패닉");
             #[allow(unreachable_code)]
-            Ok(agentbridge_core::protocol::Empty {})
+            Ok(ergane_core::protocol::Empty {})
         });
     })
     .await;
@@ -925,7 +1023,7 @@ async fn session_lane_survives_panic() {
             |p| p.session_id.clone(),
             |_ctx, p| async move {
                 assert_ne!(p.data_base64, "boom", "처리기 패닉");
-                Ok(agentbridge_core::protocol::Empty {})
+                Ok(ergane_core::protocol::Empty {})
             },
         );
     })
@@ -1009,7 +1107,7 @@ async fn overflow_cycle_resumes_after_snapshot_by_epoch() {
             let _ = epoch_tx.send(epoch);
             core.emit_to(
                 &h,
-                Event::SessionResync(agentbridge_core::protocol::SessionRef {
+                Event::SessionResync(ergane_core::protocol::SessionRef {
                     session_id: "s1".into(),
                 }),
             );
@@ -1025,8 +1123,8 @@ async fn overflow_cycle_resumes_after_snapshot_by_epoch() {
                     le.notify_one();
                     lg.notified().await;
                 }
-                let result = agentbridge_core::protocol::SessionOpenResult {
-                    snapshot: agentbridge_core::protocol::Snapshot {
+                let result = ergane_core::protocol::SessionOpenResult {
+                    snapshot: ergane_core::protocol::Snapshot {
                         seq: ls.load(Ordering::SeqCst),
                         data_base64: String::new(),
                     },
@@ -1158,7 +1256,7 @@ async fn shutdown_waits_for_detach_handler() {
     entered.notified().await; // 끊김 처리가 돌고 있다.
     let core = t.core.clone();
     let sd = tokio::spawn(async move {
-        core.shutdown(agentbridge_core::protocol::CloseReason::Idle)
+        core.shutdown(ergane_core::protocol::CloseReason::Idle)
             .await
     });
     let early = tokio::time::timeout(Duration::from_secs(1), t.core.wait_stopped()).await;
@@ -1180,7 +1278,7 @@ async fn shutdown_waits_for_spawn_reservation() {
     let r = t.core.reserve_spawn().unwrap();
     let core = t.core.clone();
     let sd = tokio::spawn(async move {
-        core.shutdown(agentbridge_core::protocol::CloseReason::Idle)
+        core.shutdown(ergane_core::protocol::CloseReason::Idle)
             .await
     });
     let early = tokio::time::timeout(Duration::from_secs(1), t.core.wait_stopped()).await;
@@ -1200,7 +1298,7 @@ async fn handler_panic_while_building_answers_failed() {
     let t = TestCore::start_with(|r| {
         r.handle::<methods::SessionRename, _, _>(|_ctx, p| {
             assert_ne!(p.title, "boom", "생성 중 패닉");
-            async { Ok(agentbridge_core::protocol::Empty {}) }
+            async { Ok(ergane_core::protocol::Empty {}) }
         });
     })
     .await;
@@ -1216,13 +1314,13 @@ async fn handler_panic_while_building_answers_failed() {
 }
 
 struct PanickingDirectory;
-impl agentbridge_core::contracts::SessionDirectory for PanickingDirectory {
+impl ergane_core::contracts::SessionDirectory for PanickingDirectory {
     fn exists(
         &self,
-        _core: agentbridge_core::Core,
+        _core: ergane_core::Core,
         _workspace_id: String,
         _session_id: String,
-    ) -> agentbridge_core::registry::BoxFuture<'static, bool> {
+    ) -> ergane_core::registry::BoxFuture<'static, bool> {
         panic!("세션 확인 패닉")
     }
 }
@@ -1241,6 +1339,31 @@ async fn session_check_panic_answers_failed() {
     assert_eq!(kind(&e), "failed");
 }
 
+// 잡는 결함: 프로젝트 폴더를 옮긴 뒤 hermes 대화의 셸에서 부른 CLI와 훅이 옛 워크스페이스를 가리켜 거절된다. 하나로
+// 정해지지 않는데 아무 워크스페이스나 쓴다. 기대값 출처: spec/03 7.8절.
+#[tokio::test]
+async fn a_moved_workspace_is_found_by_its_session() {
+    let t = TestCore::start_with(|r| {
+        r.provide_session_directory(Arc::new(FakeSessionDirectory::all_exist()));
+        r.cli_read("context", |ctx, _a| async move {
+            CliRunResult::ok(ctx.session.workspace_id.clone())
+        });
+    })
+    .await;
+    for (ws, sid) in [("new", "moved"), ("new", "twice"), ("copy", "twice")] {
+        std::fs::create_dir_all(t.ws_dir(ws).join("sessions").join(sid)).unwrap();
+    }
+    for (sid, want) in [("moved", "new"), ("twice", "gone"), ("unknown", "gone")] {
+        let mut cli = Client::connect(&t.sock()).await;
+        cli.hello_cli(&t.ws_dir("gone"), sid).await.unwrap();
+        let r = cli
+            .request("cli.run", json!({ "argv": ["context"] }))
+            .await
+            .unwrap();
+        assert_eq!(r["stdout"], want, "{sid}");
+    }
+}
+
 // 잡는 결함(2차 재검토 5): 실패한 요청의 after_reply(성공 뒤 할 일)가 돈다.
 #[tokio::test]
 async fn after_reply_skipped_on_failure() {
@@ -1253,9 +1376,7 @@ async fn after_reply_skipped_on_failure() {
                 ctx.after_reply(async move {
                     let _ = tx.send(());
                 });
-                Err::<agentbridge_core::protocol::Empty, _>(agentbridge_core::CoreError::failed(
-                    "실패",
-                ))
+                Err::<ergane_core::protocol::Empty, _>(ergane_core::CoreError::failed("실패"))
             }
         });
     })
@@ -1311,7 +1432,7 @@ async fn overflow_failure_closes(panic: bool) {
     let t = TestCore::start_with(move |r| {
         r.on_host_overflow(move |_core, _h, _epoch| async move {
             assert!(!panic, "넘침 처리기 패닉");
-            Err(agentbridge_core::CoreError::failed("resync 실패"))
+            Err(ergane_core::CoreError::failed("resync 실패"))
         });
     })
     .await;
@@ -1355,11 +1476,11 @@ async fn late_overflow_failure_keeps_next_epoch() {
                     e.notify_one();
                     g.notified().await;
                     d.notify_one();
-                    return Err(agentbridge_core::CoreError::failed("늦은 실패"));
+                    return Err(ergane_core::CoreError::failed("늦은 실패"));
                 }
                 core.emit_to(
                     &h,
-                    Event::SessionResync(agentbridge_core::protocol::SessionRef {
+                    Event::SessionResync(ergane_core::protocol::SessionRef {
                         session_id: "s1".into(),
                     }),
                 );
@@ -1370,8 +1491,8 @@ async fn late_overflow_failure_keeps_next_epoch() {
             let epoch = ctx
                 .core
                 .host_overflow_epoch(ctx.conn.host_id.as_deref().unwrap());
-            let result = agentbridge_core::protocol::SessionOpenResult {
-                snapshot: agentbridge_core::protocol::Snapshot {
+            let result = ergane_core::protocol::SessionOpenResult {
+                snapshot: ergane_core::protocol::Snapshot {
                     seq: 0,
                     data_base64: String::new(),
                 },
@@ -1427,8 +1548,8 @@ async fn oversized_snapshot_reply_does_not_resume() {
             let epoch = ctx
                 .core
                 .host_overflow_epoch(ctx.conn.host_id.as_deref().unwrap());
-            let result = agentbridge_core::protocol::SessionOpenResult {
-                snapshot: agentbridge_core::protocol::Snapshot {
+            let result = ergane_core::protocol::SessionOpenResult {
+                snapshot: ergane_core::protocol::Snapshot {
                     seq: 0,
                     data_base64: "x".repeat(MAX_LINE_BYTES + 1),
                 },
@@ -1475,8 +1596,8 @@ async fn direct_reply_then_panic_keeps_success() {
                 ctx.after_reply(async move {
                     let _ = tx.send(());
                 });
-                let result = agentbridge_core::protocol::SessionOpenResult {
-                    snapshot: agentbridge_core::protocol::Snapshot {
+                let result = ergane_core::protocol::SessionOpenResult {
+                    snapshot: ergane_core::protocol::Snapshot {
                         seq: 7,
                         data_base64: String::new(),
                     },
@@ -1539,8 +1660,8 @@ async fn reply_to_closed_connection(direct: bool) {
                 });
                 entered.notify_one();
                 gate.notified().await;
-                let result = agentbridge_core::protocol::SessionOpenResult {
-                    snapshot: agentbridge_core::protocol::Snapshot {
+                let result = ergane_core::protocol::SessionOpenResult {
+                    snapshot: ergane_core::protocol::Snapshot {
                         seq: 0,
                         data_base64: String::new(),
                     },
@@ -1600,14 +1721,15 @@ const CONN_LIMIT: usize = 32 * 1024 * 1024;
 /// 그 화면의 보낼 줄이 연결 전체 상한에서 `room`바이트만 남게 제어 이벤트(알림) 둘을 넣는다. 화면이 읽지 않으면 줄이
 /// 빠지지 않는다(쓰는 중인 줄도 상한에 든다).
 fn fill_outbox(t: &TestCore, host: &str, room: usize) {
-    use agentbridge_core::protocol::codec::encode_event;
-    use agentbridge_core::protocol::{NoticeEvent, NoticeKind};
+    use ergane_core::protocol::codec::encode_event;
+    use ergane_core::protocol::{NoticeEvent, NoticeKind};
     let notice = |n: usize| {
         Event::Notice(NoticeEvent {
             notice_id: "notice-fill".into(),
             kind: NoticeKind::RefineFailed,
             harness: None,
             message: "x".repeat(n),
+            text: None,
             actions: None,
         })
     };
@@ -1651,7 +1773,7 @@ async fn overflow_failure_while_closing_keeps_closing_event() {
             async move {
                 entered.notify_one();
                 gate.notified().await;
-                Err(agentbridge_core::CoreError::failed("resync 실패"))
+                Err(ergane_core::CoreError::failed("resync 실패"))
             }
         });
     })
@@ -1667,7 +1789,7 @@ async fn overflow_failure_while_closing_keeps_closing_event() {
     entered.notified().await;
     let core = t.core.clone();
     let shutdown = tokio::spawn(async move {
-        core.shutdown(agentbridge_core::protocol::CloseReason::Idle)
+        core.shutdown(ergane_core::protocol::CloseReason::Idle)
             .await
     });
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -1696,17 +1818,16 @@ async fn overflow_failure_while_closing_keeps_closing_event() {
 
 struct NoHarness;
 
-impl agentbridge_core::adapter::HarnessLocator for NoHarness {
+impl ergane_core::adapter::HarnessLocator for NoHarness {
     fn resolve(
         &self,
-        _: agentbridge_core::harness::Harness,
-    ) -> agentbridge_core::registry::BoxFuture<'static, Option<std::path::PathBuf>> {
+        _: ergane_core::harness::Harness,
+    ) -> ergane_core::registry::BoxFuture<'static, Option<std::path::PathBuf>> {
         Box::pin(async { None })
     }
     fn env(
         &self,
-    ) -> agentbridge_core::registry::BoxFuture<'static, std::collections::BTreeMap<String, String>>
-    {
+    ) -> ergane_core::registry::BoxFuture<'static, std::collections::BTreeMap<String, String>> {
         Box::pin(async { Default::default() })
     }
 }
@@ -1715,7 +1836,7 @@ impl agentbridge_core::adapter::HarnessLocator for NoHarness {
 #[tokio::test]
 async fn missing_harness_executable_raises_cli_not_found_notice() {
     let t = TestCore::start().await;
-    agentbridge_core::sessions::set_locator(&t.core, Arc::new(NoHarness));
+    ergane_core::sessions::set_locator(&t.core, Arc::new(NoHarness));
     let project = tempfile::Builder::new()
         .prefix("abp")
         .tempdir_in("/tmp")

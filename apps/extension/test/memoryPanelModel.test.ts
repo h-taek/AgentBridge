@@ -54,7 +54,7 @@ describe('collapseCommand', () => {
 });
 
 describe('isProfileDocPath', () => {
-  const docsDir = '/tmp/agentbridge/global/profiles/default/docs';
+  const docsDir = '/tmp/ergane/global/profiles/default/docs';
 
   it('프로필 docs 아래 .md 파일만 허용한다', () => {
     assert.equal(isProfileDocPath(docsDir, `${docsDir}/conventions/no-emoji.md`), true);
@@ -66,7 +66,7 @@ describe('isProfileDocPath', () => {
   });
 
   it('프로필 폴더 바깥(폴더 맨 위 index.md 포함), 상위 탈출(..), 비-md 파일은 거른다', () => {
-    assert.equal(isProfileDocPath(docsDir, '/tmp/agentbridge/global/profiles/default/index.md'), false);
+    assert.equal(isProfileDocPath(docsDir, '/tmp/ergane/global/profiles/default/index.md'), false);
     assert.equal(isProfileDocPath(docsDir, `${docsDir}/../index.md`), false);
     assert.equal(isProfileDocPath(docsDir, `${docsDir}/../../other.md`), false);
     assert.equal(isProfileDocPath(docsDir, `${docsDir}/conventions/note.txt`), false);

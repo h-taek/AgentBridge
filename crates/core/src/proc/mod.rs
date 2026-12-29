@@ -44,7 +44,7 @@ async fn read_capture(
     total: &AtomicUsize,
 ) -> Result<Vec<u8>, CoreError> {
     let mut output = Vec::new();
-    let mut buffer = [0; 8192];
+    let mut buffer = vec![0; 8192];
     loop {
         let read = pipe.read(&mut buffer).await?;
         if read == 0 {

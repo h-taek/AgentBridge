@@ -216,12 +216,12 @@ mod tests {
     fn normalizes_equivalent_notations() {
         let n = normalize_remote_url;
         assert_eq!(
-            n("git@github.com:h-taek/AgentBridge.git"),
-            "github.com/h-taek/agentbridge"
+            n("git@github.com:h-taek/Ergane.git"),
+            "github.com/h-taek/ergane"
         );
         assert_eq!(
-            n("https://github.com/h-taek/AgentBridge"),
-            "github.com/h-taek/agentbridge"
+            n("https://github.com/h-taek/Ergane"),
+            "github.com/h-taek/ergane"
         );
         assert_eq!(
             n("ssh://git@github.com:22/h-taek/Agent.git"),
