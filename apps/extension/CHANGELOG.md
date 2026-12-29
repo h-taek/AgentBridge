@@ -27,6 +27,7 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 - **AgentBridge is now Ergane.** On first start, sessions, records, memory, and settings move from `~/agentbridge` to `~/ergane`. The command is now `ergane`.
 - **Settings file.** Settings live in `~/ergane/settings.json`, and you can open the file with **Ergane: Open settings**. Values already set in the IDE move over on first start.
 - **The core process.** A single core process handles sessions, records, and memory, instead of each window on its own. It stops shortly after the last window closes.
+- **Where session tabs open.** Session tabs open together in one editor group instead of splitting into a group per tab. When there is none yet, a new group opens on the right and is locked.
 - **Deleting sessions.** Deleting a session in Ergane also removes the conversation from the agent's resume list.
 - **Dropped file paths.** Files inside the working folder are inserted as short paths relative to it instead of absolute paths.
 - **Default subagent effort.** Subagents started without an effort level run at high.
