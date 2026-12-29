@@ -71,3 +71,6 @@
   margin: 10px 0 4px;
   border-radius: 6px;
 }
+.wn .md-preview p[align='center'] img {
+  margin-inline: auto;
+}
