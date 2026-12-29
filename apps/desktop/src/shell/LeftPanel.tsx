@@ -385,7 +385,8 @@ function WorkspaceSessions(props: { path: string }) {
     <>
       <div
         class="wh"
-        classList={{ shown: open(), closed: closed(), offline: !online(device()) }}
+        // 이름은 윗단 탭이 열려 있으면 밝게(shown), 닫혀 있으면 흐리게(closed) 적는다. 접고 편 것과는 관계없다.
+        classList={{ shown: !closed(), closed: closed(), offline: !online(device()) }}
         role="button"
         tabindex={0}
         aria-expanded={open()}
