@@ -324,3 +324,29 @@ async fn real_ssh_asks_forwards_and_reconnects() {
     rig.state("ready");
     rig.hosts.close();
 }
+
+// 잡는 결함: 원격 그림 · 영상이 호스트의 파일이 아니라 이 기기의 파일로 풀리거나, 자리가 어긋나거나, 이름만 PDF인 HTML이 문서로 나간다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn remote_media_comes_from_the_host_with_the_type_of_its_name() {
+    use tauri::http::header;
+    let rig = Rig::new();
+    let _hub = rig.remote_app().await;
+    std::fs::write(rig.path("a.pdf"), "<!doctype html>").unwrap();
+    rig.hosts.connect("h", true).unwrap();
+    rig.state("ready");
+    let source = |host: &str| crate::media::Source {
+        host: Some(host.into()),
+        path: rig.path("a.pdf").to_string_lossy().into_owned(),
+    };
+    let r = crate::media::serve(Some(&rig.hosts), &source("h"), Some((2, Some(9))))
+        .await
+        .unwrap();
+    assert_eq!(r.headers()[header::CONTENT_TYPE], "application/pdf");
+    assert_eq!(r.headers()[header::CONTENT_RANGE], "bytes 2-8/15");
+    assert_eq!(r.body(), b"doctype");
+    assert!(
+        crate::media::serve(Some(&rig.hosts), &source("other"), None)
+            .await
+            .is_err()
+    );
+}

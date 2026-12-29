@@ -18,6 +18,7 @@ pub mod github;
 pub mod glass;
 pub mod kernel;
 pub mod keys;
+pub mod media;
 pub mod mobile;
 pub mod probe;
 pub mod procs;
@@ -130,6 +131,7 @@ pub fn dispatcher<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
 
 fn init_modules<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     app_store::init(app)?;
+    media::init(app)?;
     env::init(app)?;
     core_link::init(app)?;
     diag::init(app)?;
@@ -184,8 +186,8 @@ fn exit_modules<R: Runtime>(app: &AppHandle<R>) {
 ///
 /// 이 훅은 메인 웹뷰의 모든 프레임이 받는다(wry는 최상위 프레임만 가리지 않는다). 워크스페이스 HTML 뷰어는 메인 DOM의 iframe이라 그
 /// 서버(`http://127.0.0.1:<포트>`)와 빈 문서(`about:`)를 막으면 뷰어가 아예 뜨지 않는다. 앱 문서의 CSP `frame-src http://127.0.0.1:*`가 이미
-/// 허용하는 같은 범위를 여기서도 통과시킨다. 편집기 탭의 PDF 보기도 iframe이 asset 프로토콜(`asset://localhost`, 다른 플랫폼은
-/// `http://asset.localhost`)로 파일을 여므로 같이 통과시킨다(CSP `frame-src`와 같은 범위).
+/// 허용하는 같은 범위를 여기서도 통과시킨다. 편집기 탭의 PDF 보기도 iframe이 미디어 프로토콜(`abmedia://localhost`)로 파일을
+/// 여므로 같이 통과시킨다(CSP `frame-src`와 같은 범위).
 pub fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
     let bundled = match url.scheme() {
         "tauri" => url.host_str() == Some("localhost"),
@@ -194,8 +196,8 @@ pub fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
     };
     let frame_content = match url.scheme() {
         "about" => true,
-        "asset" | "abremote" => url.host_str() == Some("localhost"),
-        "http" => matches!(url.host_str(), Some("127.0.0.1" | "asset.localhost")),
+        media::SCHEME => url.host_str() == Some("localhost"),
+        "http" => url.host_str() == Some("127.0.0.1"),
         _ => false,
     };
     bundled
@@ -219,6 +221,7 @@ fn create_main_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         None
     };
     WebviewWindowBuilder::from_config(app, config)?
+        .initialization_script(media::key_script(app))
         .on_navigation(move |url| is_app_url(url, dev_url.as_ref()))
         .build()?;
     Ok(())
@@ -231,7 +234,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .register_asynchronous_uri_scheme_protocol(remote::media::SCHEME, remote::media::handle)
+        .register_asynchronous_uri_scheme_protocol(media::SCHEME, media::handle)
         .invoke_handler(dispatcher())
         .on_window_event(quit::on_window_event)
         .on_page_load(|webview, payload| {
@@ -318,9 +321,8 @@ mod tests {
             "http://127.0.0.1:18765/docs/a.html",
             "about:blank",
             "about:srcdoc",
-            // 편집기 탭의 PDF 보기(asset 프로토콜): 막으면 PDF가 빈 틀로 남는다.
-            "asset://localhost/%2Ftmp%2Fa.pdf",
-            "http://asset.localhost/%2Ftmp%2Fa.pdf",
+            // 편집기 탭의 PDF 보기: 막으면 PDF가 빈 틀로 남는다.
+            "abmedia://localhost/key/local/%2Ftmp%2Fa.pdf",
         ] {
             assert!(is_app_url(&url(frame), None), "{frame}");
         }
@@ -333,7 +335,7 @@ mod tests {
             "http://localhost:3000/",
             "https://127.0.0.1/",
             "http://127.0.0.1.evil.com/",
-            "asset://evil/",
+            "abmedia://evil/",
         ] {
             assert!(!is_app_url(&url(outside), None), "{outside}");
         }

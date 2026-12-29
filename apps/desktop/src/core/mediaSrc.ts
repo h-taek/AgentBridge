@@ -1,7 +1,13 @@
-// 그림 · 영상 · 소리 · PDF의 주소. 이 기기 파일은 asset 프로토콜로 웹 엔진이 디스크에서 바로 읽고, 원격 파일은 앱 프로토콜(`abremote`,
-// src-tauri/src/remote/media.rs)이 그 호스트에서 받아 넘긴다(spec/03 14.1절).
-import { convertFileSrc } from '@tauri-apps/api/core';
+// 그림 · 영상 · 소리 · PDF의 주소. 앱 프로토콜(`abmedia`, src-tauri/src/media.rs)이 이 기기 파일은 디스크에서, 원격 파일은 그 호스트에서
+// 읽어 넘긴다(spec/03 14절).
 import { LOCAL, splitRef } from './ref';
+
+declare global {
+  interface Window {
+    /** 앱 화면만 아는 열쇠. 백엔드가 이 문서에만 알린다. 열쇠가 없는 요청은 거절된다. */
+    __ERGANE_MEDIA_KEY__?: string;
+  }
+}
 
 /** 이 문서가 뜬 시각에서 시작해 부를 때마다 는다(창을 다시 불러와도 앞에서 쓴 값과 겹치지 않는다). */
 let stamp = Date.now();
@@ -12,6 +18,6 @@ let stamp = Date.now();
  */
 export function mediaSrc(ref: string): string {
   const { device, path } = splitRef(ref);
-  if (device === LOCAL) return `${convertFileSrc(path)}?v=${stamp++}`;
-  return `abremote://localhost/${encodeURIComponent(device)}/${encodeURIComponent(path)}?v=${stamp++}`;
+  const place = device === LOCAL ? 'local' : `ssh/${encodeURIComponent(device)}`;
+  return `abmedia://localhost/${window.__ERGANE_MEDIA_KEY__}/${place}/${encodeURIComponent(path)}?v=${stamp++}`;
 }

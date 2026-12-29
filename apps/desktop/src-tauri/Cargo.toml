@@ -19,7 +19,7 @@ name = "ergane_desktop_lib"
 tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
-tauri = { version = "2.13", features = ["unstable", "macos-private-api", "protocol-asset"] }
+tauri = { version = "2.13", features = ["unstable", "macos-private-api"] }
 window-vibrancy = "0.8"
 tauri-plugin-dialog = "2"
 trash = "5"
@@ -31,6 +31,7 @@ serde_json = "1"
 sha2 = "0.11"
 bytes = "1"
 png = "0.18.1"
+infer = "0.22"
 base64 = "0.23"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }

@@ -10,7 +10,6 @@ pub mod config;
 pub mod copy;
 pub mod host;
 pub mod identity;
-pub mod media;
 pub mod server;
 pub mod ssh;
 pub mod wire;

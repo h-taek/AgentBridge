@@ -1,8 +1,6 @@
-// md 미리보기가 문서 옆 그림을 asset 프로토콜로 그리는 일.
+// md 미리보기가 문서 옆 그림을 미디어 프로토콜로 그리는 일.
 import { render } from 'solid-js/web';
 import { describe, expect, it, vi } from 'vitest';
-
-vi.mock('@tauri-apps/api/core', () => ({ convertFileSrc: (p: string) => `asset://localhost/${encodeURIComponent(p)}` }));
 
 let changed: (c: { changes: { path: string }[] }) => void = () => undefined;
 vi.mock('../../panels/files/api', () => ({
@@ -12,6 +10,7 @@ vi.mock('../../panels/files/api', () => ({
   },
 }));
 
+window.__ERGANE_MEDIA_KEY__ = 'k';
 const { MdPreview } = await import('./mdPreview');
 
 describe('md preview images', () => {
@@ -32,7 +31,7 @@ describe('md preview images', () => {
     await new Promise((r) => setTimeout(r, 0));
     const [local, web] = [...el.querySelectorAll('img')];
     const first = local.getAttribute('src')!;
-    expect(first.split('?')[0]).toBe(`asset://localhost/${encodeURIComponent('/ws/packages/hero.png')}`);
+    expect(first.split('?')[0]).toBe(`abmedia://localhost/k/local/${encodeURIComponent('/ws/packages/hero.png')}`);
     expect(web.getAttribute('src')).toBe('https://img.shields.io/x.svg');
     changed({ changes: [{ path: '/ws/packages/other.png' }] });
     expect(local.getAttribute('src')).toBe(first);
