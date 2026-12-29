@@ -82,6 +82,12 @@
   background: var(--sel);
   color: #fff;
 }
+.spot .it.none,
+.spot .it.none:hover {
+  background: transparent;
+  color: var(--dim);
+  cursor: default;
+}
 .spot .it > svg {
   flex-shrink: 0;
   color: var(--dim);

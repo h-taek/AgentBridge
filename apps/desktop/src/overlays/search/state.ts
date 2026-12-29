@@ -4,7 +4,7 @@ import { createSignal } from 'solid-js';
 const [searchOpen, setSearchOpen] = createSignal(false);
 export { searchOpen };
 
-/** 창을 열 때 입력 칸에 미리 넣을 글('>'면 명령만 찾는다). 창이 뜰 때 한 번 읽는다. */
+/** 창을 열 때 입력 칸에 미리 넣을 글('>'면 명령만 찾고, '$'면 경로로 연다). 창이 뜰 때 한 번 읽는다. */
 const [searchSeed, setSearchSeed] = createSignal('');
 export { searchSeed };
 

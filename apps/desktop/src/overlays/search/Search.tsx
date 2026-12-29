@@ -1,12 +1,15 @@
-// 검색 창(목업 04): 화면 위에 뜨는 Spotlight 모양 창. 한 칸에서 세션 · 대화 · 파일 · 명령을 묶음별로 찾고 '>'로 시작하면 명령만 찾는다.
+// 검색 창(목업 04): 화면 위에 뜨는 Spotlight 모양 창. 한 칸에서 세션 · 대화 · 파일 · 명령을 묶음별로 찾고, '>'로 시작하면 명령만 찾고
+// '$'로 시작하면 경로로 연다(경로는 초점 워크스페이스의 기기 것이다).
 // 규칙은 model.ts, 느린 두 묶음의 요청은 searcher.ts, 열기는 Panel의 open()이다.
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
 import { allCommands, runCommand } from '../../commands/registry';
 import { request } from '../../core/client';
 import { online } from '../../core/devices';
-import { byDevice, deviceOf, LOCAL } from '../../core/ref';
+import { homeOf } from '../../core/home';
+import { byDevice, deviceOf, LOCAL, refOf } from '../../core/ref';
 import { t, tEnglish } from '../../i18n';
-import { fsFind, fsFindCancel } from '../../panels/files/api';
+import { fsFind, fsFindCancel, fsList, fsRealPath, type FsEntry } from '../../panels/files/api';
+import { foldName } from '../../panels/files/typedPath';
 import { timeAgo } from '../../shell/sessionRows';
 import { findSessionTab, openContext, openFileTab, openSessionTab, state, workspaceOfSession } from '../../state/store';
 import { HostMark } from '../../ui/HostMark';
@@ -22,7 +25,10 @@ import {
   flatten,
   highlight,
   parseInput,
+  pathRows,
+  pathTarget,
   sessionRows,
+  tildeDir,
   type GroupId,
   type Row,
 } from './model';
@@ -33,9 +39,9 @@ import './search.css';
 const DEBOUNCE_MS = 150;
 const FILE_LIMIT = 30;
 const SELF = 'search.open';
-/** 검색 창이 목록에 넣지 않는 명령(창을 여는 명령 둘). */
-const listed = () => allCommands().filter((c) => c.id !== 'search.commands');
-const EMPTY: Record<GroupId, Row[]> = { sessions: [], conversations: [], files: [], recent: [], commands: [] };
+/** 검색 창이 목록에 넣지 않는 명령(창을 여는 명령들). */
+const listed = () => allCommands().filter((c) => c.id !== 'search.commands' && c.id !== 'search.path');
+const EMPTY: Record<GroupId, Row[]> = { sessions: [], conversations: [], files: [], recent: [], commands: [], path: [] };
 
 function Hl(props: { text: string; needle: string }) {
   return (
@@ -46,6 +52,16 @@ function Hl(props: { text: string; needle: string }) {
 /** 그 세션의 탭이 열려 있거나 어느 열린 워크스페이스의 목록에 있다(없으면 목록을 다시 받아 본다). */
 async function sessionExists(sessionId: string): Promise<boolean> {
   return findSessionTab(sessionId) !== null || (await workspaceOfSession(sessionId)) !== null;
+}
+
+/**
+ * 목록에 있던 파일을 열 경로. 그사이 없어졌으면 null이다(없는 경로를 열면 빈 '(삭제됨)' 탭이 뜬다). 친 폴더의 대소문자 · 한글 형태가
+ * 디스크와 다르면 디스크의 이름으로 연다(같은 파일이 두 탭으로 열리지 않게). 링크를 지나는 경로는 그대로 둔다.
+ */
+async function onDisk(path: string): Promise<string | null> {
+  const real = await fsRealPath(path).catch(() => null);
+  if (real === null) return null;
+  return foldName(real) === foldName(path) ? real : path;
 }
 
 function open(row: Row, beside: boolean): void {
@@ -113,9 +129,42 @@ function Panel() {
   });
   createEffect(on(raw, () => setSelKey(null), { defer: true }));
 
+  // ─── 경로로 열기 ───
+
+  /** 친 경로가 가리키는 폴더와 거를 이름. 경로는 초점 워크스페이스의 기기 것이다. 열린 워크스페이스가 없으면 쓸 수 없다. */
+  const typed = createMemo(() => {
+    const { path } = parsed();
+    if (path === null || state.focusPath === null) return null;
+    const device = deviceOf(state.focusPath);
+    const home = homeOf(device);
+    if (home === null) return null;
+    const { dir, name } = pathTarget(path, home);
+    return { at: refOf(device, dir), shown: tildeDir(dir, home), name };
+  });
+  const typedDir = createMemo(() => typed()?.at);
+  const [listing, setListing] = createSignal<{ dir: string; entries: FsEntry[] } | null>(null);
+  const [reload, setReload] = createSignal(0);
+  let listSeq = 0;
+  createEffect(
+    on([typedDir, reload], ([dir]) => {
+      const mine = ++listSeq;
+      if (!dir) return;
+      // 늦게 온 앞 폴더의 답은 버린다. 없는 폴더는 빈 목록이다.
+      const put = (entries: FsEntry[]) => mine === listSeq && setListing({ dir, entries });
+      fsList(dir).then(put, () => put([]));
+    }),
+  );
+  /** 지금 친 폴더를 다 읽었을 때의 줄. 읽는 중이면 null. */
+  const found = createMemo(() => {
+    const at = typed();
+    const got = listing();
+    return at && got?.dir === at.at ? pathRows(got.entries, at.name, at.at, at.shown) : null;
+  });
+
   const groups = createMemo<Record<GroupId, Row[]>>(() => {
     const p = parsed();
     if (p.commandsOnly) return { ...EMPTY, ...splitRecent(commandRows(listed(), p.text, t, SELF, tEnglish), recent) };
+    if (p.path !== null) return { ...EMPTY, path: found() ?? [] };
     if (p.text === '') return EMPTY;
     return {
       sessions: sessionRows(workspaces(), state.sessions, p.text),
@@ -123,6 +172,7 @@ function Panel() {
       files: slow().files,
       recent: [],
       commands: commandRows(listed(), p.text, t, SELF, tEnglish),
+      path: [],
     };
   });
   const flat = createMemo(() => flatten(groups()));
@@ -139,6 +189,22 @@ function Panel() {
   let alive = true;
   onCleanup(() => (alive = false));
   const choose = async (row: Row, beside: boolean) => {
+    if (row.target.kind === 'folder') {
+      setRaw(row.target.input);
+      input.focus();
+      return;
+    }
+    if (row.group === 'path' && row.target.kind === 'file') {
+      const path = await onDisk(row.target.path);
+      if (!alive) return;
+      if (path === null) {
+        setReload((n) => n + 1);
+        return;
+      }
+      close();
+      openFileTab(path, { beside });
+      return;
+    }
     if (row.target.kind === 'session') {
       const found = await sessionExists(row.target.sessionId);
       if (!alive) return;
@@ -192,6 +258,9 @@ function Panel() {
     return t(`shell.time.${a.key}`, [a.n]);
   };
 
+  const noMatch = () => found()?.length === 0;
+  const typedLength = () => typed()?.name.normalize('NFC').length ?? 0;
+
   return (
     <div
       class="search-scrim"
@@ -200,7 +269,7 @@ function Panel() {
       }}
     >
       <div class="spot ovf" role="dialog" aria-label={t('search.label')} data-probe="search.window">
-        <div class="q" classList={{ has: flat().length > 0 }} data-probe="search.input">
+        <div class="q" classList={{ has: flat().length > 0 || noMatch() }} data-probe="search.input">
           <Icon name="search" size={20} />
           <input
             ref={input}
@@ -211,8 +280,14 @@ function Panel() {
             spellcheck={false}
           />
         </div>
-        <Show when={flat().length > 0}>
+        <Show when={flat().length > 0 || noMatch()}>
           <div class="res" ref={list}>
+            <Show when={noMatch()}>
+              <div class="st">{t('search.group.path')}</div>
+              <div class="it none" data-probe="search.noMatch">
+                {t('search.noMatch')}
+              </div>
+            </Show>
             <For each={GROUPS}>
               {(g) => (
                 <Show when={groups()[g].length > 0}>
@@ -234,17 +309,23 @@ function Panel() {
                           </Show>
                           <span class="t">
                             <b data-probe="search.row.title">
-                              <Hl text={row.title} needle={parsed().text} />
+                              {/* 경로 줄은 이름 앞머리로 맞춘 것이라 앞머리만 강조한다. */}
+                              <Show when={g === 'path'} fallback={<Hl text={row.title} needle={parsed().text} />}>
+                                <em>{row.title.slice(0, typedLength())}</em>
+                                {row.title.slice(typedLength())}
+                              </Show>
                             </b>
                             <small data-probe="search.row.sub">
                               <Hl text={row.sub} needle={parsed().text} />
                             </small>
                           </span>
                           <HostMark at={row.at ?? ''} />
-                          <Show when={row.when ?? row.keys}>
-                            <span class="w2" data-probe="search.row.when">
-                              {row.when ? ago(row.when) : <For each={row.keys}>{(k) => <kbd>{k}</kbd>}</For>}
-                            </span>
+                          <Show when={row.when ?? row.keys ?? (g === 'path' && row.icon === 'file' && on() ? ['↵'] : undefined)}>
+                            {(end) => (
+                              <span class="w2" data-probe="search.row.when">
+                                {row.when ? ago(row.when) : <For each={end() as string[]}>{(k) => <kbd>{k}</kbd>}</For>}
+                              </span>
+                            )}
                           </Show>
                         </div>
                       );

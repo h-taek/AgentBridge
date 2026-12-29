@@ -11,7 +11,8 @@ import { fsList } from '../../panels/files/api';
 import { errorText } from '../../state/store';
 import { Icon } from '../../ui/icons';
 import { Dialog } from './Dialog';
-import { fingerprint, foldersShown, parentDir, splitTyped } from './model';
+import { parentDir, splitTyped } from '../../panels/files/typedPath';
+import { fingerprint, foldersShown } from './model';
 import './remote.css';
 
 type Step = { at: 'hosts'; wait?: Device } | { at: 'add' } | { at: 'folder'; host: Device };

@@ -23,10 +23,29 @@ vi.mock('../../app_store/api', () => ({
   readWindowState: async () => null,
   writeWindowState: async () => {},
 }));
+/** 경로로 열기가 읽는 폴더들(끝이 '/'면 폴더 항목). 없는 폴더는 목록을 못 읽는다. */
+const disk: Record<string, string[]> = {
+  '/Users/me/': ['notes.md', 'Downloads/', 'Documents/'],
+  '/Users/me/Downloads/': ['report.pdf'],
+  '/Users/me/downloads/': ['report.pdf'],
+  '/Users/me/Documents/': ['plan.md'],
+  'ssh://box/Users/you/': ['a.txt'],
+};
+const listDir = async (dir: string) => {
+  if (!disk[dir]) throw new Error(`no such folder: ${dir}`);
+  return disk[dir].map((n) => {
+    const isDir = n.endsWith('/');
+    const name = isDir ? n.slice(0, -1) : n;
+    return { name, path: `${dir}${name}`, isDir, isSymlink: false };
+  });
+};
 vi.mock('../../panels/files/api', () => ({
   fsFind: vi.fn(async () => [{ path: '/ws/src/pty.rs', root: '/ws', relative: 'ws/src/pty.rs' }]),
   fsFindCancel: vi.fn(async () => undefined),
+  fsList: vi.fn((dir: string) => listDir(dir)),
+  fsRealPath: vi.fn(async (path: string) => path),
 }));
+vi.mock('../../core/home', () => ({ homeOf: (device: string) => (device === 'box' ? '/Users/you' : '/Users/me') }));
 vi.mock('..', () => ({
   holdOverlay: () => () => {},
   toast: vi.fn(async () => null),
@@ -72,7 +91,8 @@ const type = async (text: string) => {
   input.dispatchEvent(new InputEvent('input', { bubbles: true }));
   await wait();
 };
-const rows = () => [...document.querySelectorAll('.spot .it')].map((r) => r.querySelector('b')!.textContent);
+const rows = () => [...document.querySelectorAll('.spot .it:not(.none)')].map((r) => r.querySelector('b')!.textContent);
+const value = () => document.querySelector<HTMLInputElement>('.spot input')!.value;
 
 afterEach(() => {
   // 열린 채 끝난 시험의 창이 window 키 처리기를 남기지 않게 닫는다.
@@ -258,5 +278,102 @@ describe('selection and focus', () => {
     const { t } = await import('../../i18n');
     expect(overlays.toast).toHaveBeenCalledWith({ kind: 'warn', message: t('search.sessionNotFound') });
     expect(document.querySelector('.spot')).not.toBeNull();
+  });
+});
+
+describe('open by path', () => {
+  const opened = (store: Awaited<ReturnType<typeof boot>>['store']) =>
+    store.state.workspaces.flatMap((w) => Object.values(w.groups).flatMap((g) => g.tabs.map((t) => (t.data as { path: string }).path)));
+  const enter = async (metaKey = false) => {
+    press({ key: 'Enter', code: 'Enter', metaKey });
+    await wait(20);
+  };
+
+  // 잡는 결함: ⇧⌘G가 홈 폴더를 보이지 않거나, 폴더를 고르면 창이 닫히거나 그 안을 안 보이고, ⌘↵가 옆 칸에 열지 않는다.
+  it('starts in the home folder, goes into a chosen folder and opens a file beside on ⌘↵', async () => {
+    const { store, registry } = await boot();
+    await registry.runCommand('search.path');
+    await wait(20);
+    expect(value()).toBe('$');
+    expect(rows()).toEqual(['Documents', 'Downloads', 'notes.md']);
+    press({ key: 'ArrowDown', code: 'ArrowDown' });
+    await enter();
+    expect(value()).toBe('$~/Downloads/');
+    expect(rows()).toEqual(['report.pdf']);
+    await enter(true);
+    expect(Object.keys(store.state.workspaces[0].groups)).toHaveLength(2);
+    expect(opened(store)).toEqual(['/Users/me/Downloads/report.pdf']);
+    expect(document.querySelector('.spot')).toBeNull();
+  });
+
+  // 잡는 결함: 없는 경로(쳤거나, 목록을 읽은 뒤 지워진 파일)가 빈 '(삭제됨)' 탭으로 열려, 글을 치면 그 파일이 생긴다.
+  it('opens nothing for a path that is not there', async () => {
+    const { store, registry } = await boot();
+    const files = await import('../../panels/files/api');
+    await registry.runCommand('search.path');
+    await type('$~/Downloads/none.txt');
+    expect(document.querySelector('.spot .none')).not.toBeNull();
+    await enter();
+    await type('$~/Downloads/re');
+    expect(rows()).toEqual(['report.pdf']);
+    vi.mocked(files.fsRealPath).mockRejectedValueOnce(new Error('gone'));
+    vi.mocked(files.fsList).mockResolvedValueOnce([]);
+    await enter();
+    expect(opened(store)).toEqual([]);
+    expect(rows()).toEqual([]);
+    expect(document.querySelector('.spot .none')).not.toBeNull();
+  });
+
+  // 잡는 결함: 소문자로 친 폴더 이름이 탭 경로에 남아 같은 파일이 두 탭으로 열린다. 반대로 링크를 푼 경로로 바꿔 고른 것과 다른
+  // 경로가 열린다.
+  it('opens with the on-disk letter case, but keeps the chosen path through a link', async () => {
+    const { store, registry } = await boot();
+    const files = await import('../../panels/files/api');
+    vi.mocked(files.fsRealPath).mockResolvedValueOnce('/Users/me/Downloads/report.pdf');
+    await registry.runCommand('search.path');
+    await type('$~/downloads/report.pdf');
+    await enter();
+    expect(opened(store)).toEqual(['/Users/me/Downloads/report.pdf']);
+
+    vi.mocked(files.fsRealPath).mockResolvedValueOnce('/Volumes/x/notes.md');
+    await registry.runCommand('search.path');
+    await type('$notes');
+    await enter();
+    expect(opened(store)).toContain('/Users/me/notes.md');
+  });
+
+  // 잡는 결함: 앞 폴더의 늦은 답이 지금 친 폴더의 목록을 덮는다.
+  it('ignores a folder listing that arrives after the path moved on', async () => {
+    const { registry } = await boot();
+    const files = await import('../../panels/files/api');
+    let release!: () => void;
+    const late = new Promise<void>((r) => (release = r));
+    await registry.runCommand('search.path');
+    await wait(20);
+    vi.mocked(files.fsList).mockImplementationOnce(async (dir) => (await late, listDir(dir)));
+    await type('$~/Downloads/');
+    await type('$~/Documents/');
+    release();
+    await wait(20);
+    expect(rows()).toEqual(['plan.md']);
+  });
+
+  // 잡는 결함: 초점 워크스페이스가 원격 기기의 것인데 이 기기의 폴더를 보여, 원격 창에 이 기기의 파일이 열린다.
+  it('lists and opens on the device of the focused workspace', async () => {
+    const { store, registry } = await boot();
+    store.openWorkspace('ssh://box/Users/you/ws');
+    await registry.runCommand('search.path');
+    await wait(20);
+    expect(rows()).toEqual(['a.txt']);
+    await enter();
+    expect(opened(store)).toEqual(['ssh://box/Users/you/a.txt']);
+  });
+
+  // 잡는 결함: 열린 워크스페이스가 없는데 창이 떠서, 파일을 골라도 아무 데도 안 열린다(spec/02 6.4절).
+  it('is not available without an open workspace', async () => {
+    const { store, registry } = await boot();
+    store.closeWorkspace('/ws');
+    expect(await registry.runCommand('search.path')).toBe(false);
+    expect(document.querySelector('.spot')).toBeNull();
   });
 });
