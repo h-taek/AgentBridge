@@ -220,7 +220,29 @@ export function installAgent(): void {
     for (const type of ['dragenter', 'dragover', 'drop']) target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, dataTransfer }));
     return `(${x}, ${y})에 파일 ${files.length}개를 놓았다.`;
   };
-  (window as unknown as { __ab: unknown }).__ab = { read, text, find, point, scrollTo, fill, setFiles, dropFiles, viewport, refOf };
+  // 에이전트의 조작은 탭에 키보드 초점을 주지 않는다. 초점이 없는 페이지에서 WebKit은 요소의 `focusin` · `focusout`만 보내고
+  // `focus` · `blur`는 보내지 않아, 초점을 받을 때 여는 달력이나 떠날 때 하는 검사가 돌지 않는다. 에이전트가 다룬 문서에서는 빠진 것을
+  // 채우고, 그 뒤 사용자가 페이지를 눌러 진짜 `focus`가 오면 같은 요소에 두 번 알리지 않는다.
+  let driven = false;
+  let told: EventTarget | null = null;
+  const drive = (): boolean => (driven = true);
+  const fillFocus = (event: FocusEvent, type: 'focus' | 'blur'): void => {
+    const target = event.target;
+    if (!driven || document.hasFocus() || !(target instanceof Element) || (type === 'focus') === (told === target)) return;
+    told = type === 'focus' ? target : null;
+    target.dispatchEvent(new FocusEvent(type, { composed: true, relatedTarget: event.relatedTarget }));
+  };
+  window.addEventListener('focusin', (event) => fillFocus(event, 'focus'), true);
+  window.addEventListener('focusout', (event) => fillFocus(event, 'blur'), true);
+  window.addEventListener('focus', (event) => {
+    if (!event.isTrusted || !(event.target instanceof Element)) return;
+    if (driven && told === event.target) event.stopImmediatePropagation();
+    told = event.target;
+  }, true);
+  window.addEventListener('blur', (event) => {
+    if (event.isTrusted && told === event.target) told = null;
+  }, true);
+  (window as unknown as { __ab: unknown }).__ab = { read, text, find, point, scrollTo, fill, setFiles, dropFiles, viewport, refOf, drive };
   document.addEventListener('ergane-rec', (event) => {
     try {
       const rec: unknown = JSON.parse((event as CustomEvent<string>).detail);

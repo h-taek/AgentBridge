@@ -7,6 +7,7 @@ type Agent = {
   refOf: (el: Element) => string;
   fill: (ref: string, value: string | boolean) => string;
   point: (ref: string) => { x: number; y: number };
+  drive: () => boolean;
   text: (maxChars?: number | null) => string;
 };
 const agent = () => (window as unknown as { __ab: Agent }).__ab;
@@ -130,5 +131,31 @@ describe('agent world', () => {
     document.dispatchEvent(new CustomEvent('ergane-rec', { detail: '{"kind":"console","text":"안녕"}' }));
     expect(postMessage).toHaveBeenCalledWith({ type: 'rec', rec: { kind: 'console', text: '안녕' } });
     delete (window as unknown as { webkit?: unknown }).webkit;
+  });
+});
+
+describe('초점 없는 페이지의 focus · blur', () => {
+  // WebKit은 초점 없는 페이지에서 focusin · focusout만 보낸다.
+  const move = (el: Element, type: 'focusin' | 'focusout') => el.dispatchEvent(new FocusEvent(type, { bubbles: true, composed: true }));
+  const heard = (el: Element) => {
+    const seen: string[] = [];
+    for (const type of ['focus', 'blur']) el.addEventListener(type, () => seen.push(type));
+    return seen;
+  };
+
+  // 잡는 결함: 에이전트가 누른 칸에서 초점을 받을 때 여는 것(달력 · 자동 완성)과 떠날 때 하는 검사가 돌지 않는다. 나중에 사용자가 그
+  // 칸을 누르면 focus가 두 번 와서 열렸던 것이 도로 닫힌다. 에이전트가 다루지 않은 사용자의 페이지에까지 가짜 이벤트를 보낸다.
+  it('fills them once after the agent drove the page', () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    document.body.innerHTML = '<input id="a"><input id="b">';
+    const a = document.getElementById('a')!, b = document.getElementById('b')!;
+    const onA = heard(a), onB = heard(b);
+    move(a, 'focusin'); move(a, 'focusout');
+    expect(onA).toEqual([]);
+    agent().drive();
+    move(a, 'focusin'); move(a, 'focusout'); move(b, 'focusin');
+    expect(onA).toEqual(['focus', 'blur']);
+    b.focus(); // 사용자가 눌러 온 진짜 focus
+    expect(onB).toEqual(['focus']);
   });
 });

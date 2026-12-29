@@ -3,13 +3,20 @@ import { t } from '../../../i18n';
 import { answerDialog, dialogOf, type BrowserDialog } from './dialog';
 import './agent.css';
 
-function DialogPanel(props: { dialog: BrowserDialog; visible: boolean }) {
+/** 사용자가 앱 화면의 입력 칸에 글을 치고 있다. */
+const typing = (): boolean => {
+  const el = document.activeElement;
+  return document.hasFocus() && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || (el instanceof HTMLElement && el.isContentEditable));
+};
+
+function DialogPanel(props: { dialog: BrowserDialog; visible: boolean; focused: boolean }) {
   let panel!: HTMLDivElement;
   let input: HTMLInputElement | undefined;
   const [text, setText] = createSignal(props.dialog.defaultText ?? '');
   const [sending, setSending] = createSignal(false);
   createEffect(() => {
-    if (props.visible) queueMicrotask(() => (input ?? panel)?.focus());
+    // 에이전트의 탭에 뜬 경고창이 사용자가 다른 곳에 치던 글과 엔터를 받지 않게, 사용자가 보고 있는 탭에서만 초점을 가져온다.
+    if (props.visible && props.focused && !typing()) queueMicrotask(() => (input ?? panel)?.focus());
   });
   const answer = (accept: boolean) => {
     if (sending()) return;
@@ -34,6 +41,6 @@ function DialogPanel(props: { dialog: BrowserDialog; visible: boolean }) {
   </div>;
 }
 
-export function DialogBox(props: { tabId: string; visible: boolean }) {
-  return <Show when={dialogOf(props.tabId)} keyed>{(dialog) => <DialogPanel dialog={dialog} visible={props.visible} />}</Show>;
+export function DialogBox(props: { tabId: string; visible: boolean; focused: boolean }) {
+  return <Show when={dialogOf(props.tabId)} keyed>{(dialog) => <DialogPanel dialog={dialog} visible={props.visible} focused={props.focused} />}</Show>;
 }

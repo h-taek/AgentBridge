@@ -8,6 +8,9 @@
 //! 메인 웹뷰에서도 ⌘A 하나는 앱 메뉴의 '전체 선택'이 먼저 가져가 화면의 키 이벤트로 오지 않는다. 편집 칸에서는 그대로 두면 되지만
 //! 터미널은 그것으로 골라지지 않으므로, 터미널에 초점이 있는 동안(`keys_claim_select_all`)은 여기서 받아 `keys:select-all`로 알린다.
 //!
+//! 에이전트가 브라우저 탭에 넣은 키를 페이지가 쓰지 않으면 WebKit이 앱으로 되돌린다. 사용자의 칸이나 앱 메뉴가 받지 않게 여기서 버린다
+//! (browser/input.rs).
+//!
 //! 화면이 `keys_reserve`로 단축키 목록(명령 id와 단축키 글)을 통째로 넘긴다. 메인 문서를 새로 불러오면 다시 넘긴다.
 
 use std::sync::{Arc, Mutex};
@@ -271,6 +274,9 @@ mod native {
                 return event;
             }
             // 이 블록 안의 `unsafe`는 "AppKit이 넘긴 event가 살아 있는 NSEvent다"에 기댄다.
+            if crate::browser::returned_agent_key(unsafe { &*event }) {
+                return std::ptr::null_mut();
+            }
             let (flags, key_code, view) = unsafe {
                 let e = &*event;
                 let flags: usize = msg_send![e, modifierFlags];

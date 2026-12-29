@@ -34,6 +34,7 @@ mod imp {
         }
         CLASS.get_or_init(|| {
             shrink_select_menus();
+            guard_context_menus();
             let mut b =
                 ClassBuilder::new(c"ErganeTabStage", class!(NSView)).expect("한 번만 등록한다");
             unsafe {
@@ -95,6 +96,9 @@ mod imp {
     ) {
         let Some(original) = POP_UP.get() else { return };
         unsafe {
+            if unattended(view) {
+                return;
+            }
             let shown = shown_scale(view);
             let mut font = font;
             if shown != 1.0 {
@@ -116,20 +120,56 @@ mod imp {
         }
     }
 
+    type ContextMenu = unsafe extern "C-unwind" fn(
+        *mut AnyObject,
+        Sel,
+        *mut AnyObject,
+        *mut AnyObject,
+        *mut AnyObject,
+    );
+    static CONTEXT_MENU: OnceLock<ContextMenu> = OnceLock::new();
+
+    /// 초점 없는 탭의 오른쪽 클릭 메뉴를 막는다. 페이지는 `contextmenu` 이벤트를 그대로 받는다.
+    fn guard_context_menus() {
+        let method = class!(NSMenu)
+            .class_method(sel!(popUpContextMenu:withEvent:forView:))
+            .expect("NSMenu가 가진 메서드다");
+        // 인자가 위 ContextMenu와 같은 메서드이고, 원래 구현은 바꾸기 전에 담아 둔다.
+        unsafe {
+            let _ = CONTEXT_MENU.set(std::mem::transmute::<Imp, ContextMenu>(
+                method.implementation(),
+            ));
+            method.set_implementation(std::mem::transmute::<ContextMenu, Imp>(context_menu));
+        }
+    }
+
+    unsafe extern "C-unwind" fn context_menu(
+        this: *mut AnyObject,
+        cmd: Sel,
+        menu: *mut AnyObject,
+        event: *mut AnyObject,
+        view: *mut AnyObject,
+    ) {
+        let Some(original) = CONTEXT_MENU.get() else {
+            return;
+        };
+        unsafe {
+            if !unattended(view) {
+                original(this, cmd, menu, event, view);
+            }
+        }
+    }
+
     /// `view`를 품은 감싼 뷰가 페이지를 몇 배로 보이는가. 탭 안의 뷰가 아니면 1이다.
     unsafe fn shown_scale(view: *mut AnyObject) -> f64 {
         unsafe {
-            let mut v = view;
-            while !v.is_null() {
-                let ours: bool = msg_send![v, isKindOfClass: stage_class()];
-                if ours {
-                    let frame: NSRect = msg_send![v, frame];
-                    let bounds: NSRect = msg_send![v, bounds];
-                    return frame.size.width / bounds.size.width;
-                }
-                v = msg_send![v, superview];
+            let stage = around(view);
+            if stage.is_null() {
+                return 1.0;
             }
-            1.0
+            let frame: NSRect = msg_send![stage, frame];
+            let bounds: NSRect = msg_send![stage, bounds];
+            frame.size.width / bounds.size.width
         }
     }
 
@@ -181,6 +221,42 @@ mod imp {
             }
             let ours: bool = msg_send![v, isKindOfClass: stage_class()];
             if ours { v } else { null_mut() }
+        }
+    }
+
+    /// `responder`를 품은 감싼 뷰. 탭 안의 뷰가 아니면 null이다.
+    pub unsafe fn around(responder: *mut AnyObject) -> *mut AnyObject {
+        unsafe {
+            if responder.is_null() {
+                return null_mut();
+            }
+            let is_view: bool = msg_send![responder, isKindOfClass: class!(NSView)];
+            let mut v = if is_view { responder } else { null_mut() };
+            while !v.is_null() {
+                let ours: bool = msg_send![v, isKindOfClass: stage_class()];
+                if ours {
+                    return v;
+                }
+                v = msg_send![v, superview];
+            }
+            null_mut()
+        }
+    }
+
+    /// `view`가 키보드 초점이 없는 탭 안에 있는가. 사용자가 누른 탭은 초점을 먼저 받으므로, 이 탭이 띄우려는 메뉴와 창은 에이전트의
+    /// 조작에서 온 것이다. 메뉴와 창은 사용자의 키보드를 가져가므로 띄우지 않는다.
+    pub unsafe fn unattended(view: *mut AnyObject) -> bool {
+        unsafe {
+            let stage = around(view);
+            if stage.is_null() {
+                return false;
+            }
+            let window: *mut AnyObject = msg_send![stage, window];
+            if window.is_null() {
+                return true;
+            }
+            let first: *mut AnyObject = msg_send![window, firstResponder];
+            around(first) != stage
         }
     }
 
@@ -296,5 +372,5 @@ mod imp {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) use imp::{of, web_in, wrap};
+pub(super) use imp::{around, of, unattended, web_in, wrap};
 pub use imp::{place, remove};

@@ -1,4 +1,9 @@
 //! WKWebView에 창을 거치지 않고 입력을 전달한다.
+//!
+//! 에이전트의 입력은 그 탭 웹뷰에만 닿는다(spec/02 6.10절).
+//! - 페이지가 쓰지 않은 키는 WebKit이 `[NSApp sendEvent:]`로 앱에 되돌린다. 그대로 두면 창의 초점(사용자가 치던 칸)과 앱 메뉴가 그
+//!   키를 받는다. 그래서 넣는 키마다 표시를 달고, 되돌아온 것은 앱의 키 모니터(keys/mod.rs)가 `returned`로 걸러 버린다.
+//! - 입력기는 사용자의 것이다. 에이전트의 키와 누름은 입력기를 거치지 않는다(`bypass_input_method`).
 use crate::error::{AppError, AppResult};
 use serde::Deserialize;
 
@@ -166,6 +171,27 @@ fn chord(input: &str) -> AppResult<Key> {
     })
 }
 
+#[derive(Debug, PartialEq)]
+enum Edit {
+    SelectAll,
+    Copy,
+    Cut,
+    Paste,
+}
+/// 페이지가 쓰지 않은 키 가운데 앱의 편집 메뉴가 하던 명령.
+fn edit_command(flags: u64, code: u16) -> Option<Edit> {
+    if flags != CMD {
+        return None;
+    }
+    match code {
+        0 => Some(Edit::SelectAll),
+        8 => Some(Edit::Copy),
+        7 => Some(Edit::Cut),
+        9 => Some(Edit::Paste),
+        _ => None,
+    }
+}
+
 /// 원점은 나중에 흉내 뷰의 자리 보정에 쓰고, 현재는 (0, 0)이다.
 fn point(x: f64, y: f64, zoom: f64, height: f64, origin: (f64, f64), flipped: bool) -> (f64, f64) {
     (
@@ -202,9 +228,93 @@ impl Input {
 #[cfg(target_os = "macos")]
 mod mac {
     use super::*;
-    use objc2::{class, msg_send, runtime::AnyObject};
+    use objc2::{
+        class,
+        ffi::{
+            OBJC_ASSOCIATION_RETAIN_NONATOMIC, class_replaceMethod, objc_getAssociatedObject,
+            objc_setAssociatedObject,
+        },
+        msg_send,
+        runtime::{AnyClass, AnyObject, Imp, Sel},
+        sel,
+    };
     use objc2_foundation::{NSPoint, NSRect};
-    use std::{ffi::c_void, ptr::null_mut};
+    use std::{
+        ffi::{c_char, c_void},
+        ptr::null_mut,
+        sync::{
+            OnceLock,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+
+    /// 에이전트가 넣은 키 이벤트에 그 탭 웹뷰를 매다는 자리(주소만 쓴다).
+    static AGENT_KEY: u8 = 0;
+    /// 지금 에이전트의 입력을 웹뷰에 넣는 중이다(메인 스레드).
+    static SENDING: AtomicBool = AtomicBool::new(false);
+    static INPUT_CONTEXT: OnceLock<Imp> = OnceLock::new();
+    type ContextFn = extern "C-unwind" fn(*mut AnyObject, Sel) -> *mut AnyObject;
+
+    fn agent_key() -> *const c_void {
+        &raw const AGENT_KEY as *const c_void
+    }
+
+    extern "C-unwind" fn input_context(this: *mut AnyObject, cmd: Sel) -> *mut AnyObject {
+        if SENDING.load(Ordering::Relaxed) {
+            return null_mut();
+        }
+        let f: ContextFn = unsafe {
+            std::mem::transmute(*INPUT_CONTEXT.get().expect("bypass_input_method가 담았다"))
+        };
+        f(this, cmd)
+    }
+
+    /// 에이전트의 입력을 넣는 동안 웹뷰가 입력기를 쓰지 않게 한다. WebKit은 입력 문맥이 없으면 키를 자판 배열로만 푼다. WebKit의
+    /// 비공개 메서드라 없으면 입력기를 거친다.
+    pub fn bypass_input_method(cls: &AnyClass) {
+        let name = sel!(_web_superInputContext);
+        let Some(method) = cls.instance_method(name) else {
+            tracing::warn!("WebKit에 입력 문맥 메서드가 없어 에이전트의 입력이 입력기를 거친다");
+            return;
+        };
+        INPUT_CONTEXT.get_or_init(|| {
+            let original = method.implementation();
+            unsafe {
+                class_replaceMethod(
+                    cls as *const AnyClass as *mut AnyClass,
+                    name,
+                    std::mem::transmute::<ContextFn, Imp>(input_context),
+                    c"@@:".as_ptr() as *const c_char,
+                );
+            }
+            original
+        });
+    }
+
+    /// 앱이 받은 키가 에이전트가 탭에 넣은 것인가. 그러면 부른 쪽은 그 키를 버린다. 앱 메뉴가 하던 편집 명령(⌘A · ⌘C · ⌘X · ⌘V)은
+    /// 그 탭에서 한다.
+    pub fn returned(event: &AnyObject) -> bool {
+        unsafe {
+            let event = event as *const AnyObject as *mut AnyObject;
+            let view = objc_getAssociatedObject(event, agent_key()) as *mut AnyObject;
+            if view.is_null() {
+                return false;
+            }
+            let flags: usize = msg_send![event, modifierFlags];
+            let code: u16 = msg_send![event, keyCode];
+            if let Some(command) = edit_command(flags as u64, code) {
+                let sel = match command {
+                    Edit::SelectAll => sel!(selectAll:),
+                    Edit::Copy => sel!(copy:),
+                    Edit::Cut => sel!(cut:),
+                    Edit::Paste => sel!(paste:),
+                };
+                let _: *mut AnyObject =
+                    msg_send![view, performSelector: sel, withObject: null_mut::<AnyObject>()];
+            }
+            true
+        }
+    }
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
         fn CGEventCreateScrollWheelEvent2(
@@ -230,6 +340,7 @@ mod mac {
         unsafe {
             let text = ns(&key.text);
             let event: *mut AnyObject = msg_send![class!(NSEvent), keyEventWithType:if down {10usize} else {11usize}, location:NSPoint::new(0.0, 0.0), modifierFlags:key.flags as usize, timestamp:0.0f64, windowNumber:window, context:null_mut::<AnyObject>(), characters:text, charactersIgnoringModifiers:text, isARepeat:false, keyCode:key.code];
+            objc_setAssociatedObject(event, agent_key(), view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             if down {
                 let _: () = msg_send![view, keyDown:event];
             } else {
@@ -239,6 +350,12 @@ mod mac {
     }
     pub fn send(ptr: *mut c_void, input: Input) -> AppResult<()> {
         input.validate()?;
+        SENDING.store(true, Ordering::Relaxed);
+        let sent = deliver(ptr, input);
+        SENDING.store(false, Ordering::Relaxed);
+        sent
+    }
+    fn deliver(ptr: *mut c_void, input: Input) -> AppResult<()> {
         unsafe {
             let view = ptr as *mut AnyObject;
             let window: *mut AnyObject = msg_send![view, window];
@@ -352,7 +469,7 @@ mod mac {
     }
 }
 #[cfg(target_os = "macos")]
-pub use mac::send;
+pub use mac::{bypass_input_method, returned, send};
 #[cfg(not(target_os = "macos"))]
 pub fn send(_: *mut std::ffi::c_void, _: Input) -> AppResult<()> {
     Err(AppError::invalid("macOS에서만 된다"))

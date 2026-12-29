@@ -314,7 +314,7 @@ describe('브라우저 명령', () => {
   });
   // 잡는 결함: 전송에서 null로 바뀐 undefined를 실제 null과 구별하지 못한다.
   it('undefined와 null을 구별해 출력한다', async () => {
-    f.apiCall.mockResolvedValueOnce({ isUndefined: true, value: null }).mockResolvedValueOnce({ isUndefined: false, value: null });
+    f.apiCall.mockImplementation(async (_id: string, world: string, body: string) => world === 'page' ? { isUndefined: body.includes('void 0'), value: null } : true);
     expect((await run('js', id, 'void 0')).stdout).toBe('undefined');
     expect((await run('js', id, 'null')).stdout).toBe('null');
   });

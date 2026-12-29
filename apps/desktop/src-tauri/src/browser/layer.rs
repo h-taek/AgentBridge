@@ -9,6 +9,8 @@
 //! - 위에 뜬 면의 흐림은 CSS가 아래 웹뷰를 흐리지 못하므로, 면 자리마다 macOS 흐림 판을 두 웹뷰 사이에 깐다(`set_overlays`).
 //! - 메서드는 웹뷰 클래스(wry `WryWebView`)에 한 번 바꿔 넣고 그 안에서 메인인지 가른다. 객체의 클래스를 바꾸면 KVO가 만든
 //!   클래스와 부딪혀 죽는다(research 13 11절). KVO 클래스는 이 메서드들을 다시 정의하지 않아 바탕 클래스를 바꾸면 둘 다 따른다.
+//! - 키보드 초점은 사용자가 페이지를 누를 때만 탭 웹뷰로 간다(spec/02 6.10절). 페이지 안 요소가 초점을 받으면 WebKit이 그 웹뷰를
+//!   창의 초점으로 삼으므로, 창의 `makeFirstResponder:`에서 사용자가 누른 것이 아닌 이동을 거절한다.
 //!
 //! 좌표: 화면이 알리는 사각형은 메인 CSS px이고, 메인 뷰 좌표는 그것에 `pageZoom`(앱 배율)을 곱한 값이다.
 
@@ -36,8 +38,9 @@ pub fn contains(rects: &[[f64; 4]], x: f64, y: f64) -> bool {
 mod imp {
     use std::ffi::{CStr, c_char, c_void};
     use std::ptr::null_mut;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
 
     use objc2::ffi::class_replaceMethod;
     use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Imp, Sel};
@@ -229,7 +232,9 @@ mod imp {
                     PRESS.store(t as usize, Ordering::Relaxed);
                     if !t.is_null() {
                         let window: *mut AnyObject = msg_send![this, window];
+                        USER_PRESS.store(true, Ordering::Relaxed);
                         let _: Bool = msg_send![window, makeFirstResponder: t];
+                        USER_PRESS.store(false, Ordering::Relaxed);
                         if let Some(pressed) = PRESSED.get() {
                             pressed(t as usize);
                         }
@@ -341,6 +346,10 @@ mod imp {
         } else {
             null_mut()
         };
+        if !target.is_null() {
+            let stage = unsafe { stage::of(target) };
+            *USER_DROP.lock().unwrap() = Some((stage as usize, Instant::now()));
+        }
         f(who(this, target), cmd, info)
     }
 
@@ -354,6 +363,116 @@ mod imp {
         f(who(this, target), cmd, info)
     }
 
+    /// 사용자가 누른 탭 웹뷰로 초점을 옮기는 중이다.
+    static USER_PRESS: AtomicBool = AtomicBool::new(false);
+    /// 사용자가 끌어 온 것을 놓은 탭(감싼 뷰)과 그때. 놓은 글이 들어간 칸은 바로 뒤에 초점을 받는다.
+    static USER_DROP: Mutex<Option<(usize, Instant)>> = Mutex::new(None);
+    const DROP_FOCUS: Duration = Duration::from_secs(1);
+
+    fn by_user(tab: *mut AnyObject) -> bool {
+        USER_PRESS.load(Ordering::Relaxed)
+            || USER_DROP
+                .lock()
+                .unwrap()
+                .is_some_and(|(on, at)| on == tab as usize && at.elapsed() < DROP_FOCUS)
+    }
+
+    /// 바꿔 넣기 전 창의 `makeFirstResponder:`.
+    static MAKE_FIRST: OnceLock<Imp> = OnceLock::new();
+
+    /// 응답자가 속한 창. 뷰가 아니면 `window`로 본다.
+    unsafe fn window_of(responder: *mut AnyObject, window: *mut AnyObject) -> *mut AnyObject {
+        unsafe {
+            if responder.is_null() {
+                return window;
+            }
+            let is_view: bool = msg_send![responder, isKindOfClass: class!(NSView)];
+            if is_view {
+                msg_send![responder, window]
+            } else {
+                window
+            }
+        }
+    }
+
+    /// 초점이 없는 탭의 페이지가 초점을 가져가려 하는가. 초점이 이미 그 탭에 있으면 탭 안에서 옮기는 것이다. 키보드로 연 날짜
+    /// 선택기는 자식 창에 있는 뷰인데 WebKit이 이 창의 초점으로 삼았다가 탭으로 되돌린다.
+    unsafe fn taken_by_page(window: *mut AnyObject, to: *mut AnyObject) -> bool {
+        unsafe {
+            let tab = stage::around(to);
+            let to_window = window_of(to, window);
+            let picker = !to_window.is_null() && to_window != window;
+            if tab.is_null() && !picker {
+                return false;
+            }
+            let now: *mut AnyObject = msg_send![window, firstResponder];
+            if window_of(now, window) != window {
+                return false;
+            }
+            let from = stage::around(now);
+            if picker { from.is_null() } else { from != tab }
+        }
+    }
+
+    extern "C-unwind" fn make_first(
+        window: *mut AnyObject,
+        cmd: Sel,
+        responder: *mut AnyObject,
+    ) -> Bool {
+        let f: BoolFn = unsafe {
+            std::mem::transmute(*MAKE_FIRST.get().expect("guard_focus가 먼저 불린다"))
+        };
+        // AppKit이 넘긴 `window`는 살아 있는 창이고 `responder`는 살아 있는 응답자이거나 null이다.
+        if unsafe { taken_by_page(window, responder) }
+            && !by_user(unsafe { stage::around(responder) })
+        {
+            return Bool::NO;
+        }
+        f(window, cmd, responder)
+    }
+
+    /// KVO가 붙은 객체의 바탕 클래스. KVO가 만든 클래스는 바꾸지 않는다.
+    unsafe fn base_class<'a>(object: *mut AnyObject) -> &'a AnyClass {
+        let mut cls: &AnyClass = unsafe { &*object }.class();
+        while cls
+            .name()
+            .to_bytes()
+            .windows(15)
+            .any(|w| w == b"NSKVONotifying_")
+        {
+            match cls.superclass() {
+                Some(s) => cls = s,
+                None => break,
+            }
+        }
+        cls
+    }
+
+    /// 메인 창에서 사용자가 누르지 않은 탭 웹뷰로 초점이 가는 것을 막는다.
+    unsafe fn guard_focus(main: *mut AnyObject) {
+        let window: *mut AnyObject = unsafe { msg_send![main, window] };
+        if window.is_null() {
+            tracing::warn!("메인 웹뷰의 창이 없어 탭 웹뷰가 초점을 가져가는 것을 막지 못한다");
+            return;
+        }
+        MAKE_FIRST.get_or_init(|| {
+            let cls = unsafe { base_class(window) };
+            let original = cls
+                .instance_method(sel!(makeFirstResponder:))
+                .expect("NSWindow가 가진 메서드다")
+                .implementation();
+            unsafe {
+                class_replaceMethod(
+                    cls as *const AnyClass as *mut AnyClass,
+                    sel!(makeFirstResponder:),
+                    std::mem::transmute::<BoolFn, Imp>(make_first),
+                    c"B@:@".as_ptr() as *const c_char,
+                );
+            }
+            original
+        });
+    }
+
     /// 메인 웹뷰를 기억하고 웹뷰 클래스의 메서드를 바꿔 넣는다. 여러 번 불러도 한 번만 한다. `pressed`는 사용자가 누른 탭 웹뷰의
     /// 포인터를 받는다.
     pub fn install(main: *mut c_void, pressed: impl Fn(usize) + Send + Sync + 'static) {
@@ -362,20 +481,11 @@ mod imp {
         }
         let _ = PRESSED.set(Box::new(pressed));
         let _ = MAIN.compare_exchange(0, main as usize, Ordering::Relaxed, Ordering::Relaxed);
+        // `main`은 with_webview가 넘긴 살아 있는 메인 웹뷰다.
+        unsafe { guard_focus(main as *mut AnyObject) };
         ORIG.get_or_init(|| {
             // `main`은 살아 있는 WKWebView다. KVO가 붙으면 객체의 클래스는 KVO 클래스라 그 위(바탕 클래스)를 바꾼다.
-            let mut cls: &AnyClass = unsafe { &*(main as *mut AnyObject) }.class();
-            while cls
-                .name()
-                .to_bytes()
-                .windows(15)
-                .any(|w| w == b"NSKVONotifying_")
-            {
-                match cls.superclass() {
-                    Some(s) => cls = s,
-                    None => break,
-                }
-            }
+            let cls = unsafe { base_class(main as *mut AnyObject) };
             let implementation = |s: Sel| -> Imp {
                 cls.instance_method(s)
                     .expect("WKWebView가 가진 메서드다")
@@ -435,6 +545,7 @@ mod imp {
                     c"v@:@",
                 );
             }
+            super::super::input::bypass_input_method(cls);
             for s in pointer_selectors() {
                 unsafe { put(s, std::mem::transmute::<VoidFn, Imp>(pointer), c"v@:@") };
             }

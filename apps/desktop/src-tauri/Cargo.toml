@@ -54,5 +54,10 @@ name = "dialog_scripts_main"
 path = "tests/dialog_scripts_main.rs"
 harness = false
 
+[[test]]
+name = "browser_focus_main"
+path = "tests/browser_focus_main.rs"
+harness = false
+
 [profile.release]
 codegen-units = 4

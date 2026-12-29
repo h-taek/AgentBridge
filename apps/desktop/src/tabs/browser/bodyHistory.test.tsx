@@ -30,3 +30,18 @@ it('keeps the same viewer when its page leaves the server and returns', async ()
   expect(host.querySelector('[data-probe="viewer"]')).toBe(viewer);
   dispose();
 });
+
+// 잡는 결함: 에이전트가 초점을 옮기지 않고 연 빈 탭의 주소 칸이 사용자가 치던 글을 가로챈다. 사용자가 연 새 탭은 바로 주소를 칠 수 있다.
+it('focuses the empty address bar only in the focused tab', () => {
+  const host = document.body.appendChild(document.createElement('div'));
+  const tab = { id: 't', kind: 'browser' as const, title: '', data: { address: '' } };
+  const shown = (focused: boolean) => {
+    const dispose = render(() => <BrowserBody tab={tab} visible focused={focused} />, host);
+    const got = document.activeElement instanceof HTMLInputElement;
+    dispose();
+    return got;
+  };
+  expect(shown(false)).toBe(false);
+  expect(shown(true)).toBe(true);
+  host.remove();
+});

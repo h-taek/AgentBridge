@@ -45,6 +45,8 @@ use tauri::{
 use tokio::sync::oneshot;
 
 use crate::error::{AppError, AppResult, NOT_FOUND, UNAVAILABLE};
+#[cfg(target_os = "macos")]
+pub use input::returned as returned_agent_key;
 use native::PageState;
 use policy::{
     Bounds, Navigation, id_of, is_load_failure, judge, label_of, parse_web_url, with_safari_tail,

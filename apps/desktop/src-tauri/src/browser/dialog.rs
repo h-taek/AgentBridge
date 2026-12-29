@@ -245,7 +245,46 @@ mod mac {
                 p,
                 c"v@:@@@@@?".as_ptr(),
             );
+            guard_open_panel(cls);
             a.as_bool() && c.as_bool() && p.as_bool()
+        }
+    }
+    type OpenPanel = extern "C-unwind" fn(
+        *mut AnyObject,
+        Sel,
+        *mut AnyObject,
+        *mut AnyObject,
+        *mut AnyObject,
+        &Block<dyn Fn(*mut AnyObject)>,
+    );
+    static OPEN_PANEL: OnceLock<OpenPanel> = OnceLock::new();
+
+    /// 초점 없는 탭의 파일 칸은 파일 창을 띄우지 않고 취소로 답한다(stage.rs `unattended`). 에이전트는 `browser upload`로 넣는다.
+    unsafe fn guard_open_panel(cls: *mut AnyClass) {
+        unsafe {
+            let name = sel!(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:);
+            let Some(method) = (*cls).instance_method(name) else {
+                return;
+            };
+            OPEN_PANEL.get_or_init(|| {
+                std::mem::transmute::<Imp, OpenPanel>(
+                    method.set_implementation(std::mem::transmute::<OpenPanel, Imp>(open_panel)),
+                )
+            });
+        }
+    }
+    extern "C-unwind" fn open_panel(
+        this: *mut AnyObject,
+        cmd: Sel,
+        view: *mut AnyObject,
+        parameters: *mut AnyObject,
+        frame: *mut AnyObject,
+        block: &Block<dyn Fn(*mut AnyObject)>,
+    ) {
+        if unsafe { super::super::stage::unattended(view) } {
+            block.call((null_mut(),));
+        } else if let Some(original) = OPEN_PANEL.get() {
+            original(this, cmd, view, parameters, frame, block);
         }
     }
     pub fn register(ptr: *mut c_void, tab: String, sink: BoxedSink) {

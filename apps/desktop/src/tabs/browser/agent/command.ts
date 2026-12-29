@@ -238,6 +238,8 @@ const forms: Record<string, { min: number; max: number; flags?: Record<string, '
   viewport: { min: 2, max: 2, flags: { '--color-scheme': 'value' } }, batch: { min: 0, max: 0, flags: { '--json': 'value' } },
 };
 const manipulations = new Set(['click', 'hover', 'drag', 'type', 'key', 'scroll', 'scroll-to', 'fill', 'js', 'upload', 'drop', 'go']);
+/** 페이지 안의 초점을 옮길 수 있는 조작. 페이지에 초점 이벤트를 채우게 알린다(page/agent.ts `drive`). */
+const focusing = new Set(['click', 'drag', 'type', 'key', 'fill', 'js', 'upload', 'drop']);
 function dialogMessage(dialog: BrowserDialog): string {
   return `경고창이 떴다(${dialog.kind}): "${dialog.message}". browser dialog로 답한다.`;
 }
@@ -386,6 +388,7 @@ async function executeInner(p: Context & { argv: string[] }, nested: boolean, ac
       await frame(id); return ok(a[1] === 'back' ? '뒤로 갔다.' : '앞으로 갔다.');
     }
     ensureActive();
+    if (focusing.has(name)) { await world(id, 'return __ab.drive()', undefined); ensureActive(); }
     if (name === 'shot') return ok(await screenshot(p, id, region, scale));
     if (name === 'read') return ok(String(await world(id, 'return __ab.read(o)', { ...(o['--interactive'] ? { filter: 'interactive' } : {}), ...(value('--depth') ? { depth: Number(value('--depth')) } : {}), ...(value('--ref') ? { ref: value('--ref') } : {}), ...(value('--max-chars') ? { maxChars: Number(value('--max-chars')) } : {}) })));
     if (name === 'text') return ok(String(await world(id, value('--max-chars') ? 'return __ab.text(o)' : 'return __ab.text()', value('--max-chars') ? Number(value('--max-chars')) : undefined)));

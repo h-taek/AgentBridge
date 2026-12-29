@@ -133,7 +133,7 @@ export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visibl
           />
         </Match>
         <Match when={true}>
-          <AddressBar value={target().kind === 'web' ? props.tab.data.address : ''} onSubmit={submit} error={error() || (target().kind === 'error' && props.tab.data.address ? t(`browser.err.${(target() as { reason: string }).reason}`) : '')} autofocus />
+          <AddressBar value={target().kind === 'web' ? props.tab.data.address : ''} onSubmit={submit} error={error() || (target().kind === 'error' && props.tab.data.address ? t(`browser.err.${(target() as { reason: string }).reason}`) : '')} autofocus={props.focused} />
           <div class="br-stage" data-probe="browser.stage">
             <div class="br-state" data-probe="browser.state" data-state="empty">
               <div class="br-msg">{t(target().kind === 'web' ? 'browser.loading' : 'browser.empty')}</div>
@@ -141,7 +141,7 @@ export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visibl
           </div>
         </Match>
       </Switch>
-      <DialogBox tabId={props.tab.id} visible={props.visible} />
+      <DialogBox tabId={props.tab.id} visible={props.visible} focused={props.focused} />
     </div>
   );
 }
