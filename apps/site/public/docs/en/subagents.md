@@ -23,6 +23,8 @@ Tell it to add tests too.
 Close it.
 ```
 
+Send instructions to a subagent you stopped or whose tab you closed, and it reopens and carries on. One you asked the agent to close is deleted and can't be reopened.
+
 > warn: Asking the agent to close a subagent deletes its conversation, isolated worktree, and branch. Closing only its tab keeps them.
 
 ## Choose a model

@@ -27,7 +27,7 @@
 | `ergane agent check --wait` | 서브에이전트가 완료되거나 실패할 때까지 대기 |
 | `ergane agent read <이름>` | 대화 기록 읽기 |
 | `ergane agent diff <이름>` | 변경 사항 보기 |
-| `ergane agent send <이름>` | 추가 지시 |
+| `ergane agent send <이름>` | 추가 지시. 종료한 서브에이전트는 다시 열고 전달 |
 | `ergane agent merge <이름>` | 변경 사항 병합 |
 | `ergane agent stop <이름>` | 종료. 기록과 워크트리는 유지 |
 | `ergane agent close <이름>` | 종료하고 기록, 워크트리, 브랜치 삭제 |

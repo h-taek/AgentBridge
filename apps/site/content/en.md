@@ -420,6 +420,8 @@ Tell it to add tests too.
 Close it.
 ```
 
+Send instructions to a subagent you stopped or whose tab you closed, and it reopens and carries on. One you asked the agent to close is deleted and can't be reopened.
+
 > warn: Asking the agent to close a subagent deletes its conversation, isolated worktree, and branch. Closing only its tab keeps them.
 
 ## Choose a model
@@ -989,7 +991,7 @@ Agents run these commands to use Ergane. You normally do not need to run them yo
 | `ergane agent check --wait` | Wait until a subagent finishes or fails |
 | `ergane agent read <name>` | Read its conversation |
 | `ergane agent diff <name>` | See its changes |
-| `ergane agent send <name>` | Send more instructions |
+| `ergane agent send <name>` | Send more instructions. Reopens a stopped subagent |
 | `ergane agent merge <name>` | Merge its changes |
 | `ergane agent stop <name>` | End it. History and worktree are kept |
 | `ergane agent close <name>` | End it and delete its history, worktree, and branch |

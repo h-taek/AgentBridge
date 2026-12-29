@@ -27,7 +27,7 @@ Agents run these commands to use Ergane. You normally do not need to run them yo
 | `ergane agent check --wait` | Wait until a subagent finishes or fails |
 | `ergane agent read <name>` | Read its conversation |
 | `ergane agent diff <name>` | See its changes |
-| `ergane agent send <name>` | Send more instructions |
+| `ergane agent send <name>` | Send more instructions. Reopens a stopped subagent |
 | `ergane agent merge <name>` | Merge its changes |
 | `ergane agent stop <name>` | End it. History and worktree are kept |
 | `ergane agent close <name>` | End it and delete its history, worktree, and branch |
