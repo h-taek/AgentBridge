@@ -49,5 +49,5 @@ registerCommand({
   titleKey: 'browser.cmd.open',
   descKey: 'browser.cmd.open.desc',
   when: () => state.focusPath !== null,
-  run: () => openBrowserTab(state.focusPath!),
+  run: (groupId) => openBrowserTab(state.focusPath!, '', groupId),
 });

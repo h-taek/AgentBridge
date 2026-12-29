@@ -778,6 +778,24 @@
   color: var(--ink);
   background: var(--hover);
 }
+/* 탭 묶음 잠금. 탭 줄 오른쪽 끝(빈 곳 ::after 뒤)에 늘 보인다(목업 10). */
+.tab-lock {
+  order: 1;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 30px;
+  color: var(--dim2);
+  background: rgba(0, 0, 0, 0.12);
+  cursor: pointer;
+}
+.tab-lock.on {
+  color: var(--ink);
+}
+.tab-lock:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
 .tabbar::after {
   content: '';
   flex: 1;

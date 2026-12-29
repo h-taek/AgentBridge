@@ -10,9 +10,9 @@ registerCommand({
   titleKey: 'mobile.cmd.open',
   descKey: 'mobile.cmd.open.desc',
   when: () => state.focusPath !== null,
-  run: () => {
+  run: (groupId) => {
     const path = state.focusPath;
     if (path === null) return;
-    openTab(path, mobileTab(path, t('mobile.tab.title')), { focus: true });
+    openTab(path, mobileTab(path, t('mobile.tab.title')), { groupId, focus: true });
   },
 });

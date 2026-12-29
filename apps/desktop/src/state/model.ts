@@ -16,6 +16,8 @@ export interface Group {
   id: string;
   tabs: Tab[];
   activeTabId: string | null;
+  /** 잠근 칸(spec/02 6.1절). 새로 여는 탭이 들어가지 않는다. 잠기지 않았으면 없다. */
+  locked?: boolean;
 }
 
 export type Layout = { group: string } | { dir: 'row' | 'column'; children: Layout[]; sizes: number[] };
@@ -27,6 +29,8 @@ export interface WorkspaceView {
   groups: Record<string, Group>;
   layout: Layout;
   focusGroupId: string;
+  /** 초점을 둔 칸(최근이 앞). 초점 칸이 잠겼을 때 새 탭이 갈 칸을 고른다. 초점을 옮긴 적이 없으면 없다. */
+  recentGroupIds?: string[];
 }
 
 /** `files`는 새 세션 화면에서 붙인 파일의 원래 경로다. 첫 지시 끝에 `@경로`로 붙고, 세션 id를 받으면 그 세션의 첨부로 복사한다. */

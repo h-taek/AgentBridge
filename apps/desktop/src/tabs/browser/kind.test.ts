@@ -45,6 +45,6 @@ describe('openFileInBrowser', () => {
     expect(m.openTab).not.toHaveBeenCalled();
 
     openFileInBrowser('/repo', '/repo/b.html');
-    expect(m.openTab).toHaveBeenCalledWith('/repo', expect.objectContaining({ kind: 'browser', data: { address: '/repo/b.html' } }));
+    expect(m.openTab).toHaveBeenCalledWith('/repo', expect.objectContaining({ kind: 'browser', data: { address: '/repo/b.html' } }), { groupId: undefined });
   });
 });

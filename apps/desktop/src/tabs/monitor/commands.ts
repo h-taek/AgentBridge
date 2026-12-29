@@ -11,9 +11,9 @@ registerCommand({
   titleKey: 'monitor.cmd.open',
   descKey: 'monitor.cmd.open.desc',
   when: () => state.focusPath !== null,
-  run: () => {
+  run: (groupId) => {
     const path = state.focusPath;
     if (path === null) return;
-    openTab(path, monitorTab(path, t('monitor.tab.title')), { focus: true });
+    openTab(path, monitorTab(path, t('monitor.tab.title')), { groupId, focus: true });
   },
 });

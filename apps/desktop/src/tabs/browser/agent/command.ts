@@ -310,7 +310,7 @@ async function executeInner(p: Context & { argv: string[] }, nested: boolean, ac
       const place = findSessionTab(p.sessionId);
       if (!w || !place || place.path !== w.path) throw new Error('세션의 워크스페이스 또는 세션 탭이 없다.');
       const address = a[0] ? await resolveAddress(a[0], w.path) : '';
-      const id = openAgentTab(w.path, place.groupId, ''); grantOpened(id, p.sessionId); wake(id);
+      const id = openAgentTab(w.path, ''); grantOpened(id, p.sessionId); wake(id);
       setSummary(id, p.sessionId, value('--summary'));
       activate(id);
       if (address) { ensureActive(); setTabData(id, { address } satisfies BrowserTabData); awaitFirstPage(id); }

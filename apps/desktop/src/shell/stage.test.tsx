@@ -243,3 +243,37 @@ describe('drop beside a group', () => {
     dispose();
   });
 });
+
+describe('the + of a locked group', () => {
+  // 잡는 결함: 잠근 칸의 '+'에서 고른 탭이 누른 칸이 아니라 다른 칸에 열린다(spec/02 6.1절 '그 칸의 +는 잠긴 칸에서도 그대로').
+  // 명령이 칸을 넘기지 않아도 타입 검사는 잡지 못한다.
+  it.each(['terminal', 'browser.open', 'mobile.open', 'monitor.open'])('opens %s in that group', async (picked) => {
+    vi.resetModules();
+    vi.doMock('../overlays', async (real) => ({ ...(await real<typeof import('../overlays')>()), openMenu: async () => picked }));
+    vi.doMock('../screens/new-session/catalog', () => ({ catalog: () => ({ install: { claude: true } }), isMissing: () => false, refreshInstall: async () => {} }));
+    const store = await import('../state/store');
+    await import('../tabs/browser/commands');
+    await import('../tabs/mobile/commands');
+    await import('../tabs/monitor/commands');
+    const { render } = await import('solid-js/web');
+    const { Stage } = await import('./Stage');
+    // 터미널 몸체는 xterm을 띄우므로 빈 것으로 바꾼다.
+    const { registerTabKind } = await import('../tabs/registry');
+    registerTabKind({ id: 'terminal', icon: 'file', title: (tab) => tab.title, Body: () => null, serialize: (d) => d, restore: () => null });
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const dispose = render(() => <Stage />, root);
+    store.openWorkspace('/ws/p');
+    store.openTab('/ws/p', { id: 'f', kind: 'none', title: 'f', data: {} });
+    await flush();
+    root.querySelector<HTMLElement>('[data-probe="card.tabs.lock"]')!.click();
+    root.querySelector<HTMLElement>('[data-probe="card.tabs.add"]')!.click();
+    await flush();
+
+    const groups = Object.values(store.state.workspaces[0].groups);
+    expect(groups.map((g) => [g.locked, g.tabs.length])).toEqual([[true, 2]]);
+    dispose();
+    vi.doUnmock('../overlays');
+    vi.doUnmock('../screens/new-session/catalog');
+  });
+});

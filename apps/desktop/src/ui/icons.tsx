@@ -16,6 +16,19 @@ const PATHS: Record<string, () => JSX.Element> = {
     </>
   ),
   plus: () => <path d="M12 5v14M5 12h14" />,
+  // 탭 묶음 잠금(목업 10).
+  lock: () => (
+    <>
+      <rect x="4" y="11" width="16" height="10" rx="2" />
+      <path d="M8 11V7.5a4 4 0 0 1 8 0V11" />
+    </>
+  ),
+  'lock-open': () => (
+    <>
+      <rect x="4" y="11" width="16" height="10" rx="2" />
+      <path d="M8 11V7.5a4 4 0 0 1 7.8-1.2" />
+    </>
+  ),
   minus: () => <path d="M5 12h14" />,
   // 바로가기(왼쪽 목록에서 프로젝트를 탭 화면으로 연다).
   open: () => (

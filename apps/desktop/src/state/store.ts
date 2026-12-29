@@ -83,6 +83,7 @@ export const moveTab = (tabId: string, groupId: string, index: number) => apply(
 export const splitGroup = (groupId: string, dir: 'row' | 'column', tabId?: string) =>
   apply((s) => A.splitGroup(s, groupId, dir, tabId));
 export const focusGroup = (path: string, groupId: string) => apply((s) => A.focusGroup(s, path, groupId));
+export const setGroupLocked = (groupId: string, locked: boolean) => apply((s) => A.setGroupLocked(s, groupId, locked));
 export const dropTab = (tabId: string, groupId: string, zone: A.Zone) =>
   apply((s) => A.dropTab(s, tabId, groupId, zone));
 export const resizeLayout = (path: string, at: number[], sizes: number[]) => apply((s) => A.resizeLayout(s, path, at, sizes));
@@ -127,12 +128,12 @@ export const resizeRight = (width: number) =>
     return fit(n, 'right');
   });
 /** 세션(셸이면 터미널) 탭을 열고 그 탭의 id를 돌려준다. */
-export function startSession(workspacePath: string, pending: PendingSession): string {
+export function startSession(workspacePath: string, pending: PendingSession, groupId?: string): string {
   const tabId = A.newId('t');
-  apply((s) => A.startSession(s, workspacePath, pending, tabId));
+  apply((s) => A.startSession(s, workspacePath, pending, tabId, groupId));
   return tabId;
 }
-export const openFileTab = (path: string, opts?: { line?: number; beside?: boolean }) =>
+export const openFileTab = (path: string, opts?: { line?: number; beside?: boolean; groupId?: string }) =>
   apply((s) => A.openFileTab(s, path, opts));
 export const openFileTabIn = (path: string, groupId: string, zone: A.Zone) =>
   apply((s) => A.openFileTabIn(s, path, groupId, zone));

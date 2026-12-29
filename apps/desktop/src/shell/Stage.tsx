@@ -15,7 +15,7 @@ import { openMenu } from '../overlays';
 import { equalSizes, findTab, findWorkspace, isPinnedTab, sessionIdOf, visibleWorkspaces, pendingSplitShown, type Zone } from '../state/actions';
 import type { Harness } from '@ergane/ui/protocol';
 import type { Layout, Tab } from '../state/model';
-import { dropTab, focusGroup, focusTab, moveTab, startSession, resizeLayout, removeFromSplit, setSplitSize, splitGroup, state, closeSplit, focusWorkspace } from '../state/store';
+import { dropTab, focusGroup, focusTab, moveTab, startSession, resizeLayout, removeFromSplit, setGroupLocked, setSplitSize, splitGroup, state, closeSplit, focusWorkspace } from '../state/store';
 import { getTabKind } from '../tabs/registry';
 import { harnessColor, StatusDot } from '../ui/dot';
 import { Icon } from '../ui/icons';
@@ -542,8 +542,8 @@ function GroupView(props: { path: string; gid: string }) {
         else focusGroup(props.path, props.gid);
       }}
     >
-      {/* 탭 줄: 탭은 안쪽 줄(.tabs)만 가로로 스크롤하고, '+'는 그 바로 뒤에 붙는다. 탭이 넘치면 안쪽 줄이 남은 폭을 다 써
-          '+'가 오른쪽 끝에 남는다(탭 위에 겹치지 않는다). */}
+      {/* 탭 줄: 탭은 안쪽 줄(.tabs)만 가로로 스크롤하고, '+'는 그 바로 뒤에, 자물쇠는 오른쪽 끝에 붙는다. 탭이 넘치면 안쪽 줄이
+          남은 폭을 다 써 '+'와 자물쇠가 오른쪽에 남는다(탭 위에 겹치지 않는다). */}
       <div class="tabbar">
         <div
           ref={strip}
@@ -582,6 +582,18 @@ function GroupView(props: { path: string; gid: string }) {
           onClick={(e) => void addTab(props.path, props.gid, e.currentTarget)}
         >
           <Icon name="plus" size={14} />
+        </span>
+        <span
+          class="tab-lock"
+          classList={{ on: !!g()?.locked }}
+          role="button"
+          aria-pressed={!!g()?.locked}
+          title={t(g()?.locked ? 'shell.menu.unlockGroup' : 'shell.menu.lockGroup')}
+          data-probe="card.tabs.lock"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => setGroupLocked(props.gid, !g()?.locked)}
+        >
+          <Icon name={g()?.locked ? 'lock' : 'lock-open'} size={13} />
         </span>
       </div>
       <div ref={views} class="views" />
@@ -630,17 +642,18 @@ async function addTab(path: string, gid: string, button: HTMLElement): Promise<v
     { probe: 'overlay.tab-add', returnFocus: button },
   );
   if (!picked) return;
-  // 새 탭은 초점 그룹에 열리므로 누른 그룹으로 초점을 먼저 옮긴다.
+  // 열기 명령은 초점 워크스페이스를 따르므로 누른 그룹으로 초점을 먼저 옮긴다. 탭은 잠겨 있어도 누른 그룹에 연다.
   focusGroup(path, gid);
-  if (picked.startsWith('session:')) startSession(path, { harness: picked.slice(8) as Harness, prompt: '' });
-  else if (picked === 'terminal') startSession(path, { shell: true });
-  else await runCommand(picked);
+  if (picked.startsWith('session:')) startSession(path, { harness: picked.slice(8) as Harness, prompt: '' }, gid);
+  else if (picked === 'terminal') startSession(path, { shell: true }, gid);
+  else await runCommand(picked, gid);
 }
 
 /** 탭 우클릭 메뉴. anchor는 클릭 자리(또는 키보드면 탭 사각형). */
 async function tabMenu(path: string, gid: string, tabId: string, anchor: DOMRect): Promise<void> {
   const tabs = findWorkspace(state, path)?.groups[gid]?.tabs ?? [];
   const i = tabs.findIndex((x) => x.id === tabId);
+  const locked = !!findWorkspace(state, path)?.groups[gid]?.locked;
   const closable = (list: readonly Tab[]) => list.some((x) => !isPinnedTab(state, x));
   const picked = await openMenu(anchor, [
     { id: 'close', label: t('shell.menu.close'), keybinding: '⌘W', disabled: !closable(tabs.slice(i, i + 1)) },
@@ -649,6 +662,8 @@ async function tabMenu(path: string, gid: string, tabId: string, anchor: DOMRect
     { separator: true },
     { id: 'split-right', label: t('shell.menu.splitRight') },
     { id: 'split-down', label: t('shell.menu.splitDown') },
+    { separator: true },
+    { id: 'lock', label: t(locked ? 'shell.menu.unlockGroup' : 'shell.menu.lockGroup') },
   ], { probe: 'overlay.rc-tab' });
   const ids = tabs.map((x) => x.id);
   switch (picked) {
@@ -662,6 +677,8 @@ async function tabMenu(path: string, gid: string, tabId: string, anchor: DOMRect
       return splitGroup(gid, 'row', tabId);
     case 'split-down':
       return splitGroup(gid, 'column', tabId);
+    case 'lock':
+      return setGroupLocked(gid, !locked);
   }
 }
 

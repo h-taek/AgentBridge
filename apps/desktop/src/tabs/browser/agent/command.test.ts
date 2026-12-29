@@ -244,7 +244,7 @@ describe('브라우저 명령', () => {
     f.workspaces.push({ path: '/ws', workspaceId: 'w' });
     const result = await run('open', '/ws/index.html');
     expect(result.exitCode).toBe(0);
-    expect(f.openAgentTab).toHaveBeenCalledWith('/ws', 'g', '');
+    expect(f.openAgentTab).toHaveBeenCalledWith('/ws', '');
     expect(f.setTabData).toHaveBeenCalledWith('new-tab', { address: '/ws/index.html' });
   });
   it('워크스페이스 HTML 탭도 웹뷰를 기다려 조작하고 기록으로 이동한다', async () => {

@@ -21,7 +21,8 @@ export interface Command {
   webPageKeybinding?: string;
   /** 거짓이면 단축키·검색 실행을 하지 않는다. */
   when?: () => boolean;
-  run: () => void | Promise<void>;
+  /** `groupId`는 탭을 여는 명령을 칸의 '+'에서 부를 때 누른 칸이다. */
+  run: (groupId?: string) => void | Promise<void>;
 }
 
 const [read, write] = createSignal(0);
@@ -53,10 +54,10 @@ export function getCommand(id: string): Command | undefined {
 }
 
 /** when이 참인 명령만 실행한다. 실행했으면 true. */
-export async function runCommand(id: string): Promise<boolean> {
+export async function runCommand(id: string, groupId?: string): Promise<boolean> {
   const c = table().map.get(id);
   if (!c || (c.when && !c.when())) return false;
-  await c.run();
+  await c.run(groupId);
   return true;
 }
 

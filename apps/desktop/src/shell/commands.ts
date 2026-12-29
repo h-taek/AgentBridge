@@ -11,6 +11,7 @@ import {
   setLeft,
   closeSplit,
   openSplit,
+  setGroupLocked,
   splitGroup,
   startSession,
   state,
@@ -113,6 +114,22 @@ registerCommand({
   keybinding: 'Cmd+\\',
   when: onTabs,
   run: () => splitGroup(focused()!.focusGroupId, 'row'),
+});
+
+registerCommand({
+  id: 'shell.lockGroup',
+  titleKey: 'shell.cmd.lockGroup',
+  descKey: 'shell.cmd.lockGroup.desc',
+  when: onTabs,
+  run: () => setGroupLocked(focused()!.focusGroupId, true),
+});
+
+registerCommand({
+  id: 'shell.unlockGroup',
+  titleKey: 'shell.cmd.unlockGroup',
+  descKey: 'shell.cmd.unlockGroup.desc',
+  when: onTabs,
+  run: () => setGroupLocked(focused()!.focusGroupId, false),
 });
 
 registerCommand({

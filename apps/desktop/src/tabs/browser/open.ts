@@ -15,8 +15,8 @@ function findOpen(workspacePath: string, address: string): string | null {
 }
 
 /** 새 브라우저 탭(주소 칸이 비어 있다). */
-export function openBrowserTab(workspacePath: string, address = ''): void {
-  openTab(workspacePath, { id: newId('t'), kind: 'browser', title: '', data: { address } satisfies BrowserTabData });
+export function openBrowserTab(workspacePath: string, address = '', groupId?: string): void {
+  openTab(workspacePath, { id: newId('t'), kind: 'browser', title: '', data: { address } satisfies BrowserTabData }, { groupId });
 }
 
 /** 워크스페이스 HTML을 브라우저 탭으로 연다. 같은 파일을 연 탭이 있으면 그리로 간다(spec/02 5.2절). */
@@ -27,9 +27,9 @@ export function openFileInBrowser(workspacePath: string, file: string): void {
   else openBrowserTab(workspacePath, address);
 }
 
-/** 세션이 있는 칸에 초점을 옮기지 않고 새 탭을 연다. */
-export function openAgentTab(workspacePath: string, groupHint: string, address: string): string {
+/** 에이전트의 `browser open`: 초점을 옮기지 않고 잠기지 않은 칸에 새 탭을 연다. */
+export function openAgentTab(workspacePath: string, address: string): string {
   const id = newId('t');
-  openTab(workspacePath, { id, kind: 'browser', title: '', data: { address } satisfies BrowserTabData }, { groupId: groupHint, focus: false });
+  openTab(workspacePath, { id, kind: 'browser', title: '', data: { address } satisfies BrowserTabData }, { focus: false });
   return id;
 }
