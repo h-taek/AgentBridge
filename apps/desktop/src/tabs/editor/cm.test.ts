@@ -1,7 +1,7 @@
 // 확장자별 문법 색 고르기: JSONL은 줄마다 JSON 색, .plist는 XML 색, CSV·TSV는 열마다 색을 돌려 쓴다.
 import type { Language } from '@codemirror/language';
 import { describe, expect, it } from 'vitest';
-import { loadLanguage } from './cm';
+import { loadLanguage, wrapsLines } from './cm';
 
 /** 잎 노드(토큰)를 텍스트와 노드 이름 쌍으로 모은다. */
 function leaves(lang: Language, text: string): [string, string][] {
@@ -89,5 +89,26 @@ describe('editor language by extension', () => {
     const lang = await languageOf('data.tsv');
     const cells = leaves(lang, 'a\tb,c\td\n');
     expect(cells.map(([t]) => t)).toEqual(['a', 'b,c', 'd']);
+  });
+});
+
+describe('line wrapping by file kind', () => {
+  // 잡는 결함: 열이나 중괄호 짝이 중요한 구조화 파일이 줄바꿈돼, 줄마다 열과 짝이 흐트러져 읽히지 않는다.
+  // 이미 못 잡는 이유: 기존 시험은 줄바꿈 여부를 보지 않는다. 타입 검사는 확장자 목록의 값을 보지 못한다.
+  // 기대값 출처: 사용자 요청(JSONL·XML 같은 구조화 파일은 줄바꿈하지 않고 가로로 스크롤)의 목록.
+  // 경우: 요청이 든 구조화 확장자 일곱 가지(CSV·TSV·JSON·JSONL·NDJSON·XML·plist).
+  it.each(['data.csv', 'data.tsv', 'settings.json', 'log.jsonl', 'events.ndjson', 'layout.xml', 'Info.plist'])(
+    'keeps %s unwrapped so it scrolls sideways',
+    (path) => {
+      expect(wrapsLines(path)).toBe(false);
+    },
+  );
+
+  // 잡는 결함: 줄바꿈을 아예 걸지 않거나 구조화 파일 말고는 모두 걸지 않아, 긴 문장이 가로로 밀려 README·CHANGELOG를 읽기 어려운 원래 불편이 남는다.
+  // 이미 못 잡는 이유: 기존 편집기 시험은 줄 폭과 줄바꿈을 보지 않는다.
+  // 기대값 출처: 사용자 요청(그 밖의 파일은 폭에 맞춰 줄바꿈).
+  // 경우: 문서 한 가지(md)와 일반 텍스트 한 가지(txt). 두 확장자는 서로 다른 언어 경로를 타지 않는다.
+  it.each(['README.md', 'notes.txt'])('wraps %s to the editor width', (path) => {
+    expect(wrapsLines(path)).toBe(true);
   });
 });

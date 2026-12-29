@@ -20,7 +20,7 @@ import type { Tab } from '../../state/model';
 import { state } from '../../state/store';
 import { Icon } from '../../ui/icons';
 import '../../ui/ui.css';
-import { editing, external, loadLanguage, look, replaceText } from './cm';
+import { editing, external, lineWrap, lineWrapFor, loadLanguage, look, replaceText } from './cm';
 import { MdPreview, isMarkdownFile } from './mdPreview';
 import { FileDoc } from './doc';
 import { displayPath } from './paths';
@@ -116,6 +116,8 @@ export function EditorBody(props: BodyProps) {
   const shownPath = () => shownPathOf(props.tab.id, props.tab.data.path);
 
   const applyLanguage = (path: string) => {
+    // 줄바꿈도 파일 종류를 따른다. 언어 불러오기를 기다리지 않고 바로 바꾼다.
+    view?.dispatch({ effects: lineWrap.reconfigure(lineWrapFor(path)) });
     void loadLanguage(path).then((loaded) => {
       if (path !== doc.path) return;
       support = loaded;
@@ -137,6 +139,7 @@ export function EditorBody(props: BodyProps) {
         doc: doc.text,
         extensions: [
           look(),
+          lineWrap.of(lineWrapFor(doc.path)),
           editing(() => void doc.saveNow()),
           language.of([]),
           locked.of([]),

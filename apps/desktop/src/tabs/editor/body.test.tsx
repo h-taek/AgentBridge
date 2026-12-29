@@ -59,6 +59,42 @@ const settle = async () => {
 };
 const emit = (c: FsChanges) => listeners.forEach((l) => l(c));
 
+describe('editor tab line wrapping', () => {
+  // 잡는 결함: 줄바꿈이 처음 연 파일로 한 번 정해져, 같은 탭에서 텍스트를 구조화 파일로 바꾸면 줄바꿈이 남거나 텍스트가 가로로 밀린다.
+  // 이미 못 잡는 이유: 기존 편집기 시험은 줄바꿈 클래스나 파일 종류별 설정을 보지 않는다.
+  // 기대값 출처: 사용자 요청(텍스트는 폭에 맞춰 줄바꿈, 구조화 파일은 가로 스크롤)과 CodeMirror의 줄바꿈 클래스 이름(cm-lineWrapping).
+  // 경우: 텍스트 → 구조화 → 텍스트 순서로 같은 탭의 경로를 바꾼다(두 방향 전환).
+  it('wraps a text file, unwraps a structured one, and follows the path in the same tab', async () => {
+    files.set('/notes/README.md', '# title');
+    files.set('/data/rows.csv', 'a,b,c');
+    const [path, setPath] = createSignal('/notes/README.md');
+    const el = document.createElement('div');
+    document.body.append(el);
+    const wrapped = () => el.querySelector('.cm-content')?.classList.contains('cm-lineWrapping');
+    const dispose = render(
+      () => (
+        <EditorBody
+          tab={{ id: 'e2', kind: 'editor', title: 'x', data: { path: path() } }}
+          visible={true}
+          focused={false}
+        />
+      ),
+      el,
+    );
+    await settle();
+    expect(wrapped()).toBe(true);
+
+    setPath('/data/rows.csv');
+    await settle();
+    expect(wrapped()).toBe(false);
+
+    setPath('/notes/README.md');
+    await settle();
+    expect(wrapped()).toBe(true);
+    dispose();
+  });
+});
+
 describe('editor tab and the file watcher', () => {
   // 잡는 결함: 알림을 workspacePath로 거르면 core 설정 파일(workspacePath null)의 바깥 변경을 놓치고, 이름을 바꾼 뒤에는 옛 경로로
   // 거르거나 새 경로로 다시 붙지 않아 바깥 변경을 놓친다.

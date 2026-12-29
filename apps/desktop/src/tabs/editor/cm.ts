@@ -3,7 +3,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { HighlightStyle, LanguageDescription, LanguageSupport, StreamLanguage, syntaxHighlighting } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
-import { Annotation, type Extension } from '@codemirror/state';
+import { Annotation, Compartment, type Extension } from '@codemirror/state';
 import {
   drawSelection,
   EditorView,
@@ -204,6 +204,21 @@ export function loadLanguage(path: string): Promise<LanguageSupport | null> {
   const alias = NAME_LANGUAGES.find(([re]) => re.test(name))?.[1];
   const desc = alias ? LanguageDescription.matchLanguageName(languages, alias, false) : LanguageDescription.matchFilename(languages, name);
   return desc ? desc.load().catch(() => null) : Promise.resolve(null);
+}
+
+// 구조화 파일은 줄바꿈하면 열·중괄호 짝이 줄마다 흩어지므로 가로로 스크롤한다(CSV·TSV·JSON·JSONL·NDJSON·XML·plist).
+const STRUCTURED = /\.(csv|tsv|jsonc?|jsonl|ndjson|xml|plist|code-workspace)$|^\.(prettierrc|eslintrc|babelrc|swcrc)$/;
+
+/** 이 파일의 긴 줄을 편집기 폭에 맞춰 줄바꿈하는가. 구조화 파일만 아니면 줄바꿈한다. */
+export function wrapsLines(path: string): boolean {
+  return !STRUCTURED.test(path.slice(path.lastIndexOf('/') + 1));
+}
+
+/** 줄바꿈 설정 칸. 같은 탭에서 파일 종류가 바뀌면 Body가 이 칸을 다시 채운다. */
+export const lineWrap = new Compartment();
+
+export function lineWrapFor(path: string): Extension {
+  return wrapsLines(path) ? EditorView.lineWrapping : [];
 }
 
 /** 바뀐 부분만 바꿔 넣는다(앞뒤 같은 부분은 그대로 두어 커서·스크롤이 남는다). */

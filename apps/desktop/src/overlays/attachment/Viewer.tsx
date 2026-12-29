@@ -10,7 +10,7 @@ import { mediaSrc } from '../../core/mediaSrc';
 import { t } from '../../i18n';
 import { fsRead } from '../../panels/files/api';
 import { basename } from '../../state/actions';
-import { loadLanguage, look } from '../../tabs/editor/cm';
+import { lineWrapFor, loadLanguage, look } from '../../tabs/editor/cm';
 import { mediaKind } from '../../tabs/editor/media';
 import { Icon } from '../../ui/icons';
 import { holdOverlay } from '..';
@@ -104,7 +104,7 @@ function TextView(props: { path: string }) {
           parent: el,
           state: EditorState.create({
             doc: read.content,
-            extensions: [look(), lang ?? [], EditorState.readOnly.of(true), EditorView.editable.of(false)],
+            extensions: [look(), lineWrapFor(props.path), lang ?? [], EditorState.readOnly.of(true), EditorView.editable.of(false)],
           }),
         });
       })
