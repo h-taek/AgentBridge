@@ -116,7 +116,11 @@ describe('홈 보드 동작', () => {
 
   it('카드를 숨김 칸으로 끌어 놓으면 숨기기를 알리고 끌던 복사본을 치운다', () => {
     const b = mount();
-    b.update(data([card('a'), card('b')]));
+    // 원격 워크스페이스의 id에는 '/'가 있다(spec/03 14.1절). 그런 카드도 끌어 숨길 수 있어야 한다.
+    const workspaceId = 'ssh://mini:w1';
+    const remote = data([card('a'), card('b')]);
+    remote.windows[0].workspaceId = workspaceId;
+    b.update(remote);
     posts.length = 0;
     const zone = el.querySelector<HTMLElement>('.zone')!;
     document.elementFromPoint = () => zone;
@@ -125,7 +129,7 @@ describe('홈 보드 동작', () => {
     window.dispatchEvent(new MouseEvent('pointermove', { clientX: 200, clientY: 200 }));
     expect(el.querySelector('.card.ghost')).not.toBeNull();
     window.dispatchEvent(new MouseEvent('pointerup', { clientX: 200, clientY: 200 }));
-    expect(posts).toEqual([{ type: 'hide', hidden: true, cards: [{ workspaceId: 'w1', sessionId: 'a' }] }]);
+    expect(posts).toEqual([{ type: 'hide', hidden: true, cards: [{ workspaceId, sessionId: 'a' }] }]);
     expect(el.querySelector('.card.ghost')).toBeNull();
     expect(el.classList.contains('dragging')).toBe(false);
   });

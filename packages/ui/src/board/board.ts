@@ -289,13 +289,14 @@ export function mountBoard(
       let oy = 0;
       const own = keyOf(workspaceId, c.sessionId);
       // 함께 옮길 카드 — 끈 카드가 고른 카드면 고른 카드 모두, 아니면 그 한 장.
+      // 지금 판에서 고른다. 키는 잘라 읽지 않는다 — 원격 워크스페이스 id에는 '/'가 있다.
       const group = (): Array<CardRef & { hidden: boolean }> => {
-        const keys = selected.has(own) ? [...selected] : [own];
-        return keys.flatMap((k) => {
-          const [w, sid] = k.split('/');
-          const now = currentCard(w, sid);
-          return now ? [{ workspaceId: w, sessionId: sid, hidden: now.hidden }] : [];
-        });
+        const keys = selected.has(own) ? selected : new Set([own]);
+        return windows.flatMap(({ workspaceId: w, cards }) =>
+          cards
+            .filter((x) => keys.has(keyOf(w, x.sessionId)))
+            .map((x) => ({ workspaceId: w, sessionId: x.sessionId, hidden: x.hidden })),
+        );
       };
       const hitAt = (x: number, y: number): Element | null => {
         if (ghost) ghost.style.display = 'none';
