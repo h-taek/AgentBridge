@@ -20,12 +20,6 @@ importers:
 
   apps/desktop:
     dependencies:
-      '@ergane/assets':
-        specifier: workspace:*
-        version: link:../../packages/assets
-      '@ergane/ui':
-        specifier: workspace:*
-        version: link:../../packages/ui
       '@codemirror/commands':
         specifier: ^6.11.2
         version: 6.11.2
@@ -47,6 +41,12 @@ importers:
       '@codemirror/view':
         specifier: ^6.44.3
         version: 6.44.3
+      '@ergane/assets':
+        specifier: workspace:*
+        version: link:../../packages/assets
+      '@ergane/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
       '@lezer/highlight':
         specifier: ^1.2.5
         version: 1.2.5
@@ -60,17 +60,17 @@ importers:
         specifier: ^2.9.0
         version: 2.9.0
       '@xterm/addon-fit':
-        specifier: 0.12.0-beta.220
-        version: 0.12.0-beta.220(@xterm/xterm@6.1.0-beta.220)
+        specifier: 0.12.0-beta.336
+        version: 0.12.0-beta.336(@xterm/xterm@6.1.0-beta.340)
       '@xterm/addon-unicode11':
-        specifier: 0.10.0-beta.220
-        version: 0.10.0-beta.220(@xterm/xterm@6.1.0-beta.220)
+        specifier: 0.10.0-beta.334
+        version: 0.10.0-beta.334(@xterm/xterm@6.1.0-beta.340)
       '@xterm/addon-webgl':
-        specifier: 0.20.0-beta.219
-        version: 0.20.0-beta.219(@xterm/xterm@6.1.0-beta.220)
+        specifier: 0.20.0-beta.333
+        version: 0.20.0-beta.333(@xterm/xterm@6.1.0-beta.340)
       '@xterm/xterm':
-        specifier: 6.1.0-beta.220
-        version: 6.1.0-beta.220
+        specifier: 6.1.0-beta.340
+        version: 6.1.0-beta.340
       dompurify:
         specifier: ^3.5.1
         version: 3.5.1
@@ -1690,18 +1690,36 @@ packages:
     peerDependencies:
       '@xterm/xterm': ^6.1.0-beta.220
 
+  '@xterm/addon-fit@0.12.0-beta.336':
+    resolution: {integrity: sha512-GaP1onQgAR6DD7vSqg6Yv+RgPpWNweu0nAgjV2/iNCfxSK77K7McV4Z6K1g9NBl2WO5Y8LcHm4Ei9WAni44qXg==}
+    peerDependencies:
+      '@xterm/xterm': ^6.1.0-beta.340
+
   '@xterm/addon-unicode11@0.10.0-beta.220':
     resolution: {integrity: sha512-83VMUPOp7VKWsVlw+a6TrZP38VAQM7xigu0JcSj2gVO1xsYRyme9wlgKDX+lmgWrfJPSjgB0vfXpcxI4dt/Wvw==}
     peerDependencies:
       '@xterm/xterm': ^6.1.0-beta.220
+
+  '@xterm/addon-unicode11@0.10.0-beta.334':
+    resolution: {integrity: sha512-fTuRLTlQkjLWQ/csZCgC5W+W8HmfT12bg+6oiQySTyPLmfqVWd0I1I9WIYcB24YKAsY6CjfBExPz/VSwe1OTaw==}
+    peerDependencies:
+      '@xterm/xterm': ^6.1.0-beta.340
 
   '@xterm/addon-webgl@0.20.0-beta.219':
     resolution: {integrity: sha512-IaAcDDP0lhHIdYJuTFKZIMsRqlN8iR5U8lW9MiTK4mUAjettqZN2z/tkSsl4yV3GZ9/siOZofDl+GO1TK7y7ww==}
     peerDependencies:
       '@xterm/xterm': ^6.1.0-beta.220
 
+  '@xterm/addon-webgl@0.20.0-beta.333':
+    resolution: {integrity: sha512-XtI5fOB4rpnaTGMZKjpapCY9a1p/lJzRnPQK6J85WPTySEZbeVax04G3Nkd35HFtXrGC26xRMQlFQEmsE8DbeQ==}
+    peerDependencies:
+      '@xterm/xterm': ^6.1.0-beta.340
+
   '@xterm/xterm@6.1.0-beta.220':
     resolution: {integrity: sha512-rwEKE75wfwfNWeGnjl0iQRA1W50HigKoGcGMeF3o5CqDSdI9IjmwzpV9xHXqLH6CYj6s9N1g6bbKFVDou9dJ/A==}
+
+  '@xterm/xterm@6.1.0-beta.340':
+    resolution: {integrity: sha512-lZcQAUI/CRT5MktEUmmEOo+MIDSEJjuHB2FxNNyJocr9jX114w2r5NL+xgTmCUmXE3YvzC79OnXOvBkLfVs8Gw==}
 
   acorn-jsx@5.3.2:
     resolution: {integrity: sha512-rq9s+JNhf0IChjtDXxllJ7g41oZk5SlXtp0LHwyA5cejwn7vKmKp4pPri6YEePv2PU65sAsegbXtIinmDFDXgQ==}
@@ -5091,15 +5109,29 @@ snapshots:
     dependencies:
       '@xterm/xterm': 6.1.0-beta.220
 
+  '@xterm/addon-fit@0.12.0-beta.336(@xterm/xterm@6.1.0-beta.340)':
+    dependencies:
+      '@xterm/xterm': 6.1.0-beta.340
+
   '@xterm/addon-unicode11@0.10.0-beta.220(@xterm/xterm@6.1.0-beta.220)':
     dependencies:
       '@xterm/xterm': 6.1.0-beta.220
+
+  '@xterm/addon-unicode11@0.10.0-beta.334(@xterm/xterm@6.1.0-beta.340)':
+    dependencies:
+      '@xterm/xterm': 6.1.0-beta.340
 
   '@xterm/addon-webgl@0.20.0-beta.219(@xterm/xterm@6.1.0-beta.220)':
     dependencies:
       '@xterm/xterm': 6.1.0-beta.220
 
+  '@xterm/addon-webgl@0.20.0-beta.333(@xterm/xterm@6.1.0-beta.340)':
+    dependencies:
+      '@xterm/xterm': 6.1.0-beta.340
+
   '@xterm/xterm@6.1.0-beta.220': {}
+
+  '@xterm/xterm@6.1.0-beta.340': {}
 
   acorn-jsx@5.3.2(acorn@8.16.0):
     dependencies:
