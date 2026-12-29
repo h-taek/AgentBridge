@@ -12,15 +12,20 @@ import {
   keymap,
   lineNumbers,
 } from '@codemirror/view';
-import { tags } from '@lezer/highlight';
+import { Tag, tags } from '@lezer/highlight';
 
 /** 바깥 내용을 넣은 거래. 사용자 수정이 아니므로 자동 저장을 걸지 않는다. */
 export const external = Annotation.define<boolean>();
 
 const MONO = 'var(--mono-font)';
 
+// CSV·TSV 열 색(Rainbow CSV처럼 열 번호를 돌려 쓴다). 위 Dark Modern 색 가운데 여섯 개를 고르고, 이웃한 열이 겹치지 않게 순서를 맞춘다.
+const COLUMN_COLORS = ['#569cd6', '#ce9178', '#c586c0', '#b5cea8', '#dcdcaa', '#d16969'];
+const COLUMN_TAGS = COLUMN_COLORS.map(() => Tag.define());
+
 // 목업 10 .eb .k/.ty/.fn/.va/.cm/.st/.nu 색(VS Code Dark Modern). 목업에 없는 갈래는 Dark Modern 토큰 색을 따른다.
 const darkModern = HighlightStyle.define([
+  ...COLUMN_TAGS.map((tag, i) => ({ tag, color: COLUMN_COLORS[i] })),
   { tag: [tags.keyword, tags.modifier, tags.operatorKeyword, tags.definitionKeyword, tags.moduleKeyword, tags.self, tags.null, tags.bool, tags.atom], color: '#569cd6' },
   { tag: tags.controlKeyword, color: '#c586c0' },
   { tag: [tags.typeName, tags.className, tags.namespace, tags.standard(tags.typeName)], color: '#4ec9b0' },
@@ -129,18 +134,64 @@ const ignoreLanguage = StreamLanguage.define<null>({
   },
 });
 
+// CSV·TSV: 구분자로 열을 나누고 열마다 색을 준다. 따옴표(quotes) 칸 안의 구분자와 줄바꿈은 같은 열이고, 여러 줄에 걸친 칸도 줄을 넘어 열 번호를 이어 간다.
+type DelimitedState = { col: number; start: boolean; quoted: boolean };
+
+function delimitedLanguage(delim: string, quotes: boolean) {
+  return StreamLanguage.define<DelimitedState>({
+    name: quotes ? 'csv' : 'tsv',
+    tokenTable: Object.fromEntries(COLUMN_TAGS.map((tag, i) => [`col${i}`, tag])),
+    startState: () => ({ col: 0, start: true, quoted: false }),
+    copyState: (s) => ({ ...s }),
+    token(stream, state) {
+      if (stream.sol() && !state.quoted) {
+        state.col = 0;
+        state.start = true;
+      }
+      if (!state.quoted && stream.eat(delim)) {
+        state.col++;
+        state.start = true;
+        return null;
+      }
+      const color = `col${state.col % COLUMN_COLORS.length}`;
+      if (state.quoted || (quotes && state.start && stream.eat('"'))) {
+        state.start = false;
+        state.quoted = true;
+        // 닫는 따옴표까지 읽는다. 두 번 겹친 따옴표("")는 글자다.
+        while (!stream.eol()) {
+          if (stream.next() === '"') {
+            if (stream.eat('"')) continue;
+            state.quoted = false;
+            break;
+          }
+        }
+        return color;
+      }
+      state.start = false;
+      stream.eatWhile((c) => c !== delim);
+      return color;
+    },
+  });
+}
+
+const CSV_LANGUAGE = new LanguageSupport(delimitedLanguage(',', true));
+const TSV_LANGUAGE = new LanguageSupport(delimitedLanguage('\t', false));
+
 // 확장자로는 못 고르는 파일 이름을 VS Code가 붙이는 언어로 잇는다(이름은 language-data의 언어 이름).
 const NAME_LANGUAGES: [RegExp, string][] = [
   [/^\.(editorconfig|npmrc|yarnrc|gitattributes|gitconfig|gitmodules)$|^\.env(\..+)?$|\.(conf|cfg)$/, 'Properties files'],
   [/^\.(zshrc|zshenv|zprofile|bashrc|bash_profile|profile)$/, 'Shell'],
   [/^Cargo\.lock$/, 'TOML'],
-  [/\.(jsonc|code-workspace)$|^\.(prettierrc|eslintrc|babelrc|swcrc)$/, 'JSON'],
+  [/\.(jsonc|jsonl|ndjson|code-workspace)$|^\.(prettierrc|eslintrc|babelrc|swcrc)$/, 'JSON'],
+  [/\.plist$/, 'XML'],
 ];
 
 /** 파일 이름으로 언어를 고른다. 모르는 확장자면 null. */
 export function loadLanguage(path: string): Promise<LanguageSupport | null> {
   const name = path.slice(path.lastIndexOf('/') + 1);
   if (/^\.[\w.-]*ignore$/.test(name)) return Promise.resolve(new LanguageSupport(ignoreLanguage));
+  if (/\.csv$/.test(name)) return Promise.resolve(CSV_LANGUAGE);
+  if (/\.tsv$/.test(name)) return Promise.resolve(TSV_LANGUAGE);
   const alias = NAME_LANGUAGES.find(([re]) => re.test(name))?.[1];
   const desc = alias ? LanguageDescription.matchLanguageName(languages, alias, false) : LanguageDescription.matchFilename(languages, name);
   return desc ? desc.load().catch(() => null) : Promise.resolve(null);
