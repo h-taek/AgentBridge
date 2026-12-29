@@ -13,6 +13,7 @@ import {
   lineNumbers,
 } from '@codemirror/view';
 import { Tag, tags } from '@lezer/highlight';
+import { findPanel } from './FindPanel';
 
 /** 바깥 내용을 넣은 거래. 사용자 수정이 아니므로 자동 저장을 걸지 않는다. */
 export const external = Annotation.define<boolean>();
@@ -74,23 +75,31 @@ const theme = EditorView.theme(
     '.cm-activeLineGutter': { backgroundColor: 'rgba(31,31,31,.96)', color: 'var(--fg)' },
     '.cm-searchMatch': { backgroundColor: 'rgba(234,92,0,.33)' },
     '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: 'rgba(81,92,106,.8)' },
+    // 아래 창(줄 이동, ⌘⌥G). 찾기 창의 모양은 FindPanel.tsx · find.css다.
     '.cm-panels': { backgroundColor: '#202020', color: 'var(--fg)' },
-    '.cm-panels.cm-panels-top': { borderBottom: '1px solid #2b2b2b' },
-    '.cm-panel.cm-search': { padding: '6px 8px 6px 14px', fontSize: '12.5px' },
-    '.cm-panel.cm-search input, .cm-panel.cm-search button': { fontSize: '12.5px' },
     '.cm-textfield': { backgroundColor: '#313131', border: '1px solid #3c3c3c', borderRadius: '4px', color: 'var(--fg)' },
     '.cm-textfield:focus': { outline: '1px solid rgba(255,255,255,.55)', outlineOffset: '-1px' },
     '.cm-button': { backgroundImage: 'none', backgroundColor: 'transparent', border: '1px solid #3c3c3c', borderRadius: '4px', color: 'var(--fg)' },
     '.cm-button:hover': { backgroundColor: 'rgba(255,255,255,.06)' },
-    '.cm-panel.cm-search label': { color: '#9d9d9d' },
   },
   { dark: true },
 );
+
+// 찾기 창의 자리. 편집기는 글 위 오른쪽에 띄운다(가린 줄은 결과로 갈 때 CodeMirror가 그 아래로 스크롤한다).
+const floatingFind = EditorView.theme({
+  '.cm-panels.cm-panels-top': { position: 'absolute', top: '8px', left: 'auto', right: '14px', maxWidth: 'calc(100% - 28px)', backgroundColor: 'transparent' },
+});
+
+// 노트북 셀은 낮아서 띄우면 다른 셀을 덮는다. 셀 안 위쪽 오른쪽에 자리를 차지한다.
+const inlineFind = EditorView.theme({
+  '.cm-panels.cm-panels-top': { display: 'flex', justifyContent: 'flex-end', padding: '0 8px 6px', backgroundColor: 'transparent' },
+});
 
 /** 편집기·비교 화면이 함께 쓰는 모양. */
 export function look(): Extension {
   return [
     theme,
+    floatingFind,
     syntaxHighlighting(darkModern),
     lineNumbers(),
     highlightActiveLine(),
@@ -102,7 +111,7 @@ export function look(): Extension {
 
 /** 노트북 셀 편집기의 생김새: 줄 번호 · 현재 줄 칠하기 없이 글자색과 선택만(VS Code 노트북 셀). */
 export function cellLook(): Extension {
-  return [theme, syntaxHighlighting(darkModern), drawSelection()];
+  return [theme, inlineFind, syntaxHighlighting(darkModern), drawSelection()];
 }
 
 /** 고치는 편집기(⌘S는 바깥에서 준다). */
@@ -110,7 +119,7 @@ export function editing(onSave: () => void): Extension {
   return [
     history(),
     highlightSelectionMatches(),
-    search({ top: true }),
+    search({ top: true, createPanel: findPanel }),
     keymap.of([
       { key: 'Mod-s', run: () => (onSave(), true), preventDefault: true },
       ...searchKeymap,

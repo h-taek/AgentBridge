@@ -13,5 +13,17 @@
   "showPreview": "Show preview",
   "openAnyway": "Open anyway",
   "zoomWhole": "Whole image",
-  "zoomPick": "Select zoom level"
+  "zoomPick": "Select zoom level",
+  "find.find": "Find",
+  "find.replace": "Replace",
+  "find.matchCase": "Match Case",
+  "find.wholeWord": "Match Whole Word",
+  "find.regexp": "Use Regular Expression",
+  "find.previous": "Previous Match",
+  "find.next": "Next Match",
+  "find.close": "Close",
+  "find.toggleReplace": "Toggle Replace",
+  "find.replaceAll": "Replace All",
+  "find.count": "{0} of {1}",
+  "find.none": "No results"
 }
