@@ -991,5 +991,588 @@ describe('chatPanel', () => {
       assert.equal(doc.split('<script nonce=').length - 1, 6); // xterm·fit·webgl·unicode11·터미널 입력 규칙 + 본문
       assert.equal(doc.includes('alert(1)</script>'), false);
     });
+
+    it('뒤로 열려 컨테이너가 0×0일 때는 2×1로 알리지 않고, 크기가 잡히면 지연 없이 실제 크기를 알린다', () => {
+      const doc = html('Sub');
+      const m = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(doc);
+      assert.ok(m);
+
+      const posted: Array<Record<string, unknown>> = [];
+      let resizeCb: (() => void) | undefined;
+      let timerScheduled = false;
+      const box = { clientWidth: 0, clientHeight: 0 };
+      const makeEl = (): Record<string, unknown> => ({
+        classList: { add: () => undefined, remove: () => undefined, toggle: () => undefined, contains: () => false },
+        dataset: {},
+        addEventListener: () => undefined,
+        focus: () => undefined,
+        closest: () => null,
+        querySelector: () => ({ textContent: '' }),
+        innerHTML: '',
+        value: '',
+      });
+      const container = { ...makeEl(), get clientWidth() { return box.clientWidth; }, get clientHeight() { return box.clientHeight; } };
+      let termSize = { cols: 80, rows: 24, fontSize: 13 };
+
+      class FakeTerminal {
+        options = { theme: {}, fontSize: 13 };
+        unicode = { activeVersion: '6' };
+        get cols() { return termSize.cols; }
+        get rows() { return termSize.rows; }
+        loadAddon() {}
+        open() {}
+        focus() {}
+        reset() {}
+        write(_d: unknown, cb?: () => void) { cb?.(); }
+        resize(cols: number, rows: number) { termSize = { cols, rows, fontSize: this.options.fontSize }; }
+      }
+      // 실제 @xterm/addon-fit은 0×0 컨테이너에서 Math.max(2, …)·Math.max(1, …)로 2×1을 돌려준다.
+      class FakeFitAddon {
+        proposeDimensions() {
+          return {
+            cols: Math.max(2, Math.floor(container.clientWidth / 8)),
+            rows: Math.max(1, Math.floor(container.clientHeight / 16)),
+          };
+        }
+      }
+      class FakeRO {
+        private readonly cb: () => void;
+        constructor(cb: () => void) {
+          this.cb = cb;
+        }
+        observe(el: unknown) { if (el === container) resizeCb = this.cb; }
+        disconnect() {}
+      }
+      const erganeTerminal = {
+        attachInputRules: () => undefined,
+        ownsPty: (pty: { cols: number; rows: number } | null, told: { cols: number; rows: number } | null) =>
+          !!pty && !!told && pty.cols === told.cols && pty.rows === told.rows,
+        layoutToPty: (
+          term: FakeTerminal,
+          fit: { proposeDimensions(): { cols: number; rows: number } | undefined },
+          base: number,
+          pty: { cols: number; rows: number } | null,
+          owned: boolean,
+        ) => {
+          term.options.fontSize = base;
+          const d = fit.proposeDimensions();
+          const win = d && d.cols > 0 && d.rows > 0 ? d : null;
+          if (!pty || owned) {
+            if (win) term.resize(win.cols, win.rows);
+            return win;
+          }
+          term.resize(pty.cols, pty.rows);
+          return win;
+        },
+        partsOf: () => [],
+        sendInParts: () => Promise.resolve(''),
+      };
+
+      const fn = new Function(
+        'acquireVsCodeApi',
+        'window',
+        'document',
+        'getComputedStyle',
+        'MutationObserver',
+        'ResizeObserver',
+        'Terminal',
+        'Unicode11Addon',
+        'FitAddon',
+        'WebglAddon',
+        'ErganeTerminal',
+        'setTimeout',
+        'clearTimeout',
+        m[1],
+      );
+      fn(
+        () => ({ postMessage: (msg: Record<string, unknown>) => posted.push(msg), setState: () => undefined }),
+        { addEventListener: () => undefined },
+        {
+          body: makeEl(),
+          activeElement: null,
+          getElementById: (id: string) => (id === 'terminal-container' ? container : makeEl()),
+          addEventListener: () => undefined,
+        },
+        () => ({ getPropertyValue: () => '' }),
+        class { observe() {} },
+        FakeRO,
+        FakeTerminal,
+        { Unicode11Addon: class {} },
+        { FitAddon: FakeFitAddon },
+        { WebglAddon: class { onContextLoss() {} dispose() {} } },
+        erganeTerminal,
+        () => { timerScheduled = true; return 1; },
+        () => undefined,
+      );
+
+      assert.deepEqual(posted, [{ type: 'ready', cols: 0, rows: 0, measured: false }]);
+      assert.deepEqual({ cols: termSize.cols, rows: termSize.rows }, { cols: 80, rows: 24 });
+
+      box.clientWidth = 880;
+      box.clientHeight = 640;
+      assert.ok(resizeCb, 'ResizeObserver가 컨테이너를 감시해야 한다');
+      resizeCb();
+      assert.equal(timerScheduled, false, '처음 보일 때는 200ms 디바운스 없이 즉시 알려야 한다');
+      assert.deepEqual(posted[1], { type: 'fit', cols: 110, rows: 40 });
+    });
+  });
+
+  describe('탭 자리 잡기와 잠금·해제(spec/02 2.8절)', () => {
+    interface SimTab {
+      label: string;
+      input: unknown;
+      isActive: boolean;
+      group: SimGroup;
+    }
+    interface SimGroup {
+      viewColumn: number;
+      isActive: boolean;
+      activeTab: SimTab | undefined;
+      tabs: SimTab[];
+      locked: boolean;
+    }
+    interface SimPanel {
+      title: string;
+      viewColumn: number;
+      active: boolean;
+      visible: boolean;
+      iconPath?: unknown;
+      reveals: Array<{ column: number | undefined; preserveFocus: boolean }>;
+      webview: {
+        html: string;
+        options: unknown;
+        cspSource: string;
+        asWebviewUri: (u: unknown) => unknown;
+        postMessage: (m: unknown) => Promise<boolean>;
+        onDidReceiveMessage: (h: (m: Record<string, unknown>) => void) => { dispose(): void };
+      };
+      onDidDispose: (h: () => void) => { dispose(): void };
+      onDidChangeViewState: (h: (e: { webviewPanel: SimPanel }) => void) => { dispose(): void };
+      reveal(column?: number, preserveFocus?: boolean): void;
+      dispose(): void;
+      sendFromWebview(m: Record<string, unknown>): void;
+      tab: SimTab;
+    }
+
+    function setupHost() {
+      const win = vscode.window as unknown as Record<string, unknown>;
+      const saved = {
+        tabGroups: win.tabGroups,
+        createWebviewPanel: win.createWebviewPanel,
+        registerWebviewPanelSerializer: win.registerWebviewPanelSerializer,
+        showWarningMessage: win.showWarningMessage,
+        showTextDocument: win.showTextDocument,
+        executeCommand: vscode.commands.executeCommand,
+      };
+      const tabListeners = new Set<(e: { opened: SimTab[]; closed: SimTab[]; changed: SimTab[] }) => void>();
+      const groupListeners = new Set<() => void>();
+      const groups: SimGroup[] = [];
+      const createdPanels: SimPanel[] = [];
+      const commandLog: Array<{ cmd: string; args: unknown[]; activeCol: number | undefined }> = [];
+      let failNewGroup = false;
+      let warningAnswer: 'close' | 'cancel' = 'close';
+      let onWarningShown: (() => void) | undefined;
+
+      const renumber = () => {
+        groups.forEach((g, i) => {
+          g.viewColumn = i + 1;
+        });
+      };
+      const activeGroup = (): SimGroup => groups.find((g) => g.isActive) ?? groups[0];
+      const setActiveGroup = (target: SimGroup) => {
+        for (const g of groups) g.isActive = g === target;
+        syncPanels();
+      };
+      const selectTab = (group: SimGroup, tab: SimTab | undefined) => {
+        group.activeTab = tab;
+        for (const t of group.tabs) t.isActive = t === tab;
+        syncPanels();
+      };
+      const addGroup = (afterIndex: number): SimGroup => {
+        const g: SimGroup = { viewColumn: 0, isActive: false, activeTab: undefined, tabs: [], locked: false };
+        groups.splice(afterIndex + 1, 0, g);
+        renumber();
+        return g;
+      };
+      const addFileTab = (col: number, name: string, makeActive = true): SimTab => {
+        const g = groups.find((x) => x.viewColumn === col)!;
+        const t: SimTab = { label: name, input: new vscode.TabInputText(vscode.Uri.file(`/${name}`)), isActive: false, group: g };
+        g.tabs.push(t);
+        if (makeActive) selectTab(g, t);
+        return t;
+      };
+
+      const panelMeta = new Map<
+        SimPanel,
+        {
+          onMsg: Array<(m: Record<string, unknown>) => void>;
+          onDispose: Array<() => void>;
+          onView: Array<(e: { webviewPanel: SimPanel }) => void>;
+          disposed: boolean;
+        }
+      >();
+
+      function syncPanels() {
+        for (const [p, meta] of panelMeta) {
+          if (meta.disposed) continue;
+          const g = p.tab.group;
+          const col = g.viewColumn;
+          const visible = g.activeTab === p.tab;
+          const active = g.isActive && visible;
+          const changed = p.viewColumn !== col || p.visible !== visible || p.active !== active;
+          p.viewColumn = col;
+          p.visible = visible;
+          p.active = active;
+          if (changed) for (const h of meta.onView) h({ webviewPanel: p });
+        }
+      }
+
+      addGroup(-1);
+      groups[0].isActive = true;
+
+      win.registerWebviewPanelSerializer = () => ({ dispose: () => undefined });
+      win.showWarningMessage = (_msg: unknown, _opts: unknown, closeItem: unknown, cancelItem: unknown) =>
+        new Promise((resolve) => {
+          onWarningShown?.();
+          setImmediate(() => resolve(warningAnswer === 'close' ? closeItem : cancelItem));
+        });
+      win.tabGroups = {
+        get all() { return groups; },
+        get activeTabGroup() { return activeGroup(); },
+        onDidChangeTabs: (h: (e: { opened: SimTab[]; closed: SimTab[]; changed: SimTab[] }) => void) => {
+          tabListeners.add(h);
+          return { dispose: () => tabListeners.delete(h) };
+        },
+        onDidChangeTabGroups: (h: () => void) => {
+          groupListeners.add(h);
+          return { dispose: () => groupListeners.delete(h) };
+        },
+      };
+
+      win.showTextDocument = async (uri: vscode.Uri, options: { viewColumn: number }) => {
+        const g = groups.find((x) => x.viewColumn === options.viewColumn)!;
+        selectTab(g, g.tabs.find((t) => (t.input as { uri?: vscode.Uri }).uri?.toString() === uri.toString()));
+      };
+
+      win.createWebviewPanel = (
+        viewType: string,
+        title: string,
+        showOptions: { viewColumn: number; preserveFocus?: boolean },
+      ): SimPanel => {
+        const g = groups.find((x) => x.viewColumn === showOptions.viewColumn) ?? activeGroup();
+        const tab: SimTab = {
+          label: title,
+          input: new vscode.TabInputWebview(`mainThreadWebview-${viewType}`),
+          isActive: false,
+          group: g,
+        };
+        g.tabs.push(tab);
+        if (!showOptions.preserveFocus) setActiveGroup(g);
+
+        const meta = {
+          onMsg: [] as Array<(m: Record<string, unknown>) => void>,
+          onDispose: [] as Array<() => void>,
+          onView: [] as Array<(e: { webviewPanel: SimPanel }) => void>,
+          disposed: false,
+        };
+        // 실제 VS Code처럼 onDidDispose가 지난 패널의 속성은 읽으면 예외를 던진다.
+        let dead = false;
+        const props = { viewColumn: g.viewColumn, active: false, visible: false };
+        const alive = <K extends keyof typeof props>(key: K): (typeof props)[K] => {
+          if (dead) throw new Error('Webview is disposed');
+          return props[key];
+        };
+        const panel: SimPanel = {
+          title,
+          get viewColumn() { return alive('viewColumn'); },
+          set viewColumn(v: number) { props.viewColumn = v; },
+          get active() { return alive('active'); },
+          set active(v: boolean) { props.active = v; },
+          get visible() { return alive('visible'); },
+          set visible(v: boolean) { props.visible = v; },
+          reveals: [],
+          tab,
+          webview: {
+            html: '',
+            options: {},
+            cspSource: 'vscode-webview://sim',
+            asWebviewUri: (u) => u,
+            postMessage: () => Promise.resolve(true),
+            onDidReceiveMessage: (h) => {
+              meta.onMsg.push(h);
+              return { dispose: () => undefined };
+            },
+          },
+          onDidDispose: (h) => {
+            meta.onDispose.push(h);
+            return { dispose: () => undefined };
+          },
+          onDidChangeViewState: (h) => {
+            meta.onView.push(h);
+            return { dispose: () => undefined };
+          },
+          reveal(col?: number, preserveFocus = false) {
+            this.reveals.push({ column: col, preserveFocus });
+            const target = (col !== undefined ? groups.find((x) => x.viewColumn === col) : tab.group) ?? tab.group;
+            if (!preserveFocus) setActiveGroup(target);
+            selectTab(target, tab);
+          },
+          dispose() {
+            if (meta.disposed) return;
+            meta.disposed = true;
+            const grp = tab.group;
+            const idx = grp.tabs.indexOf(tab);
+            if (idx >= 0) grp.tabs.splice(idx, 1);
+            if (grp.activeTab === tab) {
+              selectTab(grp, grp.tabs[grp.tabs.length - 1]);
+            }
+            if (grp.tabs.length === 0 && groups.length > 1) {
+              const gi = groups.indexOf(grp);
+              groups.splice(gi, 1);
+              renumber();
+              if (!groups.some((x) => x.isActive)) setActiveGroup(groups[Math.max(0, gi - 1)]);
+              for (const h of groupListeners) h();
+            }
+            for (const h of tabListeners) h({ opened: [], closed: [tab], changed: [] });
+            // Antigravity IDE에서는 tabGroups 닫힘 알림이 onDidDispose보다 먼저, 별도 태스크로 온다.
+            setTimeout(() => {
+              dead = true;
+              for (const h of meta.onDispose) h();
+            }, 5);
+          },
+          sendFromWebview(m) {
+            for (const h of meta.onMsg) h(m);
+          },
+        };
+        panelMeta.set(panel, meta);
+        // VS Code는 preserveFocus=true여도 createWebviewPanel로 만든 탭을 그 칸의 앞 탭으로 올린다.
+        selectTab(g, tab);
+        createdPanels.push(panel);
+        for (const h of tabListeners) h({ opened: [tab], closed: [], changed: [] });
+        return panel;
+      };
+
+      const focusIndex: Record<string, number> = {
+        'workbench.action.focusFirstEditorGroup': 0,
+        'workbench.action.focusSecondEditorGroup': 1,
+        'workbench.action.focusThirdEditorGroup': 2,
+      };
+      const cmds = vscode.commands as unknown as {
+        executeCommand: (cmd: string, ...args: unknown[]) => Promise<unknown>;
+      };
+      cmds.executeCommand = async (cmd: string, ...args: unknown[]) => {
+        commandLog.push({ cmd, args, activeCol: activeGroup()?.viewColumn });
+        if (cmd === 'workbench.action.newGroupRight' || cmd === 'workbench.action.newGroupBelow') {
+          if (failNewGroup) throw new Error('newGroup failed');
+          const curIdx = groups.indexOf(activeGroup());
+          const g = addGroup(curIdx);
+          setActiveGroup(g);
+          for (const h of groupListeners) h();
+          return undefined;
+        }
+        if (cmd === 'workbench.action.lockEditorGroup') {
+          activeGroup().locked = true;
+          return undefined;
+        }
+        if (cmd === 'workbench.action.unlockEditorGroup') {
+          const uri = args[0] as { toString(): string } | undefined;
+          if (!uri) {
+            activeGroup().locked = false;
+          } else {
+            const target = groups.find((g) =>
+              g.tabs.some((t) => t.input instanceof vscode.TabInputText && t.input.uri.toString() === uri.toString()),
+            );
+            if (target) target.locked = false;
+          }
+          return undefined;
+        }
+        if (cmd in focusIndex && groups[focusIndex[cmd]]) {
+          setActiveGroup(groups[focusIndex[cmd]]);
+          return undefined;
+        }
+        if (cmd === 'vscode.getEditorLayout') {
+          return { orientation: 0, groups: groups.map(() => ({ size: 1 / groups.length })) };
+        }
+        return undefined;
+      };
+
+      const core = fakeCore();
+      core.replies['session.list'] = () => [];
+      core.replies['session.open'] = () => snap(1);
+      core.replies['session.create'] = () => ({ sessionId: 'created-1', snapshot: { seq: 0, dataBase64: '' } });
+      core.replies['session.closePlan'] = () => ({ working: false, otherViewers: 0 });
+      const subs: Array<{ dispose(): void }> = [];
+      registerSessionTabs(
+        { subscriptions: subs, extensionUri: vscode.Uri.file('/ext') } as unknown as vscode.ExtensionContext,
+        core.api,
+      );
+
+      const cleanup = async () => {
+        core.replies['session.closePlan'] = () => ({ working: false, otherViewers: 0 });
+        for (const p of [...createdPanels]) p.dispose();
+        await sleep(20);
+        for (const s of subs) s.dispose();
+        win.tabGroups = saved.tabGroups;
+        win.createWebviewPanel = saved.createWebviewPanel;
+        win.registerWebviewPanelSerializer = saved.registerWebviewPanelSerializer;
+        win.showWarningMessage = saved.showWarningMessage;
+        win.showTextDocument = saved.showTextDocument;
+        (vscode.commands as unknown as { executeCommand: unknown }).executeCommand = saved.executeCommand;
+        const cfg = (vscode as unknown as { configValues?: Record<string, unknown> }).configValues;
+        if (cfg) delete cfg['workbench.editor.openSideBySideDirection'];
+      };
+
+      return {
+        core,
+        groups,
+        createdPanels,
+        commandLog,
+        addFileTab,
+        setActiveGroup,
+        setFailNewGroup: (v: boolean) => { failNewGroup = v; },
+        setWarningAnswer: (v: 'close' | 'cancel', onShown?: () => void) => {
+          warningAnswer = v;
+          onWarningShown = onShown;
+        },
+        cleanup,
+      };
+    }
+
+    it('파일 칸을 보던 중 서브 탭 여럿이 동시에 열려도 오른쪽 새 칸 하나에 모이고, 새 칸만 잠근 뒤 보던 칸으로 포커스를 돌린다', async () => {
+      const h = setupHost();
+      try {
+        h.addFileTab(1, 'a.ts');
+        const [first, second] = await Promise.all([
+          ChatPanel.open({ sessionId: 's1', harness: 'claude', title: 'Sub1', preserveFocus: true }),
+          ChatPanel.open({ sessionId: 's2', harness: 'codex', title: 'Sub2', preserveFocus: true }),
+        ]);
+        assert.ok(first && second);
+
+        assert.equal(h.groups.length, 2, '새 칸은 오른쪽에 하나만 생겨야 한다');
+        assert.equal(h.groups[0].locked, false, '보던 파일 칸은 잠기면 안 된다');
+        assert.equal(h.groups[1].locked, true, '새로 만든 세션 칸만 잠겨야 한다');
+        assert.equal(h.groups[0].isActive, true, '활성 칸이 원래 보던 1번 칸으로 돌아와야 한다');
+        assert.deepEqual(
+          h.groups[1].tabs.map((t) => t.label),
+          ['Sub1', 'Sub2'],
+        );
+        assert.equal(
+          h.commandLog.filter((c) => c.cmd === 'workbench.action.lockEditorGroup').length,
+          1,
+          '칸을 시작할 때 한 번만 잠가야 한다',
+        );
+
+        // 사용자가 잠금을 푼 뒤 같은 칸에 탭이 더 열려도 다시 잠그지 않는다
+        h.groups[1].locked = false;
+        await ChatPanel.open({ sessionId: 's3', harness: 'agy', title: 'Sub3', preserveFocus: false });
+        assert.equal(h.groups[1].locked, false);
+        assert.equal(h.commandLog.filter((c) => c.cmd === 'workbench.action.lockEditorGroup').length, 1);
+      } finally {
+        await h.cleanup();
+      }
+    });
+
+    it('새 칸 만들기가 실패하면 초점 칸에 열고 잠그지 않는다', async () => {
+      const h = setupHost();
+      try {
+        h.addFileTab(1, 'a.ts');
+        h.setFailNewGroup(true);
+        const opened = await ChatPanel.open({ sessionId: 's1', harness: 'claude', title: 'Main', preserveFocus: false });
+        assert.ok(opened);
+        assert.equal(h.groups.length, 1);
+        assert.equal(h.groups[0].locked, false);
+        assert.deepEqual(
+          h.groups[0].tabs.map((t) => t.label),
+          ['a.ts', 'Main'],
+        );
+      } finally {
+        await h.cleanup();
+      }
+    });
+
+    it('서브 탭은 보던 Ergane 탭 뒤에 열리며 포커스를 유지하고, 가려진 동안에도 보던 탭 크기로 바로 붙는다', async () => {
+      const h = setupHost();
+      try {
+        // 빈 칸 하나에서 메인 세션을 시작하면 그 칸을 잠그고, 웹뷰가 크기와 포커스를 알린다
+        const main = await ChatPanel.open({ sessionId: 'm1', harness: 'claude', title: 'Main', preserveFocus: false });
+        assert.ok(main);
+        assert.equal(h.groups[0].locked, true);
+        const mainPanel = h.createdPanels[0];
+        mainPanel.sendFromWebview({ type: 'ready', cols: 112, rows: 38, measured: true });
+        mainPanel.sendFromWebview({ type: 'focus', focused: true });
+        await flush();
+
+        // 웹뷰 포커스를 쥔 메인 탭 위로 서브 탭이 열리면 메인 탭을 preserveFocus=false로 다시 앞으로 돌려 포커스를 지킨다
+        const sub1 = await ChatPanel.open({ sessionId: 'sub1', harness: 'codex', title: 'Sub1', preserveFocus: true });
+        assert.ok(sub1);
+        assert.equal(h.groups[0].activeTab?.label, 'Main');
+        assert.deepEqual(mainPanel.reveals.at(-1), { column: undefined, preserveFocus: false });
+
+        // 서브 탭의 웹뷰가 아직 ready를 보내지 않았어도 같은 칸의 크기(112×38)로 이미 core에 붙어 있어야 한다(0 크기 방지)
+        const sub1Open = h.core.sent('session.open').find((c) => c.params.sessionId === 'sub1');
+        assert.deepEqual(sub1Open?.params, { sessionId: 'sub1', cols: 112, rows: 38 });
+
+        // 다른 칸(파일 칸)에 포커스가 있을 때 서브 탭이 열리면 메인 탭을 앞으로 돌리되 포커스는 뺏지 않는다(preserveFocus=true)
+        mainPanel.sendFromWebview({ type: 'focus', focused: false });
+        await vscode.commands.executeCommand('workbench.action.newGroupRight');
+        h.addFileTab(2, 'b.ts');
+        assert.equal(h.groups[1].isActive, true);
+
+        await ChatPanel.open({ sessionId: 'sub2', harness: 'agy', title: 'Sub2', preserveFocus: true });
+        assert.equal(h.groups[0].activeTab?.label, 'Main');
+        assert.equal(h.groups[1].isActive, true, '파일 칸 포커스를 뺏으면 안 된다');
+        assert.deepEqual(mainPanel.reveals.at(-1), { column: undefined, preserveFocus: true });
+
+        // 세션 칸에서 파일을 보고 있었으면 서브 탭이 열려도 그 파일이 앞에 남는다
+        h.addFileTab(1, 'c.ts');
+        await ChatPanel.open({ sessionId: 'sub3', harness: 'claude', title: 'Sub3', preserveFocus: true });
+        assert.equal(h.groups[0].activeTab?.label, 'c.ts');
+        assert.equal(h.groups[1].isActive, true);
+      } finally {
+        await h.cleanup();
+      }
+    });
+
+    it('닫기 확인 중 취소하면 잠금을 유지하고, 닫기로 확정되어 파일 탭만 남으면 그 파일 URI로 잠금을 푼다', async () => {
+      const h = setupHost();
+      try {
+        h.addFileTab(1, 'a.ts');
+        await ChatPanel.open({ sessionId: 's1', harness: 'claude', title: 'Work', preserveFocus: false });
+        const chatPanel = h.createdPanels[0];
+        chatPanel.sendFromWebview({ type: 'ready', cols: 100, rows: 30, measured: true });
+        await flush();
+
+        // 잠긴 2번 칸에 사용자가 파일 b.ts를 함께 두었다
+        h.addFileTab(2, 'b.ts', false);
+        assert.equal(h.groups[1].locked, true);
+        h.core.replies['session.closePlan'] = () => ({ working: true, otherViewers: 0 });
+
+        // 1) 닫기 확인 창에서 취소를 고르면 onDidChangeTabs가 지나가도 잠금이 풀리면 안 된다
+        let lockedWhileModalOpen = false;
+        h.setWarningAnswer('cancel', () => {
+          lockedWhileModalOpen = h.groups[1].locked;
+        });
+        chatPanel.dispose();
+        await sleep(20);
+
+        assert.equal(lockedWhileModalOpen, true);
+        assert.equal(h.groups[1].locked, true, '닫기를 취소했는데 잠금이 풀리면 안 된다');
+        assert.equal(h.commandLog.filter((c) => c.cmd === 'workbench.action.unlockEditorGroup').length, 0);
+
+        // 2) 되살아난 탭을 다시 닫고 닫기를 확정하면 남은 b.ts의 URI로 2번 칸의 잠금을 푼다
+        const restoredPanel = h.createdPanels[1];
+        assert.ok(restoredPanel);
+        h.setWarningAnswer('close');
+        restoredPanel.dispose();
+        await sleep(20);
+
+        assert.equal(h.groups[1].locked, false);
+        const unlocks = h.commandLog.filter((c) => c.cmd === 'workbench.action.unlockEditorGroup');
+        assert.equal(unlocks.length, 1);
+        assert.equal((unlocks[0].args[0] as { toString(): string }).toString(), 'file:///b.ts');
+      } finally {
+        await h.cleanup();
+      }
+    });
   });
 });

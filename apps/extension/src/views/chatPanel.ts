@@ -25,18 +25,15 @@ import { CoreRequestError, type Disposable } from '../core/coreClient';
 import { assetRootUri } from '../core/assetRoot';
 import { syncIsolatedTrees } from '../core/scmView';
 import { cliDisplayName } from '../shared/types';
-import { createGroupLocker, type GroupLocker } from './groupLock';
 import { timeAgo as relativeTimeAgo, relativeTimeLabels } from './sessionsViewModel';
 import { closeNeedsPlan, decideClose } from './closeConfirm';
 import {
   locate,
-  pickTile,
-  gridColumns,
+  pickGroup,
   planRestore,
+  planUnlock,
   sameSpot,
   type GroupSnapshot,
-  type Grid,
-  type PaneMeasure,
   type Place,
 } from './panelPlace';
 
@@ -722,32 +719,54 @@ interface OpenOptions {
   createIn?: string;
 }
 
+/** 웹뷰가 가려진 채 뜰 때 기본 터미널 크기. 같은 칸에 잰 탭이 있으면 그 크기를 먼저 쓴다. */
+const DEFAULT_FIT: Size = { cols: 120, rows: 30 };
+
+function isChatTab(tab: vscode.Tab): boolean {
+  return tab.input instanceof vscode.TabInputWebview && tab.input.viewType.includes('ergane.chat');
+}
+
+function fileTabUri(tab: vscode.Tab): vscode.Uri | undefined {
+  const { input } = tab;
+  if (
+    input instanceof vscode.TabInputText ||
+    input instanceof vscode.TabInputCustom ||
+    input instanceof vscode.TabInputNotebook
+  ) {
+    return input.uri;
+  }
+  if (input instanceof vscode.TabInputTextDiff || input instanceof vscode.TabInputNotebookDiff) {
+    return input.modified;
+  }
+  return undefined;
+}
+
 export class ChatPanel implements TabView {
   private panel: vscode.WebviewPanel;
-  private readonly groupLocker: GroupLocker;
-  // 이 패널이 새 칸을 만들며 생겼는가 — 그룹 자동 잠금은 이때만 한다.
-  // (기존 칸에 합류하거나 IDE 재시작으로 복원되는 패널은 잠금에 손대지 않는다.)
-  private readonly shouldLock: boolean;
   // 탭이 지금 열려 있는가. 닫기 확인을 기다리는 동안은 닫혀 있다 — 그 사이 패널을 건드리면 안 된다.
   private panelOpen = true;
   // 닫히기 직전 자리. 닫기를 취소하면 여기로 되살린다(spec/02 2.2절).
   private place: Place | undefined;
-  // 웹뷰가 키보드 포커스를 쥐고 있는가. 서브 칸을 끼운 뒤 포커스를 돌려줄 탭을 고른다.
+  // 마지막으로 알려진 칸 번호. 패널이 닫힌 뒤 잠금 해제 판정에 쓴다.
+  private lastColumn: number | undefined;
+  // 기존 탭 뒤로 열려 아직 앞으로 나온 적이 없는가.
+  private openedBehind: boolean;
+  // 웹뷰가 키보드 포커스를 쥐고 있는가. 새 칸을 만들거나 뒤로 열 때 포커스를 돌려줄 탭을 고른다.
   private webviewFocused = false;
+  // 키보드 포커스를 가지고 열었는가. 있던 칸에 합류하면 웹뷰가 서기 전에 준 포커스가 사라져, 선 뒤에 한 번 다시 준다.
+  private focusOnReady = false;
   private disposed = false;
 
   private constructor(
     panel: vscode.WebviewPanel,
     readonly tab: SessionTab,
-    shouldLock: boolean,
     private readonly createIn: string | undefined,
+    openedBehind: boolean,
   ) {
     this.panel = panel;
-    this.shouldLock = shouldLock;
-    this.groupLocker = createGroupLocker({
-      executeCommand: (cmd) => vscode.commands.executeCommand(cmd),
-      warn: (msg) => output.warn(msg),
-    });
+    this.lastColumn = panel.viewColumn;
+    this.openedBehind = openedBehind;
+    if (!openedBehind) this.markFront();
     panels.add(this);
     this.wirePanel();
     ChatPanel.track(this);
@@ -757,10 +776,17 @@ export class ChatPanel implements TabView {
 
   static async open(opts: OpenOptions): Promise<ChatPanel | undefined> {
     if (!env) return undefined;
-    const tab = new SessionTab(env.hub, { sessionId: opts.sessionId, harness: opts.harness, title: opts.title });
-    env.hub.add(tab);
-    const { panel, startedInNewColumn } = await ChatPanel.openWebview(env.assets, opts.title, opts.preserveFocus);
-    return new ChatPanel(panel, tab, startedInNewColumn, opts.createIn);
+    const { hub, assets } = env;
+    return ChatPanel.enqueuePlace(async () => {
+      const tab = new SessionTab(hub, { sessionId: opts.sessionId, harness: opts.harness, title: opts.title });
+      hub.add(tab);
+      const placed = await ChatPanel.placeWebview(assets, opts.title, opts.preserveFocus);
+      // 뒤로 열린 탭은 웹뷰가 크기를 재지 못한다. 같은 칸의 탭이 잰 크기를 먼저 쓴다.
+      if (placed.openedBehind) tab.fit = ChatPanel.fitInColumn(placed.column);
+      const chat = new ChatPanel(placed.panel, tab, opts.createIn, placed.openedBehind);
+      chat.focusOnReady = !opts.preserveFocus;
+      return chat;
+    });
   }
 
   // 창을 다시 열 때 VS Code가 되살린 패널. 그룹 잠금은 VS Code가 레이아웃으로 되돌리므로 손대지 않는다.
@@ -768,36 +794,32 @@ export class ChatPanel implements TabView {
     if (!env) return undefined;
     const tab = new SessionTab(env.hub, state);
     env.hub.add(tab);
-    return new ChatPanel(panel, tab, false, undefined);
+    return new ChatPanel(panel, tab, undefined, !panel.visible);
   }
 
-  // ─── 칸 고르기(spec/02 2.8절) ───
+  // ─── 칸 고르기와 잠금·해제(spec/02 2.8절) ───
   //
-  // 메인·서브를 가리지 않는 바둑판 규칙(pickTile)이다. 여러 탭이 한꺼번에 열려도 하나씩 차례로 자리를
-  // 잡는다 — 앞 탭이 칸을 만들고 크기를 알린 뒤에 다음 탭이 화면을 본다. 칸을 끼우는 명령은 활성 칸
-  // 기준이라 이웃 칸에 잠깐 포커스를 줬다가 되돌린다.
-  //
-  // startedInNewColumn은 빈 칸을 채웠을 때만 참이다 — 그때는 패널이 처음 활성이 될 때 잠근다. 끼운
-  // 칸은 여기서 바로 잠근다(끼운 직후 그 칸이 활성이다). 겹쳐 여는 칸은 잠그지 않는다.
+  // 메인·서브를 가리지 않고 Ergane 탭이 있는 칸에 모으며, 없으면 빈 칸 하나를 쓰거나 오른쪽(설정이 down이면 아래)에
+  // 새 칸을 만들어 잠근다. 여러 탭이 한꺼번에 열려도 하나씩 차례로 자리를 잡는다.
   private static placeQueue: Promise<unknown> = Promise.resolve();
+  private static reassertedFront: { column: number; chat: ChatPanel } | undefined;
 
-  private static openWebview(
-    assets: vscode.Uri,
-    title: string,
-    preserveFocus: boolean,
-  ): Promise<{ panel: vscode.WebviewPanel; startedInNewColumn: boolean }> {
-    const run = ChatPanel.placeQueue.then(() => ChatPanel.placeWebview(assets, title, preserveFocus));
-    // 다음 탭은 이 탭이 크기를 알릴 때까지(최대 1.5초) 기다린다. 실패해도 줄은 이어진다.
-    ChatPanel.placeQueue = run.then((r) => ChatPanel.waitMeasured(r.panel)).catch(() => undefined);
+  private static enqueuePlace<T>(fn: () => Promise<T>): Promise<T> {
+    const run = ChatPanel.placeQueue.then(fn);
+    ChatPanel.placeQueue = run.then(noop, noop);
     return run;
   }
 
-  private static async waitMeasured(panel: vscode.WebviewPanel): Promise<void> {
-    const until = Date.now() + 1500;
-    while (Date.now() < until) {
-      const chat = [...ChatPanel.tracked].find((c) => c.panel === panel);
-      if (chat?.tab.fit !== undefined) return;
-      await new Promise((r) => setTimeout(r, 50));
+  private static sideDirection(): 'right' | 'down' {
+    const dir = vscode.workspace.getConfiguration('workbench.editor').get<string>('openSideBySideDirection');
+    return dir === 'down' ? 'down' : 'right';
+  }
+
+  private static async lockActiveGroup(): Promise<void> {
+    try {
+      await vscode.commands.executeCommand('workbench.action.lockEditorGroup');
+    } catch (err) {
+      output.warn(`에디터 그룹 잠금 실패 (무시하고 계속): ${String(err)}`);
     }
   }
 
@@ -805,45 +827,86 @@ export class ChatPanel implements TabView {
     assets: vscode.Uri,
     title: string,
     preserveFocus: boolean,
-  ): Promise<{ panel: vscode.WebviewPanel; startedInNewColumn: boolean }> {
-    let pick = pickTile(await ChatPanel.currentGrid(), ChatPanel.measure());
-    // 칸을 끼우는 명령은 활성 칸 기준이라 이웃 칸이 활성이 아니면 포커스를 줘야 한다. 그 포커스와
-    // 새 칸 명령이 가져간 포커스를 끝에 되돌린다. 키보드를 쥔 세션 탭이 있었으면 칸이 아니라 그 탭에
-    // 돌려준다 — 칸 포커스 명령은 칸만 활성으로 만들고 웹뷰 안까지 포커스를 넣지 않는다.
+  ): Promise<{ panel: vscode.WebviewPanel; column: number; openedBehind: boolean }> {
+    let pick = pickGroup(ChatPanel.snapshotForPick(), ChatPanel.sideDirection());
     const focused = preserveFocus ? ChatPanel.focusedChat() : undefined;
-    let refocus: number | undefined;
-    if (pick.kind === 'split') {
-      const prev = vscode.window.tabGroups.activeTabGroup.viewColumn;
-      const moved = prev !== pick.neighbor;
+    const prevActiveColumn = vscode.window.tabGroups.activeTabGroup?.viewColumn;
+
+    if (pick.kind === 'new') {
       try {
-        if (moved) await vscode.commands.executeCommand(FOCUS_GROUP[pick.neighbor - 1]);
         await vscode.commands.executeCommand(
-          pick.direction === 'right' ? 'workbench.action.newGroupRight' : 'workbench.action.newGroupBelow',
+          pick.direction === 'down' ? 'workbench.action.newGroupBelow' : 'workbench.action.newGroupRight',
         );
-        // 끼운 칸은 만든 직후 활성이다. 탭을 열기 전에 잠가야 그 사이 활성 칸이 바뀌어도 이 칸에 걸린다.
-        await vscode.commands.executeCommand('workbench.action.lockEditorGroup');
-        // 칸 크기를 고르게 맞춘다. 다음 판정이 '전체 = 한 칸 × 칸 수'로 어림한다.
-        await vscode.commands.executeCommand('workbench.action.evenEditorWidths');
-        // 새 칸이 이웃 + 1번에 끼므로 그 뒤 칸은 번호가 하나씩 밀린다.
-        if (preserveFocus && moved) refocus = prev > pick.neighbor ? prev + 1 : prev;
       } catch (err) {
-        output.warn(`칸 만들기 실패, 이웃 칸에 연다: ${String(err)}`);
-        pick = { kind: 'join', column: pick.neighbor, empty: false };
-        if (preserveFocus && moved) refocus = prev;
+        // 새 칸을 만들지 못하면 초점 칸에 열고 잠그지 않는다(spec/02 2.8절).
+        output.warn(`칸 만들기 실패, 초점 칸에 연다: ${String(err)}`);
+        pick = { kind: 'join', column: prevActiveColumn ?? 1, lock: false };
       }
     }
-    const column = pick.kind === 'join' ? pick.column : pick.neighbor + 1;
+
+    if (pick.kind === 'new') {
+      const column = vscode.window.tabGroups.activeTabGroup?.viewColumn ?? (prevActiveColumn ?? 1) + 1;
+      const panel = ChatPanel.createPanel(assets, title, column, preserveFocus);
+      // 새 칸이 활성인 지금 잠가야 서브 탭(preserveFocus)에서도 보던 칸이 아니라 새 칸에만 잠금이 걸린다.
+      await ChatPanel.lockActiveGroup();
+      if (preserveFocus) {
+        if (focused) {
+          focused.panel.reveal(undefined, false);
+          focused.webviewFocused = true;
+        } else if (prevActiveColumn !== undefined && prevActiveColumn <= FOCUS_GROUP.length) {
+          try {
+            await vscode.commands.executeCommand(FOCUS_GROUP[prevActiveColumn - 1]);
+          } catch (err) {
+            output.warn(`포커스 되돌리기 실패: ${String(err)}`);
+          }
+        }
+      }
+      return { panel, column, openedBehind: false };
+    }
+
+    const { column, lock } = pick;
+    const prevTab = preserveFocus
+      ? vscode.window.tabGroups.all.find((g) => g.viewColumn === column)?.activeTab
+      : undefined;
+    const prevChat = preserveFocus ? ChatPanel.visibleChatIn(column) : undefined;
     const panel = ChatPanel.createPanel(assets, title, column, preserveFocus);
-    if (pick.kind === 'split' && focused) {
-      focused.panel.reveal(undefined, false);
-    } else if (refocus !== undefined && refocus <= FOCUS_GROUP.length) {
-      try {
-        await vscode.commands.executeCommand(FOCUS_GROUP[refocus - 1]);
-      } catch (err) {
-        output.warn(`포커스 되돌리기 실패: ${String(err)}`);
-      }
+    // 빈 칸 하나뿐인 편집 영역에서 시작했다 — 유일한 활성 칸이므로 탭을 연 뒤 한 번 잠근다.
+    if (lock) await ChatPanel.lockActiveGroup();
+    // createWebviewPanel은 preserveFocus여도 새 탭을 그 칸의 앞으로 내보낸다. 보던 탭을 다시 앞으로 돌린다.
+    let openedBehind = false;
+    if (prevChat) {
+      const keepWebviewFocus = prevChat === focused;
+      prevChat.panel.reveal(undefined, !keepWebviewFocus);
+      if (keepWebviewFocus) prevChat.webviewFocused = true;
+      prevChat.markFront();
+      openedBehind = true;
+    } else if (prevTab) {
+      openedBehind = await ChatPanel.showFileTab(prevTab, column);
     }
-    return { panel, startedInNewColumn: pick.kind === 'join' && pick.empty };
+    return { panel, column, openedBehind };
+  }
+
+  // 파일 탭을 그 칸의 앞으로 다시 연다. 파일이 아닌 탭(설정, 다른 익스텐션의 화면 등)은 API로 다시 열 수 없다.
+  private static async showFileTab(tab: vscode.Tab, column: number): Promise<boolean> {
+    const { input } = tab;
+    const options = { viewColumn: column, preserveFocus: true, preview: tab.isPreview };
+    try {
+      if (input instanceof vscode.TabInputText) {
+        await vscode.window.showTextDocument(input.uri, options);
+      } else if (input instanceof vscode.TabInputTextDiff) {
+        await vscode.commands.executeCommand('vscode.diff', input.original, input.modified, tab.label, options);
+      } else if (input instanceof vscode.TabInputCustom) {
+        await vscode.commands.executeCommand('vscode.openWith', input.uri, input.viewType, options);
+      } else if (input instanceof vscode.TabInputNotebook) {
+        await vscode.commands.executeCommand('vscode.openWith', input.uri, input.notebookType, options);
+      } else {
+        return false;
+      }
+      return true;
+    } catch (err) {
+      output.warn(`보던 탭 되돌리기 실패: ${String(err)}`);
+      return false;
+    }
   }
 
   private static createPanel(
@@ -860,32 +923,37 @@ export class ChatPanel implements TabView {
     );
   }
 
-  // 지금 편집 영역의 바둑판. 레이아웃의 칸 수가 탭 그룹 수와 어긋나면 그룹마다 세로줄 하나로 본다.
-  private static async currentGrid(): Promise<Grid> {
-    const all = vscode.window.tabGroups.all;
-    const empty = all.filter((g) => g.tabs.length === 0 && g.viewColumn !== undefined).map((g) => g.viewColumn);
-    let columns: number[][];
-    try {
-      const layout = await vscode.commands.executeCommand<{ orientation?: number; groups?: unknown[] }>(
-        'vscode.getEditorLayout',
-      );
-      columns = gridColumns(layout as Parameters<typeof gridColumns>[0]);
-    } catch {
-      columns = [];
+  private static visibleChatIn(column: number): ChatPanel | undefined {
+    const group = vscode.window.tabGroups?.all?.find((g) => g.viewColumn === column);
+    if (group?.activeTab && !isChatTab(group.activeTab)) return undefined;
+    const front = ChatPanel.reassertedFront;
+    if (
+      front &&
+      front.column === column &&
+      front.chat.panelOpen &&
+      !front.chat.disposed &&
+      (front.chat.panel.viewColumn ?? front.chat.lastColumn) === column
+    ) {
+      return front.chat;
     }
-    if (columns.reduce((n, c) => n + c.length, 0) !== all.length) {
-      columns = all.filter((g) => g.viewColumn !== undefined).map((g) => [g.viewColumn]);
-    }
-    return { columns, empty };
+    return [...ChatPanel.tracked].find(
+      (c) =>
+        c.panelOpen &&
+        !c.disposed &&
+        !c.openedBehind &&
+        (c.panel.viewColumn ?? c.lastColumn) === column &&
+        c.panel.visible,
+    );
   }
 
-  // 편집 영역 크기를 어림할 탭 하나. 크기를 알린, 열려 있는 Ergane 탭이면 아무것이나 된다.
-  private static measure(): PaneMeasure | undefined {
+  private markFront(): void {
+    if (this.lastColumn !== undefined) ChatPanel.reassertedFront = { column: this.lastColumn, chat: this };
+  }
+
+  private static fitInColumn(column: number): Size | undefined {
     for (const c of ChatPanel.tracked) {
-      const fit = c.tab.fit;
-      if (!c.panelOpen || c.disposed || !fit) continue;
-      const column = c.panel.viewColumn;
-      if (column !== undefined) return { column, cols: fit.cols, rows: fit.rows };
+      if (!c.panelOpen || c.disposed || !c.tab.fit) continue;
+      if ((c.panel.viewColumn ?? c.lastColumn) === column) return { ...c.tab.fit };
     }
     return undefined;
   }
@@ -893,6 +961,39 @@ export class ChatPanel implements TabView {
   // 지금 키보드를 쥔 세션 탭. 웹뷰가 알린 focus·blur로 안다 — 확장 API로는 포커스 위치를 못 읽는다.
   private static focusedChat(): ChatPanel | undefined {
     return [...ChatPanel.tracked].find((c) => c.webviewFocused && c.panelOpen && !c.disposed);
+  }
+
+  // Ergane 탭이 닫힌 뒤 그 칸의 잠금을 풀지 본다(spec/02 2.8절). 고정 탭을 되살리기 전에는 풀지 않는다.
+  static onChatTabsClosed(closedChats: readonly vscode.Tab[], hub: TabHub): void {
+    const heldLabels = new Set(hub.all().filter((t) => t.held).map((t) => tabTitle(t.title)));
+    for (const t of closedChats) {
+      if (!heldLabels.has(t.label)) ChatPanel.checkUnlockLater(t.group?.viewColumn);
+    }
+  }
+
+  // 닫힘 알림(tabGroups)과 onDidDispose는 어느 쪽이 먼저 올지 정해져 있지 않다(Antigravity IDE는 닫힘 알림이 먼저다).
+  // 둘 다에서 부르고, 그 칸에 아직 닫기로 확정되지 않은 탭(onDidDispose 전, 확인 창 대기)이 있으면 풀지 않는다.
+  private static checkUnlockLater(column: number | undefined): void {
+    setTimeout(() => {
+      if (shuttingDown) return;
+      // 닫힌 패널의 viewColumn은 읽으면 예외가 난다. 확인 창을 기다리는 탭은 마지막 칸 번호를 쓴다.
+      if ([...ChatPanel.tracked].some((c) => (c.panelOpen ? c.panel.viewColumn : c.lastColumn) === column)) return;
+      void ChatPanel.maybeUnlockGroup(column);
+    }, 0);
+  }
+
+  private static async maybeUnlockGroup(closedColumn: number | undefined): Promise<void> {
+    const plan = planUnlock(ChatPanel.snapshotGroups(), closedColumn);
+    if (plan.kind === 'none') return;
+    try {
+      if (plan.kind === 'unlock-active') {
+        await vscode.commands.executeCommand('workbench.action.unlockEditorGroup');
+      } else {
+        await vscode.commands.executeCommand('workbench.action.unlockEditorGroup', plan.uri);
+      }
+    } catch (err) {
+      output.warn(`에디터 그룹 잠금 해제 실패: ${String(err)}`);
+    }
   }
 
   // 웹뷰가 읽는 로컬 리소스 — xterm 에셋(out/vendor)과 브랜드 에셋(media).
@@ -931,6 +1032,7 @@ export class ChatPanel implements TabView {
 
   private static untrack(chat: ChatPanel): void {
     ChatPanel.tracked.delete(chat);
+    if (ChatPanel.reassertedFront?.chat === chat) ChatPanel.reassertedFront = undefined;
     if (ChatPanel.tracked.size > 0 || !ChatPanel.trackTimer) return;
     clearInterval(ChatPanel.trackTimer);
     ChatPanel.trackTimer = undefined;
@@ -938,14 +1040,37 @@ export class ChatPanel implements TabView {
     ChatPanel.trackSubs = [];
   }
 
-  private static snapshotGroups(): GroupSnapshot[] {
+  private static snapshotGroups(): GroupSnapshot<vscode.Uri>[] {
+    const activeGroup = vscode.window.tabGroups.activeTabGroup;
     return vscode.window.tabGroups.all.map((g) => ({
       column: g.viewColumn,
+      active: g.isActive || g === activeGroup,
       tabs: g.tabs.map((t) => ({
         label: t.label,
-        chat: t.input instanceof vscode.TabInputWebview && t.input.viewType.includes('ergane.chat'),
+        chat: isChatTab(t),
+        active: t.isActive || g.activeTab === t,
+        fileUri: fileTabUri(t),
       })),
     }));
+  }
+
+  // 연달아 열릴 때 앞 탭의 createWebviewPanel이 tabGroups.all에 아직 반영되지 않았더라도 그 칸에 Ergane 탭이 있음을 반영한다.
+  private static snapshotForPick(): GroupSnapshot<vscode.Uri>[] {
+    const groups = ChatPanel.snapshotGroups().map((g) => ({ ...g, tabs: [...g.tabs] }));
+    for (const c of ChatPanel.tracked) {
+      if (!c.panelOpen || c.disposed) continue;
+      const col = c.panel.viewColumn ?? c.lastColumn;
+      if (col === undefined) continue;
+      let group = groups.find((g) => g.column === col);
+      if (!group) {
+        group = { column: col, active: false, tabs: [] };
+        groups.push(group);
+      }
+      if (!group.tabs.some((t) => t.chat)) {
+        group.tabs.push({ label: c.panel.title, chat: true });
+      }
+    }
+    return groups;
   }
 
   // 레이아웃을 읽는 사이 탭이 닫히거나 옮겨질 수 있다. 앞뒤 자리가 같을 때만 남긴다 — 탭을 옮기면
@@ -965,7 +1090,10 @@ export class ChatPanel implements TabView {
       if (!chat.panelOpen) continue;
       const a = locate(before, chat.panel.title);
       const b = locate(after, chat.panel.title);
-      if (a && sameSpot(a, b)) chat.place = { ...a, layout, groupCount: after.length };
+      if (a && sameSpot(a, b)) {
+        chat.place = { ...a, layout, groupCount: after.length };
+        chat.lastColumn = a.column;
+      }
     }
   }
 
@@ -981,15 +1109,21 @@ export class ChatPanel implements TabView {
     this.panel.webview.onDidReceiveMessage((msg) => {
       switch (msg.type) {
         case 'ready':
-          // 웹뷰가 섰다. 창 크기를 받고 세션을 띄우거나 붙는다. snapshot이 그 크기에 맞춰 온다.
-          this.tab.fit = { cols: msg.cols, rows: msg.rows };
+          // 웹뷰가 섰다. 가려진 탭(measured=false)은 0 크기로 덮어쓰지 않고 기존·기본 크기를 쓴다.
+          if (msg.measured !== false && msg.cols > 0 && msg.rows > 0) {
+            this.tab.fit = { cols: msg.cols, rows: msg.rows };
+          } else {
+            this.tab.fit ??= DEFAULT_FIT;
+          }
           this.tab.attachView(this);
+          if (this.focusOnReady && this.panel.active) this.panel.reveal(undefined, false);
+          this.focusOnReady = false;
           void (this.createIn && !this.tab.sessionId ? this.tab.create(this.createIn) : this.tab.open()).then(() => {
             if (this.panelOpen && this.panel.active) this.tab.focus();
           });
           break;
         case 'fit':
-          this.tab.fitChanged({ cols: msg.cols, rows: msg.rows });
+          if (msg.cols > 0 && msg.rows > 0) this.tab.fitChanged({ cols: msg.cols, rows: msg.rows });
           break;
         case 'redraw':
           void this.tab.open();
@@ -1035,8 +1169,10 @@ export class ChatPanel implements TabView {
     });
 
     this.panel.onDidChangeViewState((e) => {
-      if (this.shouldLock) this.groupLocker.onViewState(e.webviewPanel.active);
+      if (e.webviewPanel.viewColumn !== undefined) this.lastColumn = e.webviewPanel.viewColumn;
       if (e.webviewPanel.active) {
+        this.openedBehind = false;
+        this.markFront();
         this.tab.focus();
         if (this.tab.sessionId) chatPanelEvents.fire({ sessionId: this.tab.sessionId });
       }
@@ -1049,7 +1185,12 @@ export class ChatPanel implements TabView {
         if (!this.disposed) chatPanelEvents.fire({ sessionId });
       }, 50);
     }
-    if (this.shouldLock) this.groupLocker.onViewState(this.panel.active);
+    // 뒤로 열린 탭은 사용자가 고르기 전까지 웹뷰가 서지 않을 수 있다. core의 30초 붙기 시한 안에 정상 크기로 먼저 붙어 둔다.
+    if (!this.createIn && this.tab.sessionId && (this.openedBehind || !this.panel.visible)) {
+      this.tab.fit ??= DEFAULT_FIT;
+      this.tab.attachView(this);
+      void this.tab.open();
+    }
   }
 
   // ─── TabView ───
@@ -1077,7 +1218,11 @@ export class ChatPanel implements TabView {
 
   // preserveFocus를 켜면 이 탭이 자기 그룹에서 앞으로 나오되 키보드 포커스는 있던 자리에 남는다.
   reveal(preserveFocus = false): void {
-    if (this.panelOpen && !this.disposed) this.panel.reveal(undefined, preserveFocus);
+    if (this.panelOpen && !this.disposed) {
+      this.openedBehind = false;
+      this.markFront();
+      this.panel.reveal(undefined, preserveFocus);
+    }
   }
 
   // ─── 닫기(spec/02 2.2절) ───
@@ -1107,6 +1252,7 @@ export class ChatPanel implements TabView {
       this.disposed = true;
       panels.delete(this);
       ChatPanel.untrack(this);
+      ChatPanel.checkUnlockLater(this.lastColumn);
       return;
     }
     await this.reattach();
@@ -1129,11 +1275,17 @@ export class ChatPanel implements TabView {
         plan = { kind: 'fallback' };
       }
     }
-    this.panel =
-      plan.kind === 'fallback'
-        ? (await ChatPanel.openWebview(assets, this.tab.title, false)).panel
-        : ChatPanel.createPanel(assets, this.tab.title, plan.column, false);
+    if (plan.kind === 'fallback') {
+      const placed = await ChatPanel.enqueuePlace(() => ChatPanel.placeWebview(assets, this.tab.title, false));
+      this.panel = placed.panel;
+    } else {
+      this.panel = ChatPanel.createPanel(assets, this.tab.title, plan.column, false);
+    }
+    this.lastColumn = this.panel.viewColumn;
+    this.openedBehind = false;
+    this.markFront();
     this.panelOpen = true;
+    this.focusOnReady = true;
     this.wirePanel();
     try {
       // 새로 연 탭이 활성이다. 순서를 되돌리는 것도 다시 만든 그룹을 잠그는 것도 활성 기준이다.
@@ -1720,11 +1872,18 @@ export class ChatPanel implements TabView {
     // PTY 크기로 그린다(spec/03 7.3절, 규칙은 데스크톱과 같은 packages/ui/src/terminal/layout.ts). 창 크기(기본 글자
     // 크기로 들어가는 열·행)는 따로 호스트에 알린다 — core가 크기 주인을 정해 PTY 크기를 바꾸고 session.size로 알려 준다.
     // 받은 PTY 크기가 마지막으로 알린 크기(lastFit)면 이 화면이 주인이라, 창이 바뀌면 창 크기로 바로 그린다.
+    // 뒤로 열린 탭이 가려져 컨테이너가 0×0일 때 addon-fit은 2×1을 돌려주므로, 크기가 잡히기 전에는 잴 수 없음(undefined)으로 둔다.
     const BASE_FONT_SIZE = 13;
     let pty = null;
     let owned = false;
+    const safeFit = {
+      proposeDimensions() {
+        if (container.clientWidth <= 0 || container.clientHeight <= 0) return undefined;
+        return fitAddon.proposeDimensions();
+      },
+    };
     function layout() {
-      return ErganeTerminal.layoutToPty(term, fitAddon, BASE_FONT_SIZE, pty, owned);
+      return ErganeTerminal.layoutToPty(term, safeFit, BASE_FONT_SIZE, pty, owned);
     }
     function setPtySize(cols, rows) {
       pty = { cols, rows };
@@ -1734,19 +1893,31 @@ export class ChatPanel implements TabView {
 
     // 창 크기를 끄는 중에는 매 프레임 바뀐다. 그때마다 알리면 PTY 크기가 연달아 바뀌어 하니스가 중간 폭마다
     // 화면을 다시 그리고 스크롤백에 깨진 조각이 쌓인다. 그리기는 바로 하고 알림은 마지막 한 번만 한다.
+    // 가려진 탭이 처음 보일 때(lastFit === null)는 끄는 중이 아니므로 지연 없이 바로 알린다.
     const FIT_NOTIFY_DEBOUNCE_MS = 200;
     let fitTimer = null;
     let lastFit = null;
-    window.addEventListener('resize', () => {
+    function onResize() {
       const fit = layout();
+      if (!fit) return;
       if (fitTimer) clearTimeout(fitTimer);
-      fitTimer = setTimeout(() => {
-        fitTimer = null;
-        if (!fit || (lastFit && lastFit.cols === fit.cols && lastFit.rows === fit.rows)) return;
+      if (!lastFit) {
         lastFit = fit;
         vscode.postMessage({ type: 'fit', cols: fit.cols, rows: fit.rows });
+        return;
+      }
+      fitTimer = setTimeout(() => {
+        fitTimer = null;
+        const next = layout();
+        if (!next || (lastFit && lastFit.cols === next.cols && lastFit.rows === next.rows)) return;
+        lastFit = next;
+        vscode.postMessage({ type: 'fit', cols: next.cols, rows: next.rows });
       }, FIT_NOTIFY_DEBOUNCE_MS);
-    });
+    }
+    window.addEventListener('resize', onResize);
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(onResize).observe(container);
+    }
 
     // Shift+Drag-and-drop file attach — document-level capture phase로 IDE 핸들러보다 먼저 가로채야 작동.
     // VSCode webview는 sandboxed iframe이라 container-level listener는 IDE가 흡수함.
@@ -2097,8 +2268,12 @@ export class ChatPanel implements TabView {
       }
     });
 
-    lastFit = layout() || { cols: 120, rows: 30 };
-    vscode.postMessage({ type: 'ready', cols: lastFit.cols, rows: lastFit.rows });
+    lastFit = layout();
+    vscode.postMessage(
+      lastFit
+        ? { type: 'ready', cols: lastFit.cols, rows: lastFit.rows, measured: true }
+        : { type: 'ready', cols: 0, rows: 0, measured: false },
+    );
   </script>
 </body>
 </html>`;
@@ -2243,6 +2418,8 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
     }),
     vscode.window.tabGroups.onDidChangeTabs((e) => {
       if (e.closed.length > 0 && hub.all().some((t) => t.held)) void reopenHeld();
+      const closedChats = e.closed.filter(isChatTab);
+      if (closedChats.length > 0) ChatPanel.onChatTabsClosed(closedChats, hub);
     }),
 
     vscode.commands.registerCommand('ergane.newSession', async () => {
