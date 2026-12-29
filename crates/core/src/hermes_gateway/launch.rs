@@ -22,10 +22,14 @@ const TRIES: usize = 3;
 /// 켜지 못한 이유로 보일 출력의 마지막 줄 수.
 const REPORT_LINES: usize = 15;
 
-/// 사용자가 지금 쓰는 프로필의 Hermes 홈.
-pub async fn home(exe: &Path, env: &ShellEnv) -> Result<PathBuf, CoreError> {
+/// `profile`의 Hermes 홈. 없으면 사용자가 지금 쓰는 프로필이다. 없는 프로필은 Hermes가 알린 글로 거절한다.
+pub async fn home(exe: &Path, env: &ShellEnv, profile: Option<&str>) -> Result<PathBuf, CoreError> {
     let mut command = Command::new(exe);
-    command.env_clear().envs(env).args(["config", "path"]);
+    command.env_clear().envs(env);
+    if let Some(profile) = profile {
+        command.args(["--profile", profile]);
+    }
+    command.args(["config", "path"]);
     let out = proc::capture(&mut command, COMMAND_LIMIT).await?;
     let file = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
     match file.parent() {
@@ -37,8 +41,16 @@ pub async fn home(exe: &Path, env: &ShellEnv) -> Result<PathBuf, CoreError> {
     }
 }
 
-/// 떠 있으면 붙고, 없으면 켠 뒤 붙는다. `env`에는 세션 신원 변수가 없어야 한다(gateway는 모든 대화가 함께 쓴다). `log`는
-/// 켠 gateway의 출력을 적을 파일이다.
+/// 이름 붙인 프로필의 홈이면 기본 프로필의 홈.
+pub(super) fn default_of(home: &Path) -> Option<&Path> {
+    home.parent()
+        .filter(|dir| dir.ends_with("profiles"))
+        .and_then(Path::parent)
+}
+
+/// 떠 있으면 붙고, 없으면 켠 뒤 붙는다. 이름 붙인 프로필은 자기 gateway를 먼저 켜 보고, 안 되면 기본 프로필의 gateway를
+/// 켠다(Hermes는 따로 도는 설정의 프로필에만 자기 gateway를 켜 준다). `env`에는 세션 신원 변수가 없어야 한다(gateway는
+/// 모든 대화가 함께 쓴다). `log`는 켠 gateway의 출력을 적을 파일이다.
 pub async fn ensure(
     home: &Path,
     exe: &Path,
@@ -69,7 +81,8 @@ pub async fn ensure(
                     if tries > 0 {
                         tokio::time::sleep(RETRY_WAIT).await;
                     }
-                    child = Some(start(home, exe, env, log)?);
+                    let host = default_of(home).filter(|_| tries > 0).unwrap_or(home);
+                    child = Some(start(host, exe, env, log)?);
                     tries += 1;
                 }
             }
@@ -86,7 +99,7 @@ pub(crate) fn home_env(home: &Path) -> (&'static str, String) {
 /// 이 홈의 프로필을 고르는 인자. 정해 주지 않으면 `HERMES_HOME`이 있어도 사용자가 마지막에 고른 프로필로 돈다. 이름 붙인
 /// 프로필은 홈만으로 정해진다.
 pub(crate) fn profile_args(home: &Path) -> Vec<String> {
-    if home.parent().is_some_and(|dir| dir.ends_with("profiles")) {
+    if default_of(home).is_some() {
         return vec![];
     }
     vec!["--profile".into(), "default".into()]

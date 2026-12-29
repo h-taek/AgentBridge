@@ -55,6 +55,8 @@ pub struct NewChat<'a> {
     /// 프로바이더와 모델.
     pub model: Option<(&'a str, &'a str)>,
     pub reasoning: Option<&'a str>,
+    /// 도구·스킬·승인처럼 사용자 인자로 정한 생성 값.
+    pub options: &'a serde_json::Map<String, Value>,
 }
 
 /// gateway에 붙은 연결 하나.
@@ -123,11 +125,7 @@ pub async fn reload_plugins(home: &Path) -> Result<(), CoreError> {
 /// 이 홈을 맡은 gateway를 찾는다. 이름 붙인 프로필은 기본 프로필의 gateway가 대신 맡을 수 있고, 그때 이 홈에는 소켓이
 /// 없다.
 async fn find(home: &Path) -> Result<Found, CoreError> {
-    let shared = home
-        .parent()
-        .filter(|dir| dir.ends_with("profiles"))
-        .and_then(Path::parent);
-    for control_home in [Some(home), shared].into_iter().flatten() {
+    for control_home in [Some(home), launch::default_of(home)].into_iter().flatten() {
         let Some(socket) = control_socket(control_home) else {
             continue;
         };
@@ -289,6 +287,9 @@ impl Gateway {
         }
         if let Some(reasoning) = chat.reasoning {
             params["reasoning"] = json!(reasoning);
+        }
+        for (key, value) in chat.options {
+            params[key] = value.clone();
         }
         let made = self.call("session.create", params).await?;
         made["stored_session_id"]

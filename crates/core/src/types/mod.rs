@@ -126,6 +126,10 @@ pub struct SessionMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub hermes_home: Option<String>,
+    /// 이 세션에만 주는 실행 인자(`--args`). 다시 열 때 붙인다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub launch_args: Option<Vec<String>>,
     pub created_at: String,
     pub closed_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

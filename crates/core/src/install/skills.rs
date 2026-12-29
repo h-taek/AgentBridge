@@ -146,10 +146,20 @@ pub fn install_skills(
     harness: Harness,
     coordinator: bool,
 ) -> Result<PathBuf, CoreError> {
+    install_skills_in(home, &skill_root_dir(home, harness), coordinator)?;
+    Ok(skill_file_path(home, harness, SKILL_DIR_NAME))
+}
+
+/// `install_skills`를 스킬 루트 `root`에 한다. Hermes는 프로필마다 루트가 다르다.
+pub(super) fn install_skills_in(
+    home: &HomeEnv,
+    root: &Path,
+    coordinator: bool,
+) -> Result<(), CoreError> {
     let cli_path = home.installed_exe();
 
     for dir_name in SKILL_INSTALL_ORDER {
-        let dir = skill_root_dir(home, harness).join(dir_name);
+        let dir = root.join(dir_name);
         if dir_name == COORDINATOR_SKILL_DIR_NAME && !coordinator {
             remove_our_skill(home, &dir, dir_name);
             continue;
@@ -163,8 +173,8 @@ pub fn install_skills(
         remove_our_references(&dir, &keep);
     }
 
-    let _ = remove_legacy_skill(&skill_root_dir(home, harness));
-    Ok(skill_file_path(home, harness, SKILL_DIR_NAME))
+    let _ = remove_legacy_skill(root);
+    Ok(())
 }
 
 /// 하니스마다 `ergane-cli` 스킬 설치 상태를 읽는다(`install.status`·`status`용).

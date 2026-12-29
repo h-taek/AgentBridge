@@ -352,14 +352,21 @@ pub async fn prepare_for_session(core: &Core, harness: Harness, workspace_cwd: O
 }
 
 /// `prepare_for_session`의 hermes판. 설정은 `hermes` 명령으로 바꾸므로 실행 파일과 환경이 필요하다. 플러그인이나 설정이
-/// 바뀌어 떠 있는 gateway가 다시 읽어야 하면 참이다.
-pub async fn prepare_hermes(core: &Core, hermes: &Path, exe: &Path, env: &ShellEnv) -> bool {
+/// 바뀌어 떠 있는 gateway가 다시 읽어야 하면 참이다. `current`면 그 홈을 지금 쓰는 홈으로 적고, 아니면 설치한 홈
+/// 목록에만 더한다.
+pub async fn prepare_hermes(
+    core: &Core,
+    hermes: &Path,
+    exe: &Path,
+    env: &ShellEnv,
+    current: bool,
+) -> bool {
     let st = state::state_for(core);
     let _guard = st.install_lock.lock().await;
     track(
         core,
         Harness::Hermes,
-        install_hermes(core, hermes, exe, env),
+        install_hermes(core, hermes, exe, env, current),
     )
     .await
 }
@@ -369,13 +376,14 @@ async fn install_hermes(
     hermes: &Path,
     exe: &Path,
     env: &ShellEnv,
+    current: bool,
 ) -> Result<Installed, CoreError> {
     let (home, dir) = (core.home().clone(), hermes.to_path_buf());
     let coordinator = core.settings().experimental_coordinator;
     let (wrote, skill_error) = blocking(move || {
-        hermes::remember_home(&home, &dir)?;
-        let wrote = install_hooks(&home, Harness::Hermes)?.hooks_changed;
-        let skill_error = install_skills(&home, Harness::Hermes, coordinator).err();
+        hermes::remember_home(&home, &dir, current)?;
+        let wrote = hermes::write_plugin(&home, &dir)?;
+        let skill_error = skills::install_skills_in(&home, &dir.join("skills"), coordinator).err();
         Ok((wrote, skill_error.map(|e| e.message)))
     })
     .await?;
@@ -435,8 +443,9 @@ async fn repair_hermes(core: &Core) -> Result<(), CoreError> {
             .with_text("cli.not-found", [("harness", "hermes".to_owned())])
     })?;
     let env = env_probe::shell_env().await;
-    let hermes = crate::hermes_gateway::home(&exe, &env).await?;
-    let done = install_hermes(core, &hermes, &exe, &env).await?;
+    let profile = crate::adapter::hermes::settings_profile(core);
+    let hermes = crate::hermes_gateway::home(&exe, &env, profile.as_deref()).await?;
+    let done = install_hermes(core, &hermes, &exe, &env, true).await?;
     if done.reload {
         crate::hermes_gateway::reload_plugins(&hermes).await?;
     }

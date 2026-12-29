@@ -191,6 +191,7 @@ async fn create(
                 title: Some(name),
                 model: model.map(|m| (m.provider.as_str(), m.id.as_str())),
                 reasoning: model.and_then(|m| m.variant.as_deref()),
+                options: &Default::default(),
             };
             gateway.create(&chat).await
         }

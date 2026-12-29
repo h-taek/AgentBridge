@@ -311,6 +311,8 @@ pub struct NewSession {
     pub parent_session_id: Option<String>,
     pub agent_name: Option<String>,
     pub agent_role: Option<AgentRole>,
+    /// 이 세션에만 주는 실행 인자(`--args`).
+    pub launch_args: Vec<String>,
     /// PTY 크기. 없으면 구현이 정한다(부른 세션의 크기 등).
     pub size: Option<(u16, u16)>,
     /// 이 세션을 탭으로 열 화면(`session.openTab`을 받고 '붙을 화면'으로 잡힌다, spec/03 7.3절).

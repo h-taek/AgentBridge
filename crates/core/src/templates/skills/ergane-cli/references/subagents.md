@@ -30,8 +30,9 @@ single piece of work is not orchestration.
     agent start --title "..." --prompt "..." [--harness claude,codex,agy,opencode,hermes]
 <!-- if coordinator -->
                 [--isolate] [--orchestrator] [--model <name> [--effort <level>]]
+                [--args "..."]
 <!-- if not coordinator -->
-                [--isolate] [--model <name> [--effort <level>]]
+                [--isolate] [--model <name> [--effort <level>]] [--args "..."]
 <!-- end -->
     agent list                    the subs you started, and their state
     agent check [--wait] [--for <seconds>]
@@ -96,6 +97,16 @@ when the user names one, and only a value the table lists for that model
 harnesses, pair each value with its harness
 (`--model claude=claude-opus-5-5,codex=gpt-6.2-sol`). Without `--model` the
 sub runs on its harness's own settings.
+
+`--args "..."` adds launch arguments of the harness to this one sub — a Hermes
+profile (`--args "-p <profile>"`), an extra folder (`--args "--add-dir <path>"`).
+The value is one string: quotes work as in a shell and nothing is expanded. The
+arguments go after the user's launch-argument setting, replace the same option
+there, and stay with the sub when it is reopened. A call that uses `--args`
+takes one harness. What Ergane sets itself (model, effort, which conversation
+opens) is refused. `session new` takes `--args` the same way. A claude sub given
+`--add-dir` with a folder not yet trusted in Claude Code stops each time it
+opens, before doing any work, until a person answers in its tab.
 
 `--isolate` gives the sub its own git worktree, branched from the last commit of
 your working folder, so several subs can edit files

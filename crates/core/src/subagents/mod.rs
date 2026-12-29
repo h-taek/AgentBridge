@@ -810,14 +810,23 @@ where
     Ok(out)
 }
 
-/// 실제 하니스에서 모델 목록을 받는다.
+/// 실제 하니스에서 모델 목록을 받는다. `hermes_home`이 있으면 hermes는 그 홈의 목록이다.
 fn lookup_models(
     core: &Core,
+    hermes_home: Option<PathBuf>,
 ) -> impl Fn(Harness) -> BoxFuture<'static, Result<Vec<crate::models::ListedModel>, CoreError>> {
     let core = core.clone();
     move |h| {
         let core = core.clone();
-        Box::pin(async move { crate::models::lookup(h, &core).await })
+        let home = hermes_home.clone();
+        Box::pin(async move {
+            match home {
+                Some(home) if h == Harness::Hermes => {
+                    crate::models::lookup_hermes(&core, Some(&home)).await
+                }
+                _ => crate::models::lookup(h, &core).await,
+            }
+        })
     }
 }
 
@@ -827,8 +836,22 @@ struct StartReq {
     harnesses: Vec<Harness>,
     models: BTreeMap<Harness, String>,
     efforts: BTreeMap<Harness, String>,
+    launch_args: Vec<String>,
     isolate: bool,
     role: Option<AgentRole>,
+}
+
+/// `--args`를 인자 목록으로. 하니스가 여럿이거나 금지 인자가 있으면 거절한다.
+fn session_args(raw: Option<&str>, harnesses: &[Harness]) -> Result<Vec<String>, CoreError> {
+    let (Some(raw), Some(&first)) = (raw, harnesses.first()) else {
+        return Ok(vec![]);
+    };
+    if harnesses.iter().any(|h| *h != first) {
+        return Err(CoreError::invalid(
+            "--args는 하니스를 하나만 받는다. 하니스마다 따로 부른다",
+        ));
+    }
+    crate::launch_args::parse_session_args(first, raw)
 }
 
 fn parse_start(args: &[String]) -> Result<StartReq, CoreError> {
@@ -837,7 +860,14 @@ fn parse_start(args: &[String]) -> Result<StartReq, CoreError> {
         &Shape {
             positional: 0,
             flags: &["--isolate", "--orchestrator"],
-            values: &["--title", "--prompt", "--harness", "--model", "--effort"],
+            values: &[
+                "--title",
+                "--prompt",
+                "--harness",
+                "--model",
+                "--effort",
+                "--args",
+            ],
         },
     )?;
     let prompt = a
@@ -858,12 +888,14 @@ fn parse_start(args: &[String]) -> Result<StartReq, CoreError> {
     let models = args::harness_pairs("--model", a.opt("--model"), &harnesses)?;
     let efforts = args::harness_pairs("--effort", a.opt("--effort"), &harnesses)?;
     args::check_effort_has_model(&models, &efforts)?;
+    let launch_args = session_args(a.opt("--args"), &harnesses)?;
     Ok(StartReq {
         prompt: prompt.to_owned(),
         title: title.to_owned(),
         harnesses,
         models,
         efforts,
+        launch_args,
         isolate: a.has("--isolate"),
         role: a.has("--orchestrator").then_some(AgentRole::Orchestrator),
     })
@@ -884,11 +916,16 @@ async fn agent_start(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
         }
         _ => {}
     }
+    // `--args`의 `-p`는 그 프로필이 있는지 먼저 보고, 모델도 그 프로필의 목록으로 본다(spec/02 4.9절).
+    let hermes_home = match req.harnesses.first() {
+        Some(Harness::Hermes) => crate::adapter::hermes::args_home(core, &req.launch_args).await?,
+        _ => None,
+    };
     let efforts = check_models(
         &req.harnesses,
         &req.models,
         &req.efforts,
-        lookup_models(core),
+        lookup_models(core, hermes_home),
     )
     .await?;
     let repo = workspace_path(core, &me.ws)?;
@@ -961,6 +998,7 @@ async fn agent_start(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
                     parent_session_id: Some(me.sid.clone()),
                     agent_name: Some(name.clone()),
                     agent_role: req.role,
+                    launch_args: req.launch_args.clone(),
                     size: None,
                     open_tab_hosts: viewers.clone(),
                 },
@@ -1052,7 +1090,7 @@ async fn session_new(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
         &Shape {
             positional: 0,
             flags: &[],
-            values: &["--harness"],
+            values: &["--harness", "--args"],
         },
     )?;
     let raw = a.opt("--harness");
@@ -1070,6 +1108,7 @@ async fn session_new(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
         .and_then(|s| s.model)
         .unwrap_or(Harness::Claude);
     let harness = args::harnesses(raw, &[own])?[0];
+    let launch_args = session_args(a.opt("--args"), &[harness])?;
     let cwd = workspace_path(core, &me.ws)?;
     let lifecycle = core.session_lifecycle();
     lifecycle
@@ -1089,6 +1128,7 @@ async fn session_new(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
                 parent_session_id: None,
                 agent_name: None,
                 agent_role: None,
+                launch_args,
                 size: lifecycle.size_of(&me.sid),
                 open_tab_hosts: core.viewer_lookup().viewers(&me.sid),
             },

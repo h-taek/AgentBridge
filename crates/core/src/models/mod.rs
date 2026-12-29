@@ -15,6 +15,7 @@ use crate::{
     usage,
 };
 
+pub(crate) use lookup::hermes as lookup_hermes;
 pub use lookup::{ListedModel, lookup, validate_selection};
 pub use render::render_table;
 pub use scores::{ModelScores, read_scores, set, tier_name};

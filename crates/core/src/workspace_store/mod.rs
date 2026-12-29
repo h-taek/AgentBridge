@@ -193,6 +193,7 @@ pub struct SessionInit {
     pub sub_effort: Option<String>,
     pub title: Option<String>,
     pub pending_harness_title: Option<String>,
+    pub launch_args: Vec<String>,
 }
 
 impl SessionInit {
@@ -210,6 +211,7 @@ impl SessionInit {
             sub_effort: None,
             title: None,
             pending_harness_title: None,
+            launch_args: vec![],
         }
     }
 
@@ -415,6 +417,9 @@ impl WorkspaceDoc {
         }
         if init.isolated {
             m.insert("isolated".into(), json!(true));
+        }
+        if !init.launch_args.is_empty() {
+            m.insert("launchArgs".into(), json!(init.launch_args));
         }
         let meta: SessionMeta = serde_json::from_value(Value::Object(m.clone()))
             .map_err(|e| CoreError::failed(format!("세션 줄을 만들지 못했다: {e}")))?;

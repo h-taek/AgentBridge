@@ -227,6 +227,7 @@ struct SpawnSpec {
     resume: bool,
     model_session_id: Option<String>,
     hermes_home: Option<PathBuf>,
+    launch_args: Vec<String>,
     parent: Option<String>,
     seat: Seat,
     desktop: bool,
@@ -255,6 +256,7 @@ async fn spawn_session(
         resume: s.resume,
         model_session_id: s.model_session_id.clone(),
         hermes_home: s.hermes_home.clone(),
+        launch_args: s.launch_args.clone(),
         seat: s.seat,
         desktop: s.desktop,
         model: s.model.clone(),
@@ -749,6 +751,7 @@ async fn create_in_lane(
         resume: false,
         model_session_id: conversation.clone(),
         hermes_home: None,
+        launch_args: c.init.launch_args.clone(),
         parent: c.init.parent_session_id.clone(),
         seat: Seat::of(c.init.parent_session_id.as_deref(), c.init.agent_role),
         desktop: c.desktop,
@@ -814,6 +817,7 @@ async fn resume_in_lane(
         resume: !shell,
         model_session_id: meta.model_session_id.clone(),
         hermes_home: meta.hermes_home.as_ref().map(PathBuf::from),
+        launch_args: meta.launch_args.clone().unwrap_or_default(),
         parent: meta.parent_session_id.clone(),
         seat: Seat::of(meta.parent_session_id.as_deref(), meta.agent_role),
         desktop,
@@ -1091,6 +1095,7 @@ impl SessionLifecycle for Service {
             init.isolated = req.isolated;
             init.sub_model = req.model.clone();
             init.sub_effort = req.effort.clone();
+            init.launch_args = req.launch_args.clone();
             let spec = CreateSpec {
                 ws: req.workspace_id.clone(),
                 desktop: has_desktop(&core, &req.open_tab_hosts),

@@ -30,6 +30,7 @@ pub struct Parsed {
 
 /// 인자 전체를 한 번에 읽는다. 모르는 옵션(`알 수 없는 옵션: …`), 남는 위치 인자(`알 수 없는 인자: …`), 같은 옵션 두 번
 /// (`<옵션>은 두 번 적지 않는다`), 값이 없거나 다음이 `--`로 시작하는 값 옵션(`<옵션>에 값이 없다`)을 거절한다.
+/// `--args`의 값은 하니스의 옵션이라 이 명령의 옵션 이름만 아니면 `--`로 시작해도 값이다.
 pub fn parse(args: &[String], shape: &Shape) -> Result<Parsed, CoreError> {
     let mut p = Parsed::default();
     let mut i = 0;
@@ -49,8 +50,9 @@ pub fn parse(args: &[String], shape: &Shape) -> Result<Parsed, CoreError> {
         if shape.flags.contains(&tok) {
             p.flags.push(tok.to_owned());
         } else if shape.values.contains(&tok) {
+            let own = |v: &str| shape.flags.contains(&v) || shape.values.contains(&v);
             match args.get(i) {
-                Some(v) if !v.starts_with("--") => {
+                Some(v) if !v.starts_with("--") || (tok == "--args" && !own(v)) => {
                     p.values.insert(tok.to_owned(), v.clone());
                     i += 1;
                 }

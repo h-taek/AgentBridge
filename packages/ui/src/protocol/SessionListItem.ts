@@ -31,7 +31,11 @@ priorModelSessionIds?: Array<string>,
 /**
  * hermes 대화가 있는 Hermes 홈. 프로필을 바꿔도 그 대화의 gateway에 붙는다.
  */
-hermesHome?: string, createdAt: string, closedAt: string | null, title?: string, pendingHarnessTitle?: string, kind?: SessionKind,
+hermesHome?: string,
+/**
+ * 이 세션에만 주는 실행 인자(`--args`). 다시 열 때 붙인다.
+ */
+launchArgs?: Array<string>, createdAt: string, closedAt: string | null, title?: string, pendingHarnessTitle?: string, kind?: SessionKind,
 /**
  * 셸 세션의 셸 경로.
  */

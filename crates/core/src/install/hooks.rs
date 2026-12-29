@@ -783,7 +783,7 @@ pub fn install_hooks_with_clock(
         // 설정에서 켜는 일은 `hermes config`를 불러야 해서 `prepare_hermes`가 한다.
         Harness::Hermes => Ok(HookInstallReport {
             hook_file: hook_file_path(home, harness),
-            hooks_changed: hermes::write_plugin(home)?,
+            hooks_changed: hermes::write_plugin(home, &home.hermes_dir())?,
         }),
     }
 }

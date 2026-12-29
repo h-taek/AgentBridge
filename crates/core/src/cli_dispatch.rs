@@ -34,7 +34,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "agent start",
-        "서브에이전트를 띄운다 (--title \"...\" --prompt \"...\" [--harness claude,codex,agy,opencode,hermes] [--model] [--effort] [--isolate] [--orchestrator])",
+        "서브에이전트를 띄운다 (--title \"...\" --prompt \"...\" [--harness claude,codex,agy,opencode,hermes] [--model] [--effort] [--args \"...\"] [--isolate] [--orchestrator])",
     ),
     ("agent list", "띄운 서브의 목록과 상태"),
     (
@@ -66,7 +66,10 @@ const COMMANDS: &[(&str, &str)] = &[
         "agent close --round",
         "라운드를 정리한다 (머지된 하나만 남기고 전부)",
     ),
-    ("session new [--harness h]", "새 메인 세션 탭을 연다"),
+    (
+        "session new [--harness h] [--args \"...\"]",
+        "새 메인 세션 탭을 연다",
+    ),
     ("session pin", "이 세션을 목록 맨 위에 고정한다"),
     (
         "monitor set <키>",

@@ -170,3 +170,32 @@ async fn a_refused_start_is_tried_again_and_then_explained() {
         () = ready_on_second_start => {}
     }
 }
+
+// 잡는 결함: 이름 붙인 프로필의 대화를 열 때 기본 프로필의 gateway가 꺼져 있으면 켜지 못한다(Hermes는 그 프로필의
+// gateway를 켜 주지 않는다). 기대값 출처: Hermes 0.22.4 실측(research/22).
+#[tokio::test]
+async fn a_named_profile_is_served_by_the_default_gateway() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    let work = root.join("profiles/work");
+    std::fs::create_dir_all(&work).unwrap();
+    // 이름 붙인 프로필에서 켜면 거절하고, 기본 홈에서 켜면 뜬다.
+    let exe = fake_hermes(
+        dir.path(),
+        "case $HERMES_HOME in */profiles/*) exit 1;; esac; : > \"$HERMES_HOME/started\"; exec /bin/sleep 2",
+    );
+    let log = dir.path().join("log/gateway.log");
+    let default_gateway = async {
+        while !root.join("started").exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let answer = |_: &Value| json!({ "result": {} });
+        serve(&root.join("gateway.sock"), &[&root, &work], answer).await;
+        std::future::pending::<()>().await;
+    };
+    let env = ShellEnv::default();
+    tokio::select! {
+        opened = ensure(&work, &exe, &env, &log) => assert!(opened.is_ok()),
+        () = default_gateway => {}
+    }
+}

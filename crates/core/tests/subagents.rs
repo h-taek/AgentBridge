@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::Client;
-use fake_harness::{Rig, until};
+use fake_harness::{Rig, RigOptions, until};
 use serde_json::{Value, json};
 
 /// CLI 연결로 명령 하나. `(stdout, stderr, 종료 코드)`.
@@ -969,7 +969,7 @@ async fn session_new_opens_main_tab() {
         "ergane: session new는 하니스를 하나만 받는다\n"
     );
     assert_eq!(
-        ok(&rig, &ws, &main, &["session", "new"]).await,
+        ok(&rig, &ws, &main, &["session", "new", "--args", "--search"]).await,
         "새 메인 세션을 열었다 (codex).\n"
     );
     let sessions = rig.workspace_json(&ws)["sessions"]
@@ -981,6 +981,7 @@ async fn session_new_opens_main_tab() {
         .find(|s| s["sessionId"] != main.as_str())
         .unwrap();
     assert_eq!(new["model"], "codex");
+    assert_eq!(new["launchArgs"], json!(["--search"]));
     assert!(new.get("parentSessionId").is_none() && new.get("agentName").is_none());
     let tab = host
         .next_event_named("session.openTab", Duration::from_secs(5))
@@ -1127,6 +1128,66 @@ async fn concurrent_starts_issue_distinct_names() {
 // 잡는 결함: `--effort` 없이 띄운 서브에 기본 effort(high)를 남기지 않거나, 끝난 서브 탭을 다시 열 때 남은 모델·effort를(모델
 // 없이 기본 effort만 남은 경우도) 다시 넘기지 않거나, 부모 id를 빠뜨려 메인처럼 열거나(지시문이 메인 것), worktree가 남았는데
 // 원본 폴더에서 연다. 서브 행의 괄호에 모델·effort가 빠진다.
+// 잡는 결함: `--args`가 서브에 붙지 않거나 다시 열면 사라진다. 금지 인자나 여러 하니스인데도 서브가 뜬다.
+// 기대값 출처: spec/02 2.3·4.9절.
+#[tokio::test(flavor = "multi_thread")]
+async fn session_args_reach_the_sub_and_survive_reopen() {
+    let rig = Rig::start_with(RigOptions {
+        settings: Some(json!({
+            "launchArgs.claude": ["--permission-mode", "plan", "--verbose"],
+        })),
+        ..Default::default()
+    })
+    .await;
+    let (mut host, ws) = rig.host(true).await;
+    let (main, _) = rig.create(&mut host, "claude", json!({})).await;
+    let start = ["agent", "start", "--title", "t", "--prompt", "p", "--args"];
+    let with = |rest: &[&'static str]| [&start[..], rest].concat();
+    assert_eq!(
+        refused(&rig, &ws, &main, &with(&["--model x"])).await,
+        "ergane: claude의 --args에 넣을 수 없는 인자다: --model x. Ergane가 정하는 값이라 받지 않는다. \
+         모델과 effort는 agent start의 --model · --effort로 정한다.\n"
+    );
+    assert_eq!(
+        refused(
+            &rig,
+            &ws,
+            &main,
+            &with(&["--verbose", "--harness", "claude,codex"])
+        )
+        .await,
+        "ergane: --args는 하니스를 하나만 받는다. 하니스마다 따로 부른다\n"
+    );
+    assert!(subs(&rig, &ws).is_empty());
+
+    ok(
+        &rig,
+        &ws,
+        &main,
+        &with(&["--permission-mode auto --add-dir '/a b'"]),
+    )
+    .await;
+    let added = [
+        "--verbose",
+        "--permission-mode",
+        "auto",
+        "--add-dir",
+        "/a b",
+    ];
+    let args = rig.pty.last_plan().args;
+    assert_eq!(args[..5], added, "{args:?}");
+    let sid = sub_id(&rig, &ws, "golden-gate");
+    ok(&rig, &ws, &main, &["agent", "stop", "golden-gate"]).await;
+    host.request(
+        "session.open",
+        json!({ "sessionId": sid, "cols": 80, "rows": 24 }),
+    )
+    .await
+    .unwrap();
+    let args = rig.pty.last_plan().args;
+    assert_eq!(args[..5], added, "{args:?}");
+}
+
 // 기대값 출처: spec/02 4.9절 '모델과 effort'(subEffort, 다시 열 때, 서브 행 괄호), spec/03 7.2절 인자 표.
 #[tokio::test(flavor = "multi_thread")]
 async fn reopened_sub_keeps_model_parent_and_tree() {

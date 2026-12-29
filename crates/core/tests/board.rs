@@ -93,6 +93,7 @@ async fn board_selects_orders_and_hides_cards() {
                 parent_session_id: Some(main.clone()),
                 agent_name: None,
                 agent_role: None,
+                launch_args: vec![],
                 size: None,
                 open_tab_hosts: vec![],
             },

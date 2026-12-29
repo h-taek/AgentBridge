@@ -100,7 +100,7 @@ Each line is the part after the run command.
                                   its tab open — only when the
                                   `ergane-coordinator` skill says so
 <!-- end -->
-    session new [--harness claude|codex|agy|opencode|hermes]
+    session new [--harness claude|codex|agy|opencode|hermes] [--args "..."]
                                   open a new main session tab — only when the
                                   user asks for a new main session
     status                        whether the wiring is alive, when a command

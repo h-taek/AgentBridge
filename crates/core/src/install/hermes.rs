@@ -55,9 +55,9 @@ fn bodies(home: &HomeEnv, hermes: &Path) -> [(PathBuf, String); 2] {
     ]
 }
 
-/// 지금 쓰는 Hermes 홈에 플러그인 파일을 쓴다.
-pub(super) fn write_plugin(home: &HomeEnv) -> Result<bool, CoreError> {
-    let bodies = bodies(home, &home.hermes_dir());
+/// Hermes 홈 `hermes`에 플러그인 파일을 쓴다.
+pub(super) fn write_plugin(home: &HomeEnv, hermes: &Path) -> Result<bool, CoreError> {
+    let bodies = bodies(home, hermes);
     // 같은 이름의 사용자 플러그인은 덮지 않는다.
     for (path, _) in &bodies {
         if std::fs::symlink_metadata(path).is_ok() && !is_ours(path) {
@@ -85,14 +85,27 @@ fn is_ours(path: &Path) -> bool {
     is_real_file(path) && std::fs::read_to_string(path).is_ok_and(|text| text.starts_with(MARK))
 }
 
-/// 지금 쓰는 홈으로 적는다. 제거는 여기 적힌 홈을 모두 걷는다.
-pub(super) fn remember_home(home: &HomeEnv, hermes: &Path) -> std::io::Result<()> {
+/// 설치한 홈 목록에 적는다. 제거는 여기 적힌 홈을 모두 걷는다. `current`면 마지막 줄(지금 쓰는 홈)이 되고, 아니면
+/// 마지막 줄을 바꾸지 않는다.
+pub(super) fn remember_home(home: &HomeEnv, hermes: &Path, current: bool) -> std::io::Result<()> {
     let mut homes = home.hermes_homes();
-    if homes.last().is_some_and(|last| last == hermes) {
-        return Ok(());
+    if current {
+        if homes.last().is_some_and(|last| last == hermes) {
+            return Ok(());
+        }
+        homes.retain(|h| h != hermes);
+        homes.push(hermes.to_path_buf());
+    } else {
+        if homes.iter().any(|h| h == hermes) {
+            return Ok(());
+        }
+        // 적힌 홈이 없으면 지금 쓰는 홈은 기본 홈이다.
+        let default = home.hermes_dir();
+        if homes.is_empty() && default != hermes {
+            homes.push(default);
+        }
+        homes.insert(homes.len().saturating_sub(1), hermes.to_path_buf());
     }
-    homes.retain(|h| h != hermes);
-    homes.push(hermes.to_path_buf());
     let lines: String = homes.iter().map(|h| format!("{}\n", h.display())).collect();
     atomic_write(&home.hermes_homes_file(), lines.as_bytes())
 }
@@ -251,6 +264,21 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
+
+    // 잡는 결함: `--args`의 `-p`로 띄운 세션이 지금 쓰는 프로필을 바꾸거나, 그 홈이 목록에 남지 않아 제거가 걷지 못한다.
+    // 기대값 출처: spec/03 12.2절.
+    #[test]
+    fn a_home_opened_by_args_is_listed_but_not_current() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = HomeEnv::isolated(dir.path());
+        let default = home.hermes_dir();
+        let [caged, work] = ["caged", "work"].map(|n| dir.path().join(n));
+        remember_home(&home, &caged, false).unwrap();
+        assert_eq!(home.hermes_homes(), [caged.clone(), default.clone()]);
+        remember_home(&home, &work, true).unwrap();
+        remember_home(&home, &caged, false).unwrap();
+        assert_eq!(home.hermes_homes(), [caged, default, work]);
+    }
 
     /// 키마다 파일 하나를 설정으로 쓰는 가짜 `hermes`.
     fn fake(dir: &Path) -> PathBuf {

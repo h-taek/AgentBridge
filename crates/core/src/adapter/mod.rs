@@ -67,6 +67,8 @@ pub struct LaunchReq {
     pub model_session_id: Option<String>,
     /// 이어 여는 hermes 대화가 있는 Hermes 홈.
     pub hermes_home: Option<PathBuf>,
+    /// 이 세션에만 주는 실행 인자(`--args`).
+    pub launch_args: Vec<String>,
     /// 지시문을 가르는 자리.
     pub seat: Seat,
     /// 이 세션을 여는 화면에 데스크톱 앱이 있다.
@@ -190,12 +192,14 @@ pub async fn plan(
     );
     env.insert("ERGANE_CLI".into(), cli.to_string_lossy().into_owned());
 
-    let user = crate::launch_args::filter_for_session(core, harness);
+    let mut user = crate::launch_args::filter_for_session(core, harness, &req.launch_args);
     let prior = req.model_session_id.clone();
     let mut req = req.clone();
     let mut hermes_home = None;
     if harness == Harness::Hermes {
-        let chat = hermes::prepare(core, &program, &outer_env, &env, &user, &req).await?;
+        let args = hermes::split_args(&user);
+        let chat = hermes::prepare(core, &program, &outer_env, &env, &args, &req).await?;
+        user = args.screen;
         req.model_session_id = Some(chat.id);
         hermes_home = Some(chat.home);
     } else {

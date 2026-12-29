@@ -1,5 +1,6 @@
 use std::{
     collections::HashSet,
+    path::Path,
     time::{Duration, Instant},
 };
 
@@ -255,10 +256,14 @@ fn parse_hermes(providers: &[Value]) -> Vec<ListedModel> {
     out
 }
 
-async fn hermes(core: &Core) -> Result<Vec<ListedModel>, CoreError> {
+/// `home`의 Hermes 모델 목록. 없으면 `lookup`과 같은 홈이다.
+pub(crate) async fn hermes(
+    core: &Core,
+    home: Option<&Path>,
+) -> Result<Vec<ListedModel>, CoreError> {
     let work = async {
         let locator = adapter::default_locator();
-        let mut gateway = adapter::hermes::attach(core, locator.as_ref(), None).await?;
+        let mut gateway = adapter::hermes::attach(core, locator.as_ref(), home).await?;
         Ok(parse_hermes(&gateway.models().await?))
     };
     tokio::time::timeout(LIMIT, work)
@@ -273,7 +278,7 @@ pub async fn lookup(harness: Harness, core: &Core) -> Result<Vec<ListedModel>, C
     } else if harness == Harness::Opencode {
         opencode(core).await?
     } else if harness == Harness::Hermes {
-        hermes(core).await?
+        hermes(core, None).await?
     } else {
         let start = Instant::now();
         let mut command = tokio::time::timeout(LIMIT, env_probe::command(harness))
