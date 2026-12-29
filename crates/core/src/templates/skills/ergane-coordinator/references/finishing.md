@@ -22,6 +22,10 @@ A change is merged only after the user accepts it.
 6. Commit the files `agent merge` listed, and only those, by the project's
    commit rules. Write the documents git does not track from the thread's
    report. Pushing and publishing wait for the user to ask.
+7. Have the thread move its branch to the commit you just made: with nothing
+   uncommitted in its worktree, `git reset --hard <project branch>`. Its own
+   commits are not in the project's history, so until then they show in the
+   git graph as a side branch that repeats what you committed.
 
 In a project without git there is no worktree, so the change is already in the
 project folder: do steps 1 and 2, and skip the rest.
