@@ -43,6 +43,7 @@ Claude Code, Codex, Antigravity, OpenCode, Hermes를 한곳에서 실행하고 �
 ## 요구 사항
 
 - Apple Silicon Mac
+- 데스크톱 앱은 macOS 13.3 이상
 - 아래 CLI 중 하나 이상
 
 | 하니스 | 명령 | 로그인 |

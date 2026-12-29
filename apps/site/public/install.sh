@@ -15,6 +15,8 @@ fail() { echo "ergane: $1" >&2; exit 1; }
 main() {
   [ "$(uname -s)" = Darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] ||
     fail 'the desktop app needs a Mac with Apple silicon'
+  sw_vers -productVersion | awk -F. '{exit !($1>13 || ($1==13 && $2>=3))}' ||
+    fail 'the desktop app needs macOS 13.3 or later'
   [ -w "$DEST" ] || fail "cannot write to $DEST. Run this from an administrator account"
 
   tmp=$(mktemp -d)

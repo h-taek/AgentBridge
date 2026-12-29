@@ -5,6 +5,7 @@ Install the desktop app, the VS Code extension, or both.
 ## Requirements
 
 - A Mac with Apple silicon
+- macOS 13.3 or later for the desktop app
 - At least one of these CLIs
 
 | Harness | Command | Sign in |
