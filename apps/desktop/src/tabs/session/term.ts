@@ -118,6 +118,24 @@ export function patchWebglBackgrounds(addon: unknown): boolean {
   return true;
 }
 
+/**
+ * 마우스 모드에서 xterm은 누를 때마다 문서에 뗌 · 끌기 듣개를 새로 걸고 뗄 때 푼다. 뗌이 오지 않은 누름(macOS 우클릭 메뉴가 뗌을
+ * 가져간다) 뒤에 다시 누르면 같은 함수라 새로 걸리지 않은 채 옛것만 풀려, 그 뒤로 뗌과 끌기가 CLI에 가지 않는다(xterm.js #6315,
+ * 6.1.0-beta.340). 상류 수정(#6316)처럼 누르기 전에 남은 듣개를 먼저 푼다. 이 수정이 든 xterm으로 올리면 지운다.
+ */
+function patchMouseRelease(term: Terminal): void {
+  type Listener = { clear(): void } | undefined;
+  type Down = (ctx: { mouseupListener: Listener; mousedragListener: Listener }, ev: MouseEvent) => void;
+  const mouse = (term as unknown as { _core?: { _mouseService?: { _handleMouseDown?: Down } } })._core?._mouseService;
+  const original = mouse?._handleMouseDown;
+  if (!mouse || !original) return;
+  mouse._handleMouseDown = function (ctx, ev) {
+    ctx.mouseupListener?.clear();
+    ctx.mousedragListener?.clear();
+    original.call(this, ctx, ev);
+  };
+}
+
 export function createTerm(el: HTMLElement, o: TermOptions): TermView {
   const term = new Terminal({
     fontFamily: o.fontFamily,
@@ -136,6 +154,7 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.open(el);
+  patchMouseRelease(term);
 
   let pty: Size | null = null;
   // 이 화면이 크기 주인이다(받은 PTY 크기가 이 화면이 알린 크기). 창이 바뀌면 창 크기로 바로 그린다.
