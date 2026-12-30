@@ -100,7 +100,7 @@ export function EditorBody(props: BodyProps) {
   const [comparing, setComparing] = createSignal(false);
   /** 본문이 스크롤돼 머리 줄 아래로 글이 깔리면 머리 아래에 선을 긋는다. */
   const [scrolled, setScrolled] = createSignal(false);
-  const trackScroll = (editor: NonNullable<typeof view>) => {
+  const trackScroll = (editor: ReturnType<ReturnType<Setup['createCompare']>['getModifiedEditor']>) => {
     const on = () => setScrolled(editor.getScrollTop() > 0);
     editor.onDidScrollChange(on);
     on();
@@ -123,6 +123,7 @@ export function EditorBody(props: BodyProps) {
     if (!setup || !model) return;
     // 줄바꿈도 파일 종류를 따른다. 언어 불러오기를 기다리지 않고 바로 바꾼다.
     view?.updateOptions({ wordWrap: wrapsLines(path) ? 'on' : 'off' });
+    view?.folding.enable(setup.foldsJson(path));
     void setup.applyLanguage(setup.monaco, model, path, () => path === doc.path);
   };
 

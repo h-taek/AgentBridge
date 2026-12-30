@@ -22,13 +22,14 @@ import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker';
 import { matches } from '../../../commands/registry';
 import { changeOf, lengthOf, type Text } from '../text';
 import { keepFieldWhileTypingHangul } from './hangul';
+import { createJsonFolding, type JsonFolding } from './fold';
 import { FOREGROUND } from './languages';
 import { compareLargeInBackend, handleLargeRanges, keepLargeChangesAsText, wrapLargeWhile } from './large';
 import './monaco.css';
 
 export { monaco };
 export { createFind, revealLine, type Find } from '../FindPanel';
-export { applyLanguage } from './languages';
+export { applyLanguage, foldsJson } from './languages';
 export { linesChanged } from './changes';
 export type Editor = monaco.editor.IStandaloneCodeEditor;
 export type Model = monaco.editor.ITextModel;
@@ -224,7 +225,7 @@ export interface CreateOptions {
 }
 
 /** 파일 편집기(편집기 탭 · 첨부 보기). */
-export function createEditor(host: HTMLElement, { model, wrap, readOnly = false }: CreateOptions): Editor {
+export function createEditor(host: HTMLElement, { model, wrap, readOnly = false }: CreateOptions): Editor & { folding: JsonFolding } {
   const editor = monaco.editor.create(host, {
     ...FILE,
     ...typography(),
@@ -237,15 +238,17 @@ export function createEditor(host: HTMLElement, { model, wrap, readOnly = false 
     dimension: { width: host.clientWidth, height: host.clientHeight },
   });
   fitGutter(editor);
-  showMoreOnClick(editor, () => {
+  const reattach = () => {
     const seen = editor.saveViewState();
     editor.setModel(null);
     editor.setModel(model);
     editor.restoreViewState(seen);
-  });
+  };
+  showMoreOnClick(editor, reattach);
+  const folding = createJsonFolding(editor, (full) => (full ? wrapLargeWhile([model], reattach) : reattach()));
   const off = [followSize(host, (size) => editor.layout(size)), followTypography((o) => editor.updateOptions(o))];
   editor.onDidDispose(() => off.forEach((f) => f()));
-  return editor;
+  return Object.assign(editor, { folding });
 }
 
 /** 셀 편집기의 가장 큰 높이. 편집기는 제 높이만큼의 줄을 모두 그리므로, 이보다 긴 글은 셀 안에서 스크롤한다. */

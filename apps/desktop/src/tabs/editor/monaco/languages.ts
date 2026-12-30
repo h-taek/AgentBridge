@@ -164,6 +164,12 @@ export function languageOf(path: string): string | null {
   return (ext && byExtension.get(ext)) || null;
 }
 
+/** 접고 펴는 JSON 파일인가(spec/02 6.3절). 한 줄이 한 행인 JSONL · NDJSON은 아니다. */
+export function foldsJson(path: string): boolean {
+  const id = languageOf(path);
+  return (id === 'json' || id === 'jsonc') && !/\.(jsonl|ndjson)$/i.test(path);
+}
+
 // ─── 색 넣기 ───
 
 /** 문법마다 이 시간을 넘긴 줄은 나머지를 색 없이 둔다. */

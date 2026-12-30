@@ -47,7 +47,7 @@ function* parts(model: Model, range: Range, size: number): Generator<Range> {
 }
 
 /** `line`에서 시작해 `size`글자 안팎이 되는 마지막 줄. */
-const lastLineOf = (model: Model, line: number, size: number) => {
+export const lastLineOf = (model: Model, line: number, size: number) => {
   const at = model.getOffsetAt({ lineNumber: line, column: 1 }) + size;
   return at >= model.getValueLength() ? model.getLineCount() : Math.max(line, model.getPositionAt(at).lineNumber);
 };

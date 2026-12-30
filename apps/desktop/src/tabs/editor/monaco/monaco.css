@@ -46,3 +46,31 @@
 .on-match .monaco-editor .view-overlays .selectionHighlight {
   background: none;
 }
+/* JSON 접기(목업 17). 꺾쇠는 마우스를 올린 줄에만 끼워 넣는다(fold.ts). 모양은 ui/chevron.tsx와 같은 18px이고 16px 자리에 담는다. */
+.monaco-editor .json-chevron,
+.monaco-editor .json-more {
+  cursor: pointer;
+}
+.monaco-editor .json-chevron::before {
+  content: '';
+  display: inline-block;
+  width: 16px;
+  height: 100%;
+  vertical-align: top;
+  background: var(--dim);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E")
+    center / 18px 18px no-repeat;
+}
+.monaco-editor .json-chevron.shut::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 7l5 5-5 5'/%3E%3C/svg%3E");
+}
+.monaco-editor .json-chevron:hover::before {
+  background: var(--ink);
+}
+.monaco-editor .json-more {
+  margin: 0 2px 0 4px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--sel);
+  color: var(--dim);
+}
