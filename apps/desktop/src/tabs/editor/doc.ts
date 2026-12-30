@@ -290,6 +290,8 @@ export class FileDoc {
   /** 큰 파일 안내에서 사용자가 열기를 확인했다. 이 탭은 이후 확인 없이 읽는다. */
   openAnyway(): Promise<void> {
     this.forced = true;
+    // 읽는 동안 단추를 거둔다. 또 누르면 큰 파일을 겹쳐 읽는다.
+    this.setStatus({ kind: 'loading' });
     return this.load();
   }
 

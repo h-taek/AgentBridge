@@ -93,7 +93,10 @@ describe('saving', () => {
     const doc = new FileDoc(disk.fs, PATH);
     await doc.open();
     expect(doc.status().kind).toBe('tooLarge');
-    await doc.openAnyway();
+    const opened = doc.openAnyway();
+    // 읽는 동안 단추가 남으면, 여러 번 눌러 큰 파일을 겹쳐 읽다 메모리가 바닥난다.
+    expect(doc.status().kind).toBe('loading');
+    await opened;
     expect(doc.status().kind).toBe('ready');
     disk.files.set(PATH, 'abcdefghij');
     await doc.externalChange();
