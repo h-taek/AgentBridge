@@ -6,7 +6,7 @@
 //! - 이 웹뷰는 앱 명령도 플러그인 명령도 쓰지 못한다: `allows`는 늘 `false`이고 원격 출처에 권한 파일이 없다(4.5절).
 //! - 웹 페이지(`http`·`https`)와 빈 문서만 이동한다. `file:`·앱 스킴 등으로 넘어가는 이동은 취소한다. `target=_blank` 링크는 새 창을
 //!   만들지 않고 같은 웹뷰에서 연다.
-//! - 웹 프로세스가 죽으면 `dead`를 알리고(앱 빌더의 훅, `lib.rs`가 `on_web_content_process_terminate`로 건다), 프런트가 다시 불러오기를
+//! - 웹 프로세스가 죽으면 `dead`를 알리고(`recover`가 `on_web_content_process_terminate`를 부른다), 프런트가 다시 불러오기를
 //!   안내한다.
 //! - 메인 문서가 새로 뜨면(`browser_subscribe`) 앞 문서가 만든 웹뷰는 모두 닫는다.
 //!
@@ -227,6 +227,13 @@ pub fn on_page_load<R: Runtime>(
         && let Some(browser) = webview.try_state::<Browser>()
     {
         main_document_started(webview.app_handle(), &browser);
+    }
+}
+
+/// 메인 화면이 사라졌고 스스로 되살리지 않는다. 화면 없이 남은 탭 웹뷰를 닫는다.
+pub fn main_document_gone<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(browser) = app.try_state::<Browser>() {
+        main_document_started(app, &browser);
     }
 }
 
@@ -733,7 +740,7 @@ async fn browser_dialog_answer<R: Runtime>(
     }
 }
 
-/// 앱 빌더의 `on_web_content_process_terminate` 훅(`lib.rs`가 건다): 탭 웹뷰의 웹 프로세스가 죽었다.
+/// 탭 웹뷰의 웹 프로세스가 죽었다(`recover`가 부른다. 메인 웹뷰의 것은 `recover`가 맡는다).
 pub fn on_web_content_process_terminate<R: Runtime>(webview: &Webview<R>) {
     let Some(id) = id_of(webview.label()) else {
         return;

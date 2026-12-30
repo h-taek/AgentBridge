@@ -23,6 +23,7 @@ pub mod mobile;
 pub mod probe;
 pub mod procs;
 pub mod quit;
+pub mod recover;
 pub mod remote;
 pub mod service;
 pub mod updater;
@@ -142,6 +143,7 @@ fn init_modules<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     keys::init(app)?;
     browser::init(app)?;
     quit::init(app)?;
+    recover::init(app)?;
     kernel::init(app)?;
     updater::init(app)?;
     remote::init(app)?;
@@ -243,7 +245,7 @@ pub fn run() {
             browser::on_page_load(webview, payload);
             mobile::on_page_load(webview, payload);
         })
-        .on_web_content_process_terminate(browser::on_web_content_process_terminate)
+        .on_web_content_process_terminate(recover::on_web_content_process_terminate)
         .on_menu_event(quit::on_menu_event)
         .setup(|app| {
             setup_app(app.handle(), create_main_window)?;
