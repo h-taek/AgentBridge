@@ -147,6 +147,23 @@ describe('세션 탭이 붙는 때', () => {
     dispose();
   });
 
+  // 잡는 결함: 창을 다시 불러온 뒤 가려진 탭이 도는 세션에 붙지 않아, 앞 문서의 연결이 떠날 때 core가 그 세션(하니스 · 셸)을 끝낸다.
+  // 끝난 세션의 가려진 탭은 그대로 붙지 않는다(위 시험). 목록은 탭보다 늦게 온다.
+  it('되살린 탭의 세션이 이미 돌고 있으면 보이지 않아도 붙는다', async () => {
+    store.openWorkspace('/ws/a');
+    const running = mount('r1');
+    const ended = mount('r2');
+    await settle();
+    const item = { model: 'claude', activity: 'idle', title: 'x', cwd: '/ws/a' };
+    sessionList = [{ ...item, sessionId: 'r1', running: true }, { ...item, sessionId: 'r2', running: false }];
+    await store.refreshSessions('/ws/a');
+    await settle();
+    expect(targets.map((t) => 'open' in t && t.open.sessionId)).toEqual(['r1']);
+    sessionList = [];
+    running.dispose();
+    ended.dispose();
+  });
+
   // 잡는 결함: 사용자가 탭을 골라 결과를 읽어도 session.focus가 안 나가 보드 카드가 미확인으로 남고, 다른 화면이 쥔 PTY 크기도
   // 안 바뀐다. 처음부터 초점을 가진 채 뜬 탭(복원)은 사용자가 고른 것이 아니라 보내지 않는다.
   it('이미 떠 있던 탭이 사용자가 골라 초점을 받으면 잰 크기로 session.focus를 보내고, 처음부터 초점이면 보내지 않는다', async () => {

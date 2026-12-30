@@ -469,6 +469,7 @@ const TIMING: Timing = Timing {
     core_running_retry: Duration::from_millis(50),
     request_timeout: Duration::from_millis(3000),
     slow_request_timeout: Duration::from_secs(120),
+    leave_limit: Duration::from_secs(30),
 };
 
 fn timing(f: impl FnOnce(&mut Timing)) -> Timing {
@@ -2104,6 +2105,63 @@ async fn a_reloaded_document_reconnects_so_the_old_page_sessions_are_left() {
         c.msgs().iter().all(|m| m["reqId"] != json!(late)),
         "앞 문서의 요청 답은 새 채널에 가지 않는다"
     );
+}
+
+/// 세션 `s1`·`s2`에 붙은 문서를 다시 불러와 새 연결이 선 상태. 가짜 core의 `hosts`는 아직 떠나지 않은 화면이다.
+async fn reloaded_with_two_sessions(
+    leave_limit: Duration,
+) -> (tempfile::TempDir, FakeCore, Client) {
+    let (d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    core.handle_with("session.open", |_, _, _| {
+        Some(json!({ "snapshot": { "seq": 0, "dataBase64": "" }, "cols": 80, "rows": 24, "running": true }))
+    });
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            timing: timing(|t| t.leave_limit = leave_limit),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    for s in ["s1", "s2"] {
+        c.request("session.open", json!({ "sessionId": s }))
+            .await
+            .unwrap();
+    }
+    c.reload();
+    wait_for(|| c.ready_epochs().contains(&2), "새 연결").await;
+    (d, core, c)
+}
+
+// 잡는 결함: 창을 다시 불러오면 새 문서가 세션을 다시 열기 전에 앞 연결이 떠나, core가 마지막 화면이 떠난 것으로 보고 도는 하니스와 셸을
+// 끝낸다. 모두 다시 연 뒤에는 앞 연결이 남아 떠난 화면이 세션을 계속 붙들지 않는다.
+#[tokio::test]
+async fn the_old_connection_leaves_only_after_the_new_document_reopened_its_sessions() {
+    let (_d, core, c) = reloaded_with_two_sessions(Duration::from_secs(30)).await;
+    c.request("session.open", json!({ "sessionId": "s1" }))
+        .await
+        .unwrap();
+    sleep(50).await;
+    assert_eq!(core.lock().hosts.len(), 2, "s2를 아직 다시 열지 않았다");
+    c.request("session.open", json!({ "sessionId": "s2" }))
+        .await
+        .unwrap();
+    wait_for(|| core.lock().hosts.len() == 1, "앞 연결이 떠남").await;
+}
+
+// 잡는 결함: 새 문서가 되살리지 않은 세션(닫힌 탭)을 앞 연결이 끝없이 붙들어 하니스와 셸이 화면 없이 계속 돈다.
+#[tokio::test]
+async fn the_old_connection_leaves_at_the_limit_when_a_session_is_not_reopened() {
+    let (_d, core, c) = reloaded_with_two_sessions(Duration::from_millis(300)).await;
+    c.request("session.open", json!({ "sessionId": "s1" }))
+        .await
+        .unwrap();
+    assert_eq!(core.lock().hosts.len(), 2);
+    wait_for(|| core.lock().hosts.len() == 1, "한도 뒤 앞 연결이 떠남").await;
 }
 
 // 잡는 결함: 다시 연(이어 연) 세션에서 앞 붙기의 큰 seq로 온 늦은 ack가 새 PTY의 출력을 그린 것으로 쳐, 화면이 못 그린 출력이

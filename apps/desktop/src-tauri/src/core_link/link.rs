@@ -5,7 +5,8 @@
 //!   - 화면의 요청은 준비(ready) 전이면 기다렸다가 보낸다. 시한(기본 30초, 느린 요청 120초)은 기다린 시간을 포함한다.
 //!     기다리는 요청과 소켓에 다 쓰지 못한 줄에는 상한이 있다. 시한이 지나도록 쓰지 못한 줄은 쓰지 않는다.
 //!   - 메인 웹뷰가 문서를 새로 불러올 때마다 문서 세대를 올린다. 화면의 명령은 자기 문서의 세대를 싣고 오고, 지난 세대의 것은 버린다.
-//!     새 세대의 문서가 채널을 걸면 core 연결을 닫고 새로 붙는다 — 앞 문서가 붙였던 세션이 떠나게.
+//!     새 세대의 문서가 채널을 걸면 새로 붙고 앞 연결은 떠난다. core는 마지막 화면이 떠난 세션을 끝내므로, 앞 연결은 새 문서가 그
+//!     세션들을 다시 연 뒤에(늦어도 `leave_limit` 뒤에) 닫는다. 새 문서가 다시 열지 않은 세션만 끝난다.
 //!   - 시한으로 끝난 session.open·create가 core에서 늦게 성공하면, 그 세션에 붙은 화면이 없을 때 그 연결에서 뗀다.
 //!
 //! 화면에 가는 것(답·오류·이벤트·상태)은 모두 채널 하나로 간다. 소켓에서 읽은 줄은 잠금 안에서 줄 순서대로 채널에 넣으므로
@@ -58,6 +59,8 @@ pub struct Timing {
     pub core_running_retry: Duration,
     pub request_timeout: Duration,
     pub slow_request_timeout: Duration,
+    /// 다시 불러온 문서가 앞 문서의 세션을 다시 열 때까지 앞 연결을 두는 한도.
+    pub leave_limit: Duration,
 }
 
 impl Default for Timing {
@@ -69,6 +72,7 @@ impl Default for Timing {
             core_running_retry: Duration::from_secs(1),
             request_timeout: Duration::from_secs(30),
             slow_request_timeout: Duration::from_secs(120),
+            leave_limit: Duration::from_secs(30),
         }
     }
 }
@@ -182,6 +186,24 @@ struct ConnSlot {
     open_gens: HashMap<String, u64>,
 }
 
+/// 앞 문서가 쓰던 연결. 소켓만 열어 두고 받은 줄은 버린다. 버리면 소켓이 닫힌다.
+struct Leaving {
+    serial: u64,
+    /// 새 문서가 아직 다시 열지 않은 세션.
+    sessions: HashSet<String>,
+    tasks: [AbortHandle; 2],
+    /// 쓰기 작업이 끝나 소켓이 닫히지 않게 쥔다.
+    _writer: mpsc::UnboundedSender<Line>,
+}
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        for t in &self.tasks {
+            t.abort();
+        }
+    }
+}
+
 /// 준비 전에 들어와 기다리는 요청.
 struct Waiter {
     id: u64,
@@ -245,6 +267,7 @@ struct State {
     phase: Phase,
     version: Option<String>,
     conn: Option<ConnSlot>,
+    leaving: Vec<Leaving>,
     /// 연결마다 1씩 는다. 채널의 `epoch`.
     epoch: u64,
     loop_running: bool,
@@ -461,6 +484,7 @@ impl Link {
                 phase: Phase::Idle,
                 version: None,
                 conn: None,
+                leaving: Vec::new(),
                 epoch: 0,
                 loop_running: false,
                 passive_until: None,
@@ -537,8 +561,8 @@ impl Link {
     }
 
     /// 문서 세대 `generation`의 문서가 채널을 건다. 지금 상태를 곧바로 보낸다(못 보내면 등록 오류). 처음 걸 때 붙기를 시작한다
-    /// (그 전에 온 알림을 잃지 않게). 같은 세대가 다시 걸면(등록 재시도) 채널만 바꾼다. 새 세대가 걸면(다시 불러오기) core 연결을
-    /// 닫고 새로 붙는다 — core는 화면이 떠난 것으로 보고 앞 문서가 붙였던 세션을 뗀다(spec/03 7.4절).
+    /// (그 전에 온 알림을 잃지 않게). 같은 세대가 다시 걸면(등록 재시도) 채널만 바꾼다. 새 세대가 걸면(다시 불러오기) 새로 붙고
+    /// 앞 연결은 떠난다(`leave_conn`) — core는 새 문서가 다시 열지 않은 세션을 화면이 떠난 것으로 보고 끝낸다(spec/03 7.4절).
     pub fn subscribe(self: &Arc<Self>, generation: u64, sink: Sink) -> AppResult<()> {
         let mut st = self.lock();
         if generation != st.page {
@@ -549,9 +573,7 @@ impl Link {
         st.sink = Some(sink);
         if reload {
             st.drop_front_waiters(Some(generation));
-            if let Some(serial) = st.conn.as_ref().map(|c| c.serial) {
-                self.close_conn(&mut st, serial);
-            }
+            self.leave_conn(&mut st);
             // 닫은 연결로 보내지 않게 같은 잠금 안에서 준비 상태를 내린다. 그 사이 새 문서의 요청은 다음 연결을 기다린다.
             if st.phase == Phase::Ready {
                 st.phase = Phase::Connecting;
@@ -761,6 +783,7 @@ impl Link {
         if let Some(serial) = st.conn.as_ref().map(|c| c.serial) {
             self.close_conn(&mut st, serial);
         }
+        st.leaving.clear();
         st.fail_waiters(disconnected());
     }
 
@@ -1003,6 +1026,10 @@ impl Link {
                             c.stray.remove(&s);
                             c.open_gens.insert(s.clone(), open_gen);
                         }
+                        st.leaving.retain_mut(|l| {
+                            l.sessions.remove(&s);
+                            !l.sessions.is_empty()
+                        });
                         st.undrawn.insert(
                             s,
                             Undrawn {
@@ -1281,15 +1308,49 @@ impl Link {
         Some(serial)
     }
 
+    /// 앞 문서의 연결을 더 쓰지 않는다. 붙은 세션이 있으면 소켓은 새 문서가 그 세션들을 다시 열 때까지 둔다 — 먼저 닫으면 core가
+    /// 마지막 화면이 떠난 것으로 보고 도는 하니스와 셸을 끝낸다.
+    fn leave_conn(self: &Arc<Self>, st: &mut State) {
+        let Some(conn) = st.live_conn() else {
+            return;
+        };
+        let serial = conn.serial;
+        let sessions: HashSet<String> = conn.open_gens.keys().cloned().collect();
+        if sessions.is_empty() {
+            return self.close_conn(st, serial);
+        }
+        let leaving = Leaving {
+            serial,
+            sessions,
+            tasks: conn.tasks.clone(),
+            _writer: conn.writer.clone(),
+        };
+        st.leaving.push(leaving);
+        self.retire_conn(st, serial);
+        let me = Arc::clone(self);
+        self.rt.spawn(async move {
+            tokio::time::sleep(me.timing.leave_limit).await;
+            me.lock().leaving.retain(|l| l.serial != serial);
+        });
+    }
+
     /// 그 연결을 닫고 답을 못 받은 요청을 끊김으로 실패시킨다. 이미 닫혔으면 아무것도 하지 않는다.
     fn close_conn(self: &Arc<Self>, st: &mut State, serial: u64) {
+        let Some(conn) = st.conn.as_ref().filter(|c| c.serial == serial && !c.closed) else {
+            return;
+        };
+        for t in &conn.tasks {
+            t.abort();
+        }
+        self.retire_conn(st, serial);
+    }
+
+    /// 그 연결을 닫힌 것으로 치고 답을 못 받은 요청을 끊김으로 실패시킨다. 소켓은 건드리지 않는다.
+    fn retire_conn(self: &Arc<Self>, st: &mut State, serial: u64) {
         let Some(conn) = st.conn.as_mut().filter(|c| c.serial == serial && !c.closed) else {
             return;
         };
         conn.closed = true;
-        for t in &conn.tasks {
-            t.abort();
-        }
         let pending: Vec<Pending> = conn.pending.drain().map(|(_, p)| p).collect();
         // 구독자가 없어도 값이 남게 바꿔 넣는다(닫힌 뒤 기다리기 시작한 쪽도 닫힘을 본다).
         conn.closed_tx.send_replace(true);
@@ -1325,36 +1386,43 @@ impl Link {
                 Ok(n) => n,
             };
             let data = &chunk[..n];
-            let mut st = self.lock();
-            let mut start = 0;
-            while let Some(i) = data[start..].iter().position(|b| *b == b'\n') {
-                let end = start + i;
-                if partial.len() + (end - start) > MAX_LINE_BYTES {
+            // 이 연결을 더 쓰지 않는다. 떠나는 중이면(`Leaving`) 참이다.
+            let leaving = 'lines: {
+                let mut st = self.lock();
+                let mut start = 0;
+                while let Some(i) = data[start..].iter().position(|b| *b == b'\n') {
+                    let end = start + i;
+                    if partial.len() + (end - start) > MAX_LINE_BYTES {
+                        break 'read;
+                    }
+                    let line = if partial.is_empty() {
+                        &data[start..end]
+                    } else {
+                        partial.extend_from_slice(&data[start..end]);
+                        &partial[..]
+                    };
+                    if !line.is_empty() {
+                        self.handle_line(&mut st, serial, line, Instant::now());
+                    }
+                    partial.clear();
+                    start = end + 1;
+                    if st
+                        .conn
+                        .as_ref()
+                        .is_none_or(|c| c.serial != serial || c.closed)
+                    {
+                        break 'lines st.leaving.iter().any(|l| l.serial == serial);
+                    }
+                }
+                partial.extend_from_slice(&data[start..]);
+                if partial.len() > MAX_LINE_BYTES {
                     break 'read;
                 }
-                let line = if partial.is_empty() {
-                    &data[start..end]
-                } else {
-                    partial.extend_from_slice(&data[start..end]);
-                    &partial[..]
-                };
-                if !line.is_empty() {
-                    self.handle_line(&mut st, serial, line, Instant::now());
-                }
-                partial.clear();
-                start = end + 1;
-                if st
-                    .conn
-                    .as_ref()
-                    .is_none_or(|c| c.serial != serial || c.closed)
-                {
-                    return;
-                }
-            }
-            partial.extend_from_slice(&data[start..]);
-            if partial.len() > MAX_LINE_BYTES {
-                break;
-            }
+                continue 'read;
+            };
+            // 떠나는 연결은 core의 보낼 줄이 막히지 않게 읽어 버린다. `Leaving`이 버려지면 이 작업도 끝난다.
+            while leaving && matches!(rd.read(&mut chunk).await, Ok(n) if n > 0) {}
+            return;
         }
         self.close(serial);
     }

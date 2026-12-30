@@ -9,6 +9,7 @@ import type { HostWorkspacesSetResult, SessionListItem } from '@ergane/ui/protoc
 import { readAppSettings, readWindowState, writeWindowState } from '../app_store/api';
 import { on, onReady, onWorkspaces, request, setWorkspaces } from '../core/client';
 import { online } from '../core/devices';
+import { documentGeneration } from '../documentGeneration';
 import { setSessionPlace } from '../core/sessionDevice';
 import { deviceOf, LOCAL, pathOf, type Device } from '../core/ref';
 import { t } from '../i18n';
@@ -336,13 +337,17 @@ export function flushSave(): Promise<void> {
   return saveNow();
 }
 
-/** 앱이 뜰 때 한 번: 앱 설정 '창 복원'이 켜져 있으면 지난 워크스페이스와 탭을 되살린다. 탭 화면에서 끝냈으면 그 화면, 아니면 새 세션 화면으로 연다. */
+/** 이 앱이 띄운 첫 문서가 아니다(창을 다시 불러왔다). */
+const reloaded = () => documentGeneration().then((g) => g > 1, () => false);
+
+/** 문서가 뜰 때 한 번: 앱 설정 '창 복원'이 켜져 있거나 창을 다시 불러왔으면 지난 워크스페이스와 탭을 되살린다. 탭 화면에서 끝냈으면 그 화면, 아니면 새 세션 화면으로 연다. */
 export async function restoreWindow(): Promise<void> {
   try {
     const settings = await readAppSettings();
     const saved = await readWindowState();
-    if (saved && !settings.restoreWindow) for (const w of A.restore(saved).workspaces) lastOpen.add(w.path);
-    if (settings.restoreWindow) {
+    const bring = settings.restoreWindow || (await reloaded());
+    if (saved && !bring) for (const w of A.restore(saved).workspaces) lastOpen.add(w.path);
+    if (bring) {
       if (saved) {
         const back = A.restore(saved);
         wanted.left = back.left.width;

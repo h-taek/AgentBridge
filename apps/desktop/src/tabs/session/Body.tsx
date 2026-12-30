@@ -1,6 +1,7 @@
 // 세션·터미널 탭 몸체(목업 10 세션·터미널 뷰). 붙기·떼기·다시 붙기·크기는 SessionController, 그리기는 term.ts다.
 // - 되살린 탭은 처음 보일 때 붙고, session.openTab으로 생긴 탭과 고정된 세션의 탭은 보이지 않아도 바로 붙는다(계획 4.2절). pending 탭은 잰 크기로
 //   처음 보일 때 만든다.
+// - 되살린 탭의 세션이 이미 돌고 있으면(창을 다시 불러왔다) 보이지 않아도 붙는다. 붙지 않으면 앞 문서의 연결이 떠날 때 core가 그 세션을 끝낸다.
 // - 앱이 끝나기 전에 뗀다(beforeQuit, spec/03 7.4절). 몸체가 사라질 때(탭 닫기) 뗀다.
 import { isSfMono, loadSfMono, monoFamily } from '../../ui/monoFont';
 import { listen } from '@tauri-apps/api/event';
@@ -66,6 +67,12 @@ export function SessionBody(props: {
   const pinned = () => isPinnedTab(state, props.tab);
   // 탭은 다른 기기의 워크스페이스로 옮기지 않는다.
   const device = untrack(() => deviceOf(workspacePath()));
+  /** 이 기기에서 도는 세션이다. 다른 기기의 세션은 이 화면이 떠나도 끝나지 않는다(spec/03 7.4절). */
+  const running = () => {
+    const data = props.tab.data;
+    if (device !== LOCAL || !('sessionId' in data)) return false;
+    return !!state.sessions[workspacePath() ?? '']?.some((i) => i.sessionId === data.sessionId && i.running);
+  };
   const sessionItem = () => {
     const path = workspacePath();
     const id = ctl?.sessionId;
@@ -267,7 +274,7 @@ export function SessionBody(props: {
       const ro = new ResizeObserver(() => relayout());
       ro.observe(el);
       offs.push(() => ro.disconnect());
-      if ((c.sessionId && attachNow.delete(c.sessionId)) || pinned()) c.start();
+      if ((c.sessionId && attachNow.delete(c.sessionId)) || pinned() || running()) c.start();
       relayout();
       if (props.focused) view.focus();
       // 초기화 중에 고른 탭이 아직 보이고 초점이 있으면 그 선택을 이제 보낸다(그 사이 떠났으면 버린다).
@@ -278,7 +285,7 @@ export function SessionBody(props: {
 
   createEffect(track(() => props.visible, () => relayout(), { defer: true }));
   // 되살린 탭은 세션 목록보다 먼저 뜬다. 고정된 세션임을 알게 되면 보이지 않아도 붙는다(spec/02 2.2절).
-  createEffect(track(pinned, (on) => on && ctl?.start(), { defer: true }));
+  createEffect(track(() => pinned() || running(), (on) => on && ctl?.start(), { defer: true }));
   // core 연결이 끊기면 다시 붙어 새 snapshot을 그릴 때까지 입력을 보내지 않는다.
   createEffect(
     track(
