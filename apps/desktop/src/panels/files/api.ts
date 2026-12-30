@@ -24,6 +24,8 @@ export interface FsReadResult {
   version: string;
   binary: boolean;
   tooLarge: boolean;
+  /** `tooLarge`이고 확인해도 열 수 없는 크기다. */
+  tooLargeToOpen?: boolean;
 }
 
 export interface FsFound {

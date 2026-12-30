@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AppError, toAppError } from './invoke';
+import { AppError, toAppError, unpackTexts } from './invoke';
 
 describe('toAppError', () => {
   // 잡는 결함: 백엔드 오류의 종류(kind)가 사라져 화면이 '도구 없음'·'충돌' 같은 분기를 못 한다.
@@ -21,5 +21,15 @@ describe('toAppError', () => {
     expect(toAppError('Command nope not found').kind).toBe('unavailable');
     expect(toAppError(new Error('boom')).message).toBe('boom');
     expect(toAppError({ kind: 1, message: 'x' }).kind).toBe('unavailable');
+  });
+});
+
+describe('unpackTexts', () => {
+  // 잡는 결함: 글의 자리를 글자 수로 세어 한글 뒤의 글이 깨지거나, 파일 맨 앞의 BOM이 사라져 저장할 때 파일이 바뀐다. 형식은 백엔드의
+  // `answer`(service/mod.rs)와 같아야 한다.
+  it('puts the file texts back by byte size and keeps a BOM', () => {
+    const head = new TextEncoder().encode('{"value":{"root":"/r","old":null,"new":null},"texts":[["old",9],["new",2]]}');
+    const bytes = new Uint8Array([head.length, 0, 0, 0, ...head, 0xef, 0xbb, 0xbf, 0xea, 0xb0, 0x80, 0x22, 0x5c, 0x0a, 0x78, 0x0a]);
+    expect(unpackTexts(bytes.buffer)).toEqual({ root: '/r', old: '\ufeff가"\\\n', new: 'x\n' });
   });
 });

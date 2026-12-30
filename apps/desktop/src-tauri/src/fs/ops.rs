@@ -35,6 +35,9 @@ pub struct ReadResult {
     pub version: String,
     pub binary: bool,
     pub too_large: bool,
+    /// `too_large`이고 확인해도 열 수 없는 크기(`MAX_TEXT_BYTES`)다.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub too_large_to_open: bool,
 }
 
 /// 내용의 버전. 내용이 같으면 같다 — 자기 저장의 감시 메아리나 내용이 그대로인 변경은 바뀐 것으로 보지 않는다.
@@ -87,11 +90,28 @@ fn not_a_file(path: &Path) -> AppError {
         .with_text("fs.not-file", [("path", path.display().to_string())])
 }
 
-/// `force`면 크기와 상관없이 내용을 싣는다(사용자가 큰 파일 열기를 확인했다).
+/// 이보다 큰 글은 확인해도 싣지 않는다. CodeMirror가 글자 위치 10억을 '끝없음'으로 써서, 그보다 긴 글을 열면 화면이 영원히 멈춘다.
+pub const MAX_TEXT_BYTES: u64 = 999_999_999;
+
+/// 이진 파일인지 볼 앞부분의 크기. git과 같다.
+const HEAD_BYTES: u64 = 8000;
+
+fn too_large(meta: &std::fs::Metadata) -> ReadResult {
+    ReadResult {
+        content: None,
+        version: large_version(meta),
+        binary: false,
+        too_large: true,
+        too_large_to_open: meta.len() > MAX_TEXT_BYTES,
+    }
+}
+
+/// `force`면 큰 파일 확인 기준을 넘어도 내용을 싣는다(사용자가 큰 파일 열기를 확인했다). 앞부분에 NUL이 있으면 크기와 상관없이
+/// 나머지를 읽지 않고 이진 파일로 답한다.
 pub fn read(path: &Path, force: bool) -> AppResult<ReadResult> {
     // FIFO를 열어도 기다리지 않게 막지 않고 연다(종류는 연 핸들에서 본다). `path`는 판정이 푼 실제 자리라 마지막 이름의
     // 링크는 따라가지 않는다(설정 파일 자리의 링크).
-    let file = std::fs::OpenOptions::new()
+    let mut file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
         .open(path)?;
@@ -99,25 +119,31 @@ pub fn read(path: &Path, force: bool) -> AppResult<ReadResult> {
     if !meta.is_file() {
         return Err(not_a_file(path));
     }
-    let limit = if force { u64::MAX - 1 } else { MAX_READ_BYTES };
-    if meta.len() > limit {
+    let mut bytes = Vec::new();
+    (&mut file).take(HEAD_BYTES).read_to_end(&mut bytes)?;
+    if bytes.contains(&0) {
         return Ok(ReadResult {
             content: None,
             version: large_version(&meta),
-            binary: false,
-            too_large: true,
+            binary: true,
+            too_large: false,
+            too_large_to_open: false,
         });
     }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(limit + 1).read_to_end(&mut bytes)?;
+    let limit = if force {
+        MAX_TEXT_BYTES
+    } else {
+        MAX_READ_BYTES
+    };
+    if meta.len() > limit {
+        return Ok(too_large(&meta));
+    }
+    bytes.reserve_exact((meta.len() as usize).saturating_sub(bytes.len()));
+    file.take(limit + 1 - bytes.len() as u64)
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
         // 연 뒤에 커졌다.
-        return Ok(ReadResult {
-            content: None,
-            version: large_version(&std::fs::metadata(path)?),
-            binary: false,
-            too_large: true,
-        });
+        return Ok(too_large(&std::fs::metadata(path)?));
     }
     let version = version_of(&bytes);
     let text = if bytes.contains(&0) {
@@ -130,6 +156,7 @@ pub fn read(path: &Path, force: bool) -> AppResult<ReadResult> {
         content: text,
         version,
         too_large: false,
+        too_large_to_open: false,
     })
 }
 

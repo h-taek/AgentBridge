@@ -8,8 +8,8 @@ use std::sync::Arc;
 use bytes::Bytes;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
-use tauri::ipc::{Invoke, InvokeBody, InvokeResponseBody, JavaScriptChannelId};
+use serde_json::{Value, json};
+use tauri::ipc::{Invoke, InvokeBody, InvokeResponseBody, JavaScriptChannelId, Response};
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::error::{AppError, AppResult, NOT_FOUND};
@@ -128,6 +128,54 @@ pub fn take_params<R: Runtime>(invoke: &Invoke<R>) -> (Value, Option<Sink>) {
     (params, sink)
 }
 
+/// 이보다 큰 답은 로그에 남긴다. 화면의 메모리가 뛴 까닭을 나중에 찾는 데 쓴다.
+const BIG_ANSWER: usize = 32 * 1024 * 1024;
+
+/// 파일 내용(글)을 통째로 싣는 답의 칸.
+fn text_fields(command: &str) -> &'static [&'static str] {
+    match command {
+        "fs_read" => &["content"],
+        "git_file_versions" | "github_pr_file_versions" => &["old", "new"],
+        _ => &[],
+    }
+}
+
+/// 화면에 보낼 답의 몸. 파일 내용은 JSON 글자로 싣지 않고 바이트로 따로 싣는다: `[머리 길이 u32 LE][머리 JSON][글 바이트…]`, 머리는
+/// `{ value, texts: [[칸, 바이트 수]…] }`이다(푸는 쪽은 `src/invoke.ts`). 웹 엔진은 JSON 글자 하나가 2^30자를 넘으면 오류를 내지 않고
+/// 웹 프로세스를 끝내고, 그 아래에서도 글 크기의 11배가 넘는 메모리를 쓴다(바이트로 받으면 6배).
+fn answer(command: &str, mut value: Value) -> AppResult<InvokeResponseBody> {
+    let fields = text_fields(command);
+    let body = if fields.is_empty() {
+        InvokeResponseBody::Json(value.to_string())
+    } else {
+        let texts: Vec<(&str, String)> = fields
+            .iter()
+            .filter_map(|key| match value.get_mut(*key).map(Value::take) {
+                Some(Value::String(text)) => Some((*key, text)),
+                _ => None,
+            })
+            .collect();
+        let sizes: Vec<(&str, usize)> = texts.iter().map(|(k, t)| (*k, t.len())).collect();
+        let head = serde_json::to_vec(&json!({ "value": value, "texts": sizes }))?;
+        let size = 4 + head.len() + texts.iter().map(|(_, t)| t.len()).sum::<usize>();
+        let mut bytes = Vec::with_capacity(size);
+        bytes.extend((head.len() as u32).to_le_bytes());
+        bytes.extend(head);
+        for (_, text) in texts {
+            bytes.extend(text.into_bytes());
+        }
+        InvokeResponseBody::Raw(bytes)
+    };
+    let size = match &body {
+        InvokeResponseBody::Json(s) => s.len(),
+        InvokeResponseBody::Raw(b) => b.len(),
+    };
+    if size >= BIG_ANSWER {
+        tracing::info!("{command}: 답 {}MB", size / 1_000_000);
+    }
+    Ok(body)
+}
+
 /// 이 창의 명령을 돌린다. 인자에 `device`가 있으면 그 호스트의 앱에 보내고, 없으면 이 기기에서 돌린다. 명령 자체는 기기를 모른다.
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     |invoke| {
@@ -157,7 +205,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
                     .clone();
                 Box::pin(run(&client, &command, params, sink)).await
             };
-            Ok(work.await?)
+            Ok(Response::new(answer(&command, work.await?)?))
         });
         true
     }
@@ -189,7 +237,6 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use std::sync::mpsc::{Receiver, channel};
     use std::time::Duration;
 
@@ -200,6 +247,26 @@ mod tests {
             Event::Bytes(_) => true,
         });
         (sink, rx)
+    }
+
+    // 잡는 결함: 파일 내용이 JSON 글자로 실려 큰 파일에서 웹 프로세스가 죽거나, 글의 차례 · 바이트 수가 어긋나 화면에 다른 글이 뜬다.
+    // 형식은 화면의 `unpackTexts`(src/invoke.ts)와 같아야 한다.
+    #[test]
+    fn file_texts_follow_the_head_as_raw_bytes() {
+        let answer = answer(
+            "git_file_versions",
+            json!({ "root": "/r", "old": "\u{feff}가\"\\\n", "new": null }),
+        )
+        .unwrap();
+        let InvokeResponseBody::Raw(bytes) = answer else {
+            panic!("{answer:?}")
+        };
+        let end = 4 + u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes[4..end]).unwrap(),
+            json!({ "value": { "root": "/r", "old": null, "new": null }, "texts": [["old", 9]] })
+        );
+        assert_eq!(&bytes[end..], b"\xef\xbb\xbf\xea\xb0\x80\"\\\n");
     }
 
     fn git(dir: &std::path::Path, args: &[&str]) {

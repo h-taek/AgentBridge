@@ -301,10 +301,14 @@ export function EditorBody(props: BodyProps) {
     setDocs(props.tab.id, undefined);
   });
 
+  const canOpenAnyway = () => {
+    const s = doc.status();
+    return s.kind === 'tooLarge' && !s.final;
+  };
   const statusText = () => {
     const s = doc.status();
     if (s.kind === 'binary') return t('editor.binary');
-    if (s.kind === 'tooLarge') return t('editor.tooLarge');
+    if (s.kind === 'tooLarge') return t(s.final ? 'editor.tooLargeToOpen' : 'editor.tooLarge');
     if (s.kind === 'error') return t('editor.openFailed', [s.message]);
     return '';
   };
@@ -368,7 +372,7 @@ export function EditorBody(props: BodyProps) {
       <Show when={statusText()}>
         <div class="emsg">
           {statusText()}
-          <Show when={doc.status().kind === 'tooLarge'}>
+          <Show when={canOpenAnyway()}>
             <button type="button" class="btn2" data-probe="tab.editor.openAnyway" onClick={() => void doc.openAnyway()}>
               {t('editor.openAnyway')}
             </button>

@@ -38,6 +38,28 @@ export function toAppError(e: unknown): AppError {
 /** 에이전트에게 돌려주거나 로그에 남길 원문. */
 export const rawMessage = (e: unknown): string => (e instanceof AppError ? e.raw : e instanceof Error ? e.message : String(e));
 
+/**
+ * 파일 내용을 싣는 답을 푼다(만드는 쪽은 `src-tauri/src/service/mod.rs`의 `answer`): `[머리 길이 u32 LE][머리 JSON][글 바이트…]`.
+ * 파일의 BOM은 내용의 일부라 떼지 않는다.
+ */
+export function unpackTexts(answer: unknown): unknown {
+  // 앱 프로토콜이 막혀 Tauri가 다른 길로 보내면 바이트가 숫자 배열로 온다.
+  const buffer = Array.isArray(answer) ? new Uint8Array(answer).buffer : answer;
+  if (!(buffer instanceof ArrayBuffer)) return answer;
+  const read = (from: number, size: number) => new TextDecoder('utf-8', { ignoreBOM: true }).decode(new Uint8Array(buffer, from, size));
+  const size = new DataView(buffer).getUint32(0, true);
+  const { value, texts } = JSON.parse(read(4, size)) as { value: Record<string, unknown>; texts: [string, number][] };
+  let at = 4 + size;
+  for (const [key, bytes] of texts) {
+    value[key] = read(at, bytes);
+    at += bytes;
+  }
+  return value;
+}
+
+/** 답에 파일 내용이 실리는 명령. */
+const TEXT_RESULT: ReadonlySet<string> = new Set(['fs_read', 'git_file_versions', 'github_pr_file_versions']);
+
 const ROUTED = /^(fs|git|github|kernel|mobile)_/;
 /** 답이 글자(또는 글자 목록)인 명령의 뜻. */
 const PATH_RESULT: ReadonlySet<string> = new Set(['fs_copy', 'fs_real_path', 'git_toplevel']);
@@ -50,8 +72,12 @@ async function routed<T>(command: string, args: Record<string, unknown>, at: Dev
     device = k.device;
     value = { ...value, id: k.path };
   }
-  if (device === undefined || device === LOCAL) return invoke<T>(command, value);
-  const r = await invoke<T>(command, { ...value, device });
+  const run = async (args: Record<string, unknown>) => {
+    const answer = await invoke<T>(command, args);
+    return TEXT_RESULT.has(command) ? (unpackTexts(answer) as T) : answer;
+  };
+  if (device === undefined || device === LOCAL) return run(value);
+  const r = await run({ ...value, device });
   if (command === 'kernel_start') return idOf(device, r as string) as T;
   return wrapIn(device, r, PATH_RESULT.has(command) ? 'path' : '');
 }

@@ -6,6 +6,7 @@
 // - 읽기·쓰기는 한 줄로 세운다. 저장하는 동안 온 이벤트는 저장이 끝난 뒤 확인해 메아리를 바깥 변경으로 잘못 보지 않는다.
 // - 파일이 지워지면 탭은 남기고 deleted를 켠다. 그 뒤 고치면(또는 수정이 남은 채 닫으면) 다시 만들어 저장한다(VS Code).
 import { createSignal } from 'solid-js';
+import { coalesced } from '../../coalesced';
 import type { FsReadResult } from '../../panels/files/api';
 
 export interface DocFs {
@@ -24,7 +25,8 @@ export type DocStatus =
   | { kind: 'loading' }
   | { kind: 'ready' }
   | { kind: 'binary' }
-  | { kind: 'tooLarge' }
+  /** `final`이면 확인해도 열 수 없는 크기다. */
+  | { kind: 'tooLarge'; final: boolean }
   | { kind: 'error'; message: string };
 
 /** CodeMirror가 줄을 나누는 방식(`\r\n`·`\r`·`\n`). 화면의 글과 비교하는 모든 글은 이 표기(LF)로 맞춘다. */
@@ -198,10 +200,8 @@ export class FileDoc {
     return this.stalled ? Promise.resolve() : saved;
   }
 
-  /** 감시가 이 경로(또는 그 위 폴더)의 변경을 알렸다. */
-  externalChange(): Promise<void> {
-    return this.enqueue(() => this.check());
-  }
+  /** 감시가 이 경로(또는 그 위 폴더)의 변경을 알렸다. 확인하는 동안 온 알림은 한 번으로 묶는다. */
+  readonly externalChange = coalesced(() => this.enqueue(() => this.check()));
 
   /** 탭 경로가 바뀌었다(이름 바꾸기). 새 경로로 다시 확인한다 — 내용이 같으면 수정과 되돌리기 기록이 그대로 남는다. */
   setPath(path: string): Promise<void> {
@@ -288,7 +288,7 @@ export class FileDoc {
     }
   }
 
-  /** 큰 파일 안내에서 사용자가 열기를 확인했다. 이 탭은 이후 크기와 상관없이 읽는다. */
+  /** 큰 파일 안내에서 사용자가 열기를 확인했다. 이 탭은 이후 확인 없이 읽는다. */
   openAnyway(): Promise<void> {
     this.forced = true;
     return this.load();
@@ -299,7 +299,7 @@ export class FileDoc {
       const r = await this.fs.read(this.currentPath, this.forced);
       this.setDeleted(false);
       this.adopt(r);
-      this.setStatus(r.tooLarge ? { kind: 'tooLarge' } : r.binary || r.content === null ? { kind: 'binary' } : { kind: 'ready' });
+      this.setStatus(r.tooLarge ? { kind: 'tooLarge', final: !!r.tooLargeToOpen } : r.binary || r.content === null ? { kind: 'binary' } : { kind: 'ready' });
     } catch (e) {
       if (kindOf(e) !== 'not-found') {
         this.setStatus({ kind: 'error', message: messageOf(e) });
@@ -318,7 +318,7 @@ export class FileDoc {
     this.adopt(r);
     this.setSaveFailed(false);
     if (r.content === null) {
-      this.setStatus(r.tooLarge ? { kind: 'tooLarge' } : { kind: 'binary' });
+      this.setStatus(r.tooLarge ? { kind: 'tooLarge', final: !!r.tooLargeToOpen } : { kind: 'binary' });
       return;
     }
     this.surface?.setText(this.base!.text);

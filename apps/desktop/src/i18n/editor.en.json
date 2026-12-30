@@ -7,6 +7,7 @@
   "keepMine": "Keep mine",
   "binary": "This file can’t be displayed because it is binary or uses an unsupported text encoding.",
   "tooLarge": "The file is larger than 500 MB. Opening it may be slow or use a lot of memory.",
+  "tooLargeToOpen": "The file is larger than 1 GB and can’t be opened.",
   "openFailed": "Couldn’t open the file: {0}",
   "saveFailed": "Couldn’t save '{0}': {1}",
   "showSource": "Show source",

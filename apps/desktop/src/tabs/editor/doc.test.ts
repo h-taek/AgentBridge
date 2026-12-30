@@ -251,6 +251,28 @@ describe('outside changes', () => {
     expect(doc.band()).toBe(false);
   });
 
+  // 잡는 결함: 계속 자라는 큰 로그를 열어 두면 알림마다 전체 읽기가 줄에 쌓여, 파일이 멈춘 뒤에도 끝없이 읽고 메모리가 는다. 묶느라 마지막
+  // 변경을 놓치면 옛 내용이 남는다.
+  it('folds the changes that arrive during a read into one more read', async () => {
+    const { doc, disk, text } = await openDoc('0');
+    const read = disk.fs.read;
+    let reads = 0;
+    disk.fs.read = async (path, force) => {
+      reads++;
+      const r = await read(path, force);
+      await new Promise((done) => setTimeout(done, 1000));
+      return r;
+    };
+    for (let i = 1; i <= 9; i++) {
+      disk.files.set(PATH, String(i));
+      void doc.externalChange();
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reads).toBe(2);
+    expect(text()).toBe('9');
+  });
+
   // 잡는 결함: 저장하지 않은 수정이 있는 탭이 바깥 변경을 덮어쓰거나(자동 저장이 이어진다) 내 수정을 버린다.
   it('stops saving and raises the band when the tab has edits', async () => {
     const { doc, disk, type, text } = await openDoc('a');

@@ -210,10 +210,14 @@ export function NotebookBody(props: BodyProps) {
     setDocs(props.tab.id, undefined);
   });
 
+  const canOpenAnyway = () => {
+    const s = doc.status();
+    return s.kind === 'tooLarge' && !s.final;
+  };
   const statusText = () => {
     const s = doc.status();
     if (s.kind === 'binary') return t('editor.binary');
-    if (s.kind === 'tooLarge') return t('editor.tooLarge');
+    if (s.kind === 'tooLarge') return t(s.final ? 'editor.tooLargeToOpen' : 'editor.tooLarge');
     if (s.kind === 'error') return t('editor.openFailed', [s.message]);
     const p = parseError();
     return s.kind === 'ready' && p ? t('notebook.parseFailed', [p]) : '';
@@ -305,7 +309,7 @@ export function NotebookBody(props: BodyProps) {
         fallback={
           <div class="emsg">
             {statusText()}
-            <Show when={doc.status().kind === 'tooLarge'}>
+            <Show when={canOpenAnyway()}>
               <button type="button" class="btn2" onClick={() => void doc.openAnyway()}>
                 {t('editor.openAnyway')}
               </button>

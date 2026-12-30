@@ -27,7 +27,7 @@ use crate::service::{Args, Client, Event, Sink, out, unknown};
 use access::Root;
 pub use access::{Access, EXCLUDED, Op};
 pub use find::Found;
-pub use ops::{Entry, MAX_READ_BYTES, ReadResult};
+pub use ops::{Entry, MAX_READ_BYTES, MAX_TEXT_BYTES, ReadResult};
 
 const MAIN: &str = "main";
 

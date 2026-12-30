@@ -6,6 +6,7 @@
 //   고른 줄을 쪽·줄 번호·내용으로 찾아 따라간다. 못 찾으면 선택은 풀고 메모 글은 남긴다.
 // - 메모 칸의 세션 목록은 그 워크스페이스의 하니스 세션 전부다. 보낼 때 끝났으면 `session.sendPrompt` 대신 거절한다.
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js';
+import { coalesced } from '../../coalesced';
 import { buildDiffNotePrompt } from '@ergane/ui/payload';
 import type { SessionListItem } from '@ergane/ui/protocol';
 import { request } from '../../core/client';
@@ -31,7 +32,8 @@ import './diff.css';
 type Load =
   | { kind: 'loading' }
   | { kind: 'binary' }
-  | { kind: 'large' }
+  /** `final`이면 확인해도 열 수 없는 크기다. */
+  | { kind: 'large'; final: boolean }
   | { kind: 'error'; message: string }
   | { kind: 'ready'; hunks: Hunk[]; index: LineIndex };
 
@@ -116,24 +118,28 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
     void toast({ kind: 'warn', message: t('diff.selectionLost') });
   };
 
-  let seq = 0;
-  /** 큰 파일 안내에서 사용자가 열기를 확인했다. 이 탭은 이후 크기와 상관없이 읽는다. */
+  /** 큰 파일 안내에서 사용자가 열기를 확인했다. 이 탭은 이후 확인 없이 읽는다. */
   let forced = false;
-  const reload = async () => {
-    const mine = ++seq;
+  let closed = false;
+  onCleanup(() => (closed = true));
+  // 알림이 읽는 것보다 자주 와도 읽기가 겹치지 않는다.
+  // eslint-disable-next-line solid/reactivity -- 반응 범위 밖에서 부르고, 신호는 `untrack`으로 읽는다
+  const reload = coalesced(async () => {
+    if (closed) return;
     const s = untrack(src);
+    const force = forced;
     try {
       const r =
         s.source === 'pr'
-          ? await githubPrFileVersions(s.cwd, s.number, s.path, (s as { repo?: string }).repo, forced)
-          : await gitFileVersions(s.cwd, s.path, s.source, s.source === 'commit' ? s.sha : undefined, forced);
-      if (mine !== seq) return;
+          ? await githubPrFileVersions(s.cwd, s.number, s.path, (s as { repo?: string }).repo, force)
+          : await gitFileVersions(s.cwd, s.path, s.source, s.source === 'commit' ? s.sha : undefined, force);
+      if (closed) return;
       setRepoRoot(r.root);
       if (r.binary) {
         setLoad({ kind: 'binary' });
         loseSelection();
       } else if (r.tooLarge) {
-        setLoad({ kind: 'large' });
+        setLoad({ kind: 'large', final: force });
         loseSelection();
       } else {
         const ops = diffLines(r.old, r.new);
@@ -143,12 +149,11 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
         followSelection(next, index);
       }
     } catch (e) {
-      if (mine === seq) {
-        setLoad({ kind: 'error', message: errorText(e) });
-        loseSelection();
-      }
+      if (closed) return;
+      setLoad({ kind: 'error', message: errorText(e) });
+      loseSelection();
     }
-  };
+  });
 
   onMount(() => {
     void reload();
@@ -480,18 +485,20 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
     if (l.kind === 'large')
       return (
         <div class="dt-msg">
-          {t('diff.tooLarge')}
-          <button
-            type="button"
-            class="btn2"
-            data-probe="diff.openAnyway"
-            onClick={() => {
-              forced = true;
-              void reload();
-            }}
-          >
-            {t('editor.openAnyway')}
-          </button>
+          {t(l.final ? 'editor.tooLargeToOpen' : 'diff.tooLarge')}
+          <Show when={!l.final}>
+            <button
+              type="button"
+              class="btn2"
+              data-probe="diff.openAnyway"
+              onClick={() => {
+                forced = true;
+                void reload();
+              }}
+            >
+              {t('editor.openAnyway')}
+            </button>
+          </Show>
         </div>
       );
     if (l.kind === 'error') return <div class="dt-msg">{t('diff.loadFailed', [l.message])}</div>;

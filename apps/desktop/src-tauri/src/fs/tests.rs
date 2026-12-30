@@ -957,15 +957,33 @@ fn a_missing_memory_folder_reveals_the_nearest_existing_parent_inside_the_core_h
 }
 
 // 잡는 결함: 큰 파일 확인 기준이 500MB가 아니어서(예전 10MB) 보통 크기의 큰 글 파일이 편집기에 안 열리거나, 기준을 넘는 파일을
-// 확인 없이 메모리에 다 올린다(spec/02 6.3절).
+// 확인 없이 메모리에 다 올린다(spec/02 6.3절). 편집기가 다루지 못하는 크기(1GB)를 열겠냐고 묻거나 보내 화면이 멈추고, 열어도 볼 수 없는
+// 이진 파일(나눈 압축 파일 등)을 열겠냐고 묻는다.
 #[test]
 fn text_up_to_500mb_opens_and_beyond_it_waits_for_confirmation() {
     let f = fixture(None);
     std::fs::write(f.ws.join("mid.txt"), vec![b'a'; 10 * 1024 * 1024 + 1]).unwrap();
     let mid = f.fs.read(f.ws.join("mid.txt")).unwrap();
     assert!(!mid.too_large && mid.content.is_some());
-    let big = std::fs::File::create(f.ws.join("big.txt")).unwrap();
-    big.set_len(ops::MAX_READ_BYTES + 1).unwrap();
-    let r = f.fs.read(f.ws.join("big.txt")).unwrap();
-    assert!(r.too_large && r.content.is_none());
+    // 뒤가 빈(디스크를 쓰지 않는) 파일이다.
+    let sized = |name: &str, head: &[u8], len: u64| {
+        std::fs::write(f.ws.join(name), head).unwrap();
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(f.ws.join(name))
+            .unwrap();
+        file.set_len(len).unwrap();
+        f.ws.join(name)
+    };
+    let big = sized("big.txt", &[b'a'; 8000], ops::MAX_READ_BYTES + 1);
+    let r = f.fs.read(big).unwrap();
+    assert!(r.too_large && !r.too_large_to_open && r.content.is_none());
+    let huge = sized("huge.txt", &[b'a'; 8000], ops::MAX_TEXT_BYTES + 1);
+    for force in [false, true] {
+        let r = f.fs.read_sized(huge.clone(), force).unwrap();
+        assert!(r.too_large_to_open && r.content.is_none());
+    }
+    let binary = sized("split.z01", b"PK\x07\x08\0", ops::MAX_READ_BYTES + 1);
+    let r = f.fs.read(binary).unwrap();
+    assert!(r.binary && !r.too_large);
 }

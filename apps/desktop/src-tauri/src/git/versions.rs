@@ -7,13 +7,14 @@
 //! - 서브모듈(gitlink)은 `git diff`처럼 `Subproject commit <해시>` 한 줄이고, 작업 트리 쪽이 더러우면 `-dirty`가 붙는다.
 //! - 작업 파일은 실제 경로(중간 링크 포함)가 저장소 안일 때만 읽는다. 파일 자체가 링크면 가리키는 글이 내용이다.
 //! - 이진(앞 8000바이트에 NUL)이면 `binary: true`, 한쪽이 큰 파일 확인 기준(500MiB)을 넘으면 `tooLarge: true`(`force`면 크기를
-//!   보지 않는다)이고 둘 다 `old`·`new`는 `null`이다.
+//!   보지 않는다)이고 둘 다 `old`·`new`는 `null`이다. 확인해도 싣지 않는 크기(`MAX_TEXT_BYTES`)는 파일 읽기와 같다.
 
 use std::path::{Component, Path};
 
 use serde::Serialize;
 
 use crate::error::{AppError, AppResult, OUTSIDE_ROOT};
+use crate::fs::MAX_TEXT_BYTES;
 
 use super::history;
 use super::repo::Repo;
@@ -205,7 +206,7 @@ pub async fn file_versions(
     force: bool,
 ) -> AppResult<Versions> {
     check_path(path)?;
-    let limit = if force { u64::MAX } else { MAX_BYTES };
+    let limit = if force { MAX_TEXT_BYTES } else { MAX_BYTES };
     let (old, new) = match source {
         "worktree" => (
             blob(repo, None, path, limit).await?,

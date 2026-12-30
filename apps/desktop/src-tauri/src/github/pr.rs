@@ -401,7 +401,11 @@ pub async fn file_versions(
     path: &str,
     force: bool,
 ) -> AppResult<Versions> {
-    let limit = if force { usize::MAX } else { MAX_BYTES };
+    let limit = if force {
+        crate::fs::MAX_TEXT_BYTES as usize
+    } else {
+        MAX_BYTES
+    };
     let (root, repo) = repo::find(cwd, pin).await?;
     let files = files_in(gh, &repo, number).await?;
     let file = files
