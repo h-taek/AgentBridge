@@ -11,6 +11,13 @@
   { "a": "0.12.2+dev.local", "b": "0.12.2", "expected": 1 },
   { "a": "0.12.2+dev.local", "b": "0.12.2+dev.20261216060000000.aaaa", "expected": -1 },
   { "a": "0.12.2-beta.1", "b": "0.12.1", "expected": 1 },
+  { "a": "0.13.0-dev.1", "b": "0.12.9", "expected": 1 },
+  { "a": "0.13.0-dev.2", "b": "0.13.0-dev.1", "expected": 1 },
+  { "a": "0.13.0-dev.2", "b": "0.13.0-dev.10", "expected": -1 },
+  { "a": "0.13.0-dev.15", "b": "0.13.0", "expected": -1 },
+  { "a": "0.13.0", "b": "0.13.0-dev.15", "expected": 1 },
+  { "a": "0.13.1-dev.1", "b": "0.13.0", "expected": 1 },
+  { "a": "0.13.0-dev.3", "b": "0.13.0+dev.20261231000000000.aaaa", "expected": -1 },
   { "a": "0.12.2", "b": "garbage", "expected": 1 },
   { "a": "garbage", "b": "0.12.2", "expected": -1 },
   { "a": "garbage", "b": "rubbish", "expected": 1 }

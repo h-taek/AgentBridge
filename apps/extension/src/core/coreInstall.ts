@@ -32,13 +32,14 @@ export function coreLocation(opts: { home: string; dev: boolean; extensionPath: 
 }
 
 // ─── 버전 비교 — crates/core/src/install/version.rs의 compare_versions와 같은 규칙 ───
-// 글자가 같을 때만 0. semver로 먼저 가리고, 같은 semver 안에서는 배포 < `+dev.local` < `+dev.<빌드 시각>`(시각 오름차순).
+// 글자가 같을 때만 0. semver로 먼저 가리고, 같은 semver 안에서는 미리 빌드 `-dev.<번호>`(번호 오름차순) < 배포 < `+dev.local`
+// < `+dev.<빌드 시각>`(시각 오름차순).
 // 같은 semver·같은 시각에 난수만 다르면 a를 새것으로 본다. 한쪽이 읽히지 않으면 읽히는 쪽이 새것이다.
 
 interface ParsedVersion {
   semver: [number, number, number];
-  /** 0 배포, 1 `+dev.local`, 2 `+dev.<시각>`. */
-  devRank: 0 | 1 | 2;
+  /** 0 미리 빌드, 1 배포, 2 `+dev.local`, 3 `+dev.<시각>`. */
+  devRank: 0 | 1 | 2 | 3;
   stamp: bigint;
 }
 
@@ -47,13 +48,20 @@ function parseVersion(raw: string): ParsedVersion | null {
   const plus = trimmed.indexOf('+');
   const corePart = plus >= 0 ? trimmed.slice(0, plus) : trimmed;
   const meta = plus >= 0 ? trimmed.slice(plus + 1) : null;
-  const nums = corePart.split('-')[0].split('.');
+  const dash = corePart.indexOf('-');
+  const pre = dash >= 0 ? corePart.slice(dash + 1) : null;
+  const nums = (dash >= 0 ? corePart.slice(0, dash) : corePart).split('.');
   if (nums.length !== 3 || !nums.every((n) => /^\d+$/.test(n))) return null;
   const semver = nums.map(Number) as [number, number, number];
-  if (meta === null) return { semver, devRank: 0, stamp: 0n };
+  if (meta === null) {
+    if (pre === null) return { semver, devRank: 1, stamp: 0n };
+    // `-dev.<번호>`가 아닌 pre-release는 번호 0으로 본다.
+    const n = /^dev\.(\d+)$/.exec(pre)?.[1];
+    return { semver, devRank: 0, stamp: BigInt(n ?? 0) };
+  }
   const first = meta.startsWith('dev.') ? meta.slice(4).split('.')[0] : '';
-  if (/^\d+$/.test(first)) return { semver, devRank: 2, stamp: BigInt(first) };
-  return { semver, devRank: 1, stamp: 0n };
+  if (/^\d+$/.test(first)) return { semver, devRank: 3, stamp: BigInt(first) };
+  return { semver, devRank: 2, stamp: 0n };
 }
 
 export function compareVersions(a: string, b: string): -1 | 0 | 1 {

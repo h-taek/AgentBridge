@@ -267,7 +267,9 @@
     "test": "pnpm --filter ergane-ext test && pnpm --filter @ergane/desktop test && node --test 'scripts/*.test.mjs'",
     "vscode:prepublish": "pnpm --filter ergane-ext run vscode:prepublish",
     "package": "vsce package --no-dependencies --target darwin-arm64 --changelog-path apps/extension/CHANGELOG.md",
-    "package:desktop": "node scripts/package-desktop.mjs"
+    "package:desktop": "node scripts/package-desktop.mjs",
+    "package:dev": "node scripts/package-extension-dev.mjs",
+    "package:desktop:dev": "node scripts/package-desktop.mjs --dev"
   },
   "devDependencies": {
     "@vscode/vsce": "4.1.1",
