@@ -56,6 +56,14 @@ function apply(fn: (s: AppState) => AppState): void {
 }
 
 const listedOn = (device: Device): string[] => state.listed.filter((p) => deviceOf(p) === device);
+/** 그 경로들 가운데 이미 프로젝트로 아는 것의 workspaceId. core는 이 가운데 지운 것을 다시 만들지 않는다. */
+const knownIds = (paths: readonly string[]): string[] => paths.flatMap((p) => A.listedEntry(unwrap(state), p)?.workspaceId ?? []);
+
+/** 알린 목록 가운데 지운 프로젝트라고 답한 것을 받는 곳(shell/release.ts). */
+let onDeleted: (paths: string[]) => void = () => undefined;
+export function setDeletedHandler(fn: (paths: string[]) => void): void {
+  onDeleted = fn;
+}
 // 목록을 받기 전에 되살린 탭의 세션은 그 탭이 든 워크스페이스의 기기 것이다.
 setSessionPlace((id) => {
   const at = A.findSessionTab(unwrap(state), id);
@@ -212,7 +220,7 @@ function syncWorkspaces(): Promise<void> {
   const paths = listedOn(LOCAL);
   const seq = ++syncSeq;
   sentLists.set(seq, listKey(paths));
-  return setWorkspaces(paths).then(
+  return setWorkspaces(paths, LOCAL, knownIds(paths)).then(
     (result) => settle(seq, { result }),
     (error: unknown) => settle(seq, { error }),
   );
@@ -224,7 +232,8 @@ function syncWorkspaces(): Promise<void> {
  */
 function syncRemote(device: Device): Promise<void> {
   if (!online(device)) return Promise.resolve();
-  return setWorkspaces(listedOn(device), device).then(
+  const paths = listedOn(device);
+  return setWorkspaces(paths, device, knownIds(paths)).then(
     (result) => applyRemoteIds(device, result),
     () => undefined,
   );
@@ -255,7 +264,7 @@ function rollBack(reason: string): void {
 
 function applyIds(result: HostWorkspacesSetResult): void {
   const gone = takeIds(LOCAL, result);
-  confirmed = result.workspaces.filter((r) => r.workspaceId !== null && !gone.has(r.path)).map((r) => r.path);
+  confirmed = result.workspaces.filter((r) => (r.workspaceId !== null || r.deleted) && !gone.has(r.path)).map((r) => r.path);
 }
 
 const applyRemoteIds = (device: Device, result: HostWorkspacesSetResult): void => void takeIds(device, result);
@@ -263,10 +272,10 @@ const applyRemoteIds = (device: Device, result: HostWorkspacesSetResult): void =
 /** 답의 id를 넣고, 막혔거나 겹친 폴더를 빼고 알린다. 뺀 경로를 돌려준다. */
 function takeIds(device: Device, result: HostWorkspacesSetResult): Set<string> {
   const before = unwrap(state);
-  const { state: next, dropped } = A.applyWorkspaceIds(before, result);
+  const { state: next, dropped, deleted } = A.applyWorkspaceIds(before, result);
   // id가 새로 생겼거나 바뀐 워크스페이스, 그리고 목록을 아직 받지 않은 워크스페이스(복원한 것)는 세션 목록을 받는다.
   const newIds = next.listed.filter(
-    (p) => deviceOf(p) === device && (A.listedEntry(next, p)?.workspaceId !== A.listedEntry(before, p)?.workspaceId || !(p in before.sessions)),
+    (p) => deviceOf(p) === device && !deleted.includes(p) && (A.listedEntry(next, p)?.workspaceId !== A.listedEntry(before, p)?.workspaceId || !(p in before.sessions)),
   );
   apply(() => next);
   for (const d of dropped) {
@@ -277,6 +286,7 @@ function takeIds(device: Device, result: HostWorkspacesSetResult): Set<string> {
     toast({ kind: 'error', message });
   }
   for (const p of newIds) void refreshSessions(p);
+  if (deleted.length > 0) onDeleted(deleted);
   return new Set(dropped.map((d) => d.path));
 }
 

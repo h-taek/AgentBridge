@@ -263,8 +263,9 @@ async fn core_link_set_workspaces<R: Runtime>(
     device: Option<String>,
     generation: u64,
     paths: Vec<String>,
+    known: Vec<String>,
 ) -> AppResult<Value> {
-    let answer = pick(&app, device.as_deref())?.set_workspaces(generation, paths);
+    let answer = pick(&app, device.as_deref())?.set_workspaces(generation, paths, known);
     answer.await
 }
 

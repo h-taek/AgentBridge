@@ -548,17 +548,25 @@ export function closeSplit(s: AppState): AppState {
   return n;
 }
 
-/** 경로마다 core가 돌려준 workspaceId를 넣는다. 막힌 폴더와 앞 경로와 같은 id로 풀린 경로는 빼고 알릴 것으로 돌려준다. */
+/**
+ * 경로마다 core가 돌려준 workspaceId를 넣는다. 막힌 폴더와 앞 경로와 같은 id로 풀린 경로는 빼고 알릴 것으로 돌려준다.
+ * 그사이 지운 프로젝트(`deleted`)는 저장할 것이 있을 수 있어 빼지 않고 경로만 돌려준다.
+ */
 export function applyWorkspaceIds(
   s: AppState,
   result: HostWorkspacesSetResult,
-): { state: AppState; dropped: { path: string; reason: 'blocked' | 'duplicate'; message?: string; other?: string }[] } {
+): { state: AppState; dropped: { path: string; reason: 'blocked' | 'duplicate'; message?: string; other?: string }[]; deleted: string[] } {
   let n = draft(s);
+  const deleted: string[] = [];
   const dropped: { path: string; reason: 'blocked' | 'duplicate'; message?: string; other?: string }[] = [];
   const owner = new Map<string, string>();
   for (const path of [...n.listed]) {
     const answer = result.workspaces.find((r) => r.path === path);
     if (!answer) continue;
+    if (answer.deleted) {
+      deleted.push(path);
+      continue;
+    }
     if (answer.workspaceId === null) {
       dropped.push({ path, reason: 'blocked', message: answer.error?.message });
       n = forgetWorkspace(n, path);
@@ -575,7 +583,7 @@ export function applyWorkspaceIds(
     if (w) w.workspaceId = answer.workspaceId;
     else if (n.parked[path]) n.parked[path].workspaceId = answer.workspaceId;
   }
-  return { state: n, dropped };
+  return { state: n, dropped, deleted };
 }
 
 export function setSessions(s: AppState, path: string, items: SessionListItem[]): AppState {

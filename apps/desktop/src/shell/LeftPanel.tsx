@@ -9,11 +9,11 @@ import { isNoFolder, workspaceName } from './scratchpad';
 import { runCommand } from '../commands/registry';
 import { t } from '../i18n';
 import { confirm, openMenu, toast } from '../overlays';
-import { findSessionTab, listedEntry } from '../state/actions';
+import { findSessionTab, listedEntry, sessionTitle } from '../state/actions';
 import { forgetWorkspace, openContext, openNewSession, openSessionTab, openWorkspace, refreshSessions, resizeLeft, setCenter, setLeft, startSession, state, errorText } from '../state/store';
 import { catalog, isMissing, refreshInstall } from '../screens/new-session/catalog';
 import { HARNESSES, harnessName } from '../screens/new-session/model';
-import { openWorkspaceMenu, requestCloseWorkspaces } from './actions';
+import { collectDiscardLines, confirmClosing, openWorkspaceMenu, projectTabs, settleBeforeClose } from './actions';
 import { online } from '../core/devices';
 import { deviceOf } from '../core/ref';
 import { coordinatorEnabled, graphEnabled } from '../core/switches';
@@ -339,7 +339,7 @@ function WorkspaceSessions(props: { path: string }) {
     );
     if (picked === 'open') openWorkspace(props.path);
     else if (picked === 'rename') setHeadText(title());
-    else if (picked === 'delete') await deleteProject(props.path, closed(), items().length);
+    else if (picked === 'delete') await deleteProject(props.path, items().length);
   };
   // 접힘은 프로젝트마다 창 상태에 남는다('프로젝트' 묶음을 닫았다 열어도, 앱을 다시 열어도). 접었다 다시 펴면 처음 모양
   // (메인 6개 + '더 보기', 서브 접힘)으로 돌아간다.
@@ -635,21 +635,32 @@ function RenameInput(props: { name: string; text: string; onText: (t: string) =>
 
 /**
  * 프로젝트 삭제(spec/02 6.1절): 확인 창 뒤 이 프로젝트의 Ergane 데이터를 모두 지운다(workspace.delete — 세션마다
- * session.delete와 같은 삭제, 그다음 워크스페이스 폴더). 사용자의 프로젝트 폴더는 그대로다. 탭이 열려 있으면 탭 닫기 확인
- * (돌던 세션·저장 안 한 파일)을 먼저 거친다. 다 지운 뒤에야 목록에서 뺀다(실패하면 목록에 남기고 사유를 알린다).
+ * session.delete와 같은 삭제, 그다음 워크스페이스 폴더). 사용자의 프로젝트 폴더는 그대로다. 확인 창에는 어느 화면에서든 작업
+ * 중인 세션을 함께 보이고, 이 화면의 저장하지 못한 수정은 버릴지 따로 묻는다. 다른 화면은 core가 먼저 닫게 한다. 다 지운
+ * 뒤에야 탭을 닫고 목록에서 뺀다(실패하면 그대로 두고 사유를 알린다).
  */
-async function deleteProject(path: string, closed: boolean, sessions: number): Promise<void> {
+async function deleteProject(path: string, sessions: number): Promise<void> {
   const entry = listedEntry(state, path);
+  const name = entry?.title ?? path;
+  const listed = entry?.workspaceId
+    ? await request('session.list', { workspaceId: entry.workspaceId }).catch(() => state.sessions[path] ?? [])
+    : [];
+  const working = listed
+    .filter((i) => i.running && i.activity === 'running')
+    .map((i) => ({ label: sessionTitle(i), detail: name, harness: i.model ?? undefined }));
   const choice = await confirm({
-    title: t('shell.left.deleteProjectTitle', [entry?.title ?? path]),
+    title: t('shell.left.deleteProjectTitle', [name]),
     body: t('shell.left.deleteProjectBody', [sessions]),
+    list: working.length > 0 ? [{ header: t('shell.close.sessionsHeader') }, ...working] : undefined,
     actions: [
       { id: 'cancel', label: t('shell.common.cancel') },
       { id: 'delete', label: t('shell.common.delete'), primary: true },
     ],
   });
   if (choice !== 'delete') return;
-  if (!closed && !(await requestCloseWorkspaces([path]))) return;
+  const tabs = projectTabs(path);
+  const discards = await collectDiscardLines(tabs);
+  if (!(await confirmClosing([], discards)) || !(await settleBeforeClose(tabs, discards))) return;
   if (entry?.workspaceId) {
     try {
       await request('workspace.delete', { workspaceId: entry.workspaceId });

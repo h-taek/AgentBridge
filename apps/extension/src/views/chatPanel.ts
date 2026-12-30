@@ -628,6 +628,11 @@ export class TabHub {
       api.on('session.closeTab', (p) => this.tabs.get(p.sessionId)?.onCloseTab()),
       api.on('session.reveal', (p) => h.reveal(p.sessionId)),
       api.on('session.openTab', (p) => h.openTab(p.sessionId)),
+      // 다른 화면이 이 폴더의 프로젝트를 지운다(spec/02 6.1절). 세션 탭만 닫고 폴더는 열어 둔다. 이 창에는 저장할 것이 없다.
+      api.on('workspace.release', (p) => {
+        if (p.phase === 'close' && p.workspaceId === api.workspace()?.workspaceId) for (const tab of this.all()) tab.onCloseTab();
+        void api.released({ requestId: p.requestId, unsaved: [] }).catch(() => undefined);
+      }),
       api.on('sessions.changed', (p) => {
         if (p.workspaceId === api.workspace()?.workspaceId) void this.refresh(h);
       }),

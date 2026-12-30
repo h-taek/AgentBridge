@@ -15,6 +15,7 @@ import { OverlayHost } from '../overlays/host';
 import { getScreen } from '../screens/registry';
 import type { Center } from '../state/model';
 import { connectStore, restoreWindow, setLeft, state } from '../state/store';
+import { connectRelease } from './release';
 import { Icon } from '../ui/icons';
 import { startConnectionScreens } from './connection';
 import { listenFileDrops } from './fileDrop';
@@ -46,6 +47,7 @@ export function Shell() {
     mountRemoteDialogs();
     const offs = [
       connectStore(),
+      connectRelease(),
       startRemotes(),
       startNotices(),
       startWhatsNew(),

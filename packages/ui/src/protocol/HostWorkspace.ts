@@ -5,4 +5,8 @@ export type HostWorkspace = { path: string,
 /**
  * 막힌 폴더면 null.
  */
-workspaceId: string | null, error?: KindMessage, };
+workspaceId: string | null, error?: KindMessage,
+/**
+ * `known`에 담아 알린 프로젝트를 그사이 지웠다. 화면은 그것을 목록에서 뺀다.
+ */
+deleted?: boolean, };

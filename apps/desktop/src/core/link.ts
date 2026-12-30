@@ -76,7 +76,7 @@ export interface Backend {
   /** 채널이 걸려 있지 않으면(채널이 죽음) 실패한다 — 화면은 채널을 다시 건다. */
   request(generation: number, reqId: number, method: string, params: unknown): Promise<void>;
   answer(generation: number, questionId: string, accept: boolean): Promise<void>;
-  setWorkspaces(generation: number, paths: string[]): Promise<HostWorkspacesSetResult>;
+  setWorkspaces(generation: number, paths: string[], known: string[]): Promise<HostWorkspacesSetResult>;
   ack(generation: number, sessionId: string, seq: number, openGen: number): Promise<void>;
   noticeAction(generation: number, epoch: number, noticeId: string, actionId: string): Promise<void>;
   /** 늦게 성공한 붙기(`late`)를 뗀다. 그 연결·붙기 번호가 아직 그 세션의 마지막일 때만 떼고, core가 뗀 뒤에 끝난다. */
@@ -689,9 +689,9 @@ export function createLink(backend: Backend, clock: { now(): number } = Date, op
     onWorkspaces(fn: (r: HostWorkspacesSetResult, epoch: number) => void): () => void {
       return addTo(workspaceFns, fn);
     },
-    async setWorkspaces(paths: string[]): Promise<HostWorkspacesSetResult> {
+    async setWorkspaces(paths: string[], known: string[]): Promise<HostWorkspacesSetResult> {
       try {
-        return await withGeneration((gen) => backend.setWorkspaces(gen, paths));
+        return await withGeneration((gen) => backend.setWorkspaces(gen, paths, known));
       } catch (e) {
         throw toCoreError(e);
       }

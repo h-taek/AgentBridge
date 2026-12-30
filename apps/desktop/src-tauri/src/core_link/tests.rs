@@ -549,7 +549,10 @@ fn client(m: &M, version: &str, opts: Opts) -> Client {
         generation: AtomicU64::new(0),
     };
     c.generation.store(c.link.generation(), Ordering::SeqCst);
-    drop(c.link.set_workspaces(c.generation(), opts.workspaces));
+    drop(
+        c.link
+            .set_workspaces(c.generation(), opts.workspaces, vec![]),
+    );
     c
 }
 
@@ -585,6 +588,7 @@ impl Client {
         self.link.set_workspaces(
             self.generation(),
             paths.iter().map(|p| p.to_string()).collect(),
+            vec![],
         )
     }
 
@@ -1667,6 +1671,33 @@ async fn an_answer_to_another_question_is_ignored() {
     wait_for(|| c.ready(), "교체 뒤 ready").await;
 }
 
+// 잡는 결함: 다시 붙어 목록을 또 보낼 때 앞서 답으로 받은 id를 싣지 않아, 그사이 지운 프로젝트를 core가 다시 만든다.
+#[tokio::test]
+async fn a_resent_workspace_list_carries_the_ids_already_answered() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let first = m.start_core(NEW);
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    c.link_set_workspaces(&["/a"]).await.unwrap();
+
+    first.shutdown();
+    let second = m.start_core(NEW);
+    let sent: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let s = Arc::clone(&sent);
+    second.handle_with("host.workspaces.set", move |p, tx, id| {
+        s.lock().unwrap().push(p.clone());
+        send(tx, &[ok(id, workspaces_result(p))]);
+        None
+    });
+    wait_for(|| c.ready_epochs().len() == 2, "다시 붙음").await;
+    assert_eq!(
+        *sent.lock().unwrap(),
+        [json!({ "workspaces": ["/a"], "known": ["ws-1"] })]
+    );
+}
+
 // 잡는 결함: 목록을 바꿀 때마다 그대로 보내 core가 낡은 목록을 늦게 받거나, 건너뛴 목록의 명령이 끝나지 않는다.
 #[tokio::test]
 async fn workspace_lists_sent_while_one_is_in_flight_collapse_to_the_last() {
@@ -1684,9 +1715,15 @@ async fn workspace_lists_sent_while_one_is_in_flight_collapse_to_the_last() {
     let c = client(&m, NEW, Opts::default());
     c.start();
     wait_for(|| c.ready(), "ready").await;
-    let a = c.link.set_workspaces(c.generation(), vec!["/a".into()]);
-    let b = c.link.set_workspaces(c.generation(), vec!["/b".into()]);
-    let last = c.link.set_workspaces(c.generation(), vec!["/c".into()]);
+    let a = c
+        .link
+        .set_workspaces(c.generation(), vec!["/a".into()], vec![]);
+    let b = c
+        .link
+        .set_workspaces(c.generation(), vec!["/b".into()], vec![]);
+    let last = c
+        .link
+        .set_workspaces(c.generation(), vec!["/c".into()], vec![]);
     let (a, b, last) = tokio::join!(a, b, last);
     assert_eq!(
         *lists.lock().unwrap(),
@@ -1985,12 +2022,15 @@ async fn a_slow_workspace_update_is_followed_only_after_it_completes() {
     assert_eq!(
         kind_of(
             c.link
-                .set_workspaces(c.generation(), vec!["/a".into()])
+                .set_workspaces(c.generation(), vec!["/a".into()], vec![])
                 .await
         ),
         "timeout"
     );
-    drop(c.link.set_workspaces(c.generation(), vec!["/b".into()]));
+    drop(
+        c.link
+            .set_workspaces(c.generation(), vec!["/b".into()], vec![]),
+    );
     sleep(100).await;
     assert_eq!(
         lists.lock().unwrap().len(),
@@ -2472,7 +2512,11 @@ async fn commands_from_the_document_before_a_reload_are_dropped() {
     assert_eq!(stale.data, Some(json!({ "reason": "generation" })));
     assert!(c.link.subscribe(old, Arc::clone(&c.sink)).is_err());
     assert_eq!(
-        kind_of(c.link.set_workspaces(old, vec!["/old".into()]).await),
+        kind_of(
+            c.link
+                .set_workspaces(old, vec!["/old".into()], vec![])
+                .await
+        ),
         "unavailable"
     );
     c.start();

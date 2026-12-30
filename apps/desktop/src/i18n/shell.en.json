@@ -145,6 +145,7 @@
   "left.deleteProjectTitle": "Delete the project '{0}'?",
   "left.deleteProjectBody": "This deletes the project’s {0} sessions and the conversations, summary, snapshots, and monitor items saved in Ergane. Conversations stored in the harnesses are also deleted. This can’t be undone. Files in the project folder aren’t deleted.",
   "left.deleteProjectFailed": "Couldn’t delete the project: {0}",
+  "left.deletedKept": "Kept a deleted project. Unsaved changes: {0}",
   "left.openFolder": "Open folder",
   "cmd.reloadWindow": "Reload window",
   "cmd.reloadWindow.desc": "Reload the window. Sessions keep running and reconnect",

@@ -4,4 +4,9 @@ export type HostWorkspacesSetParams = {
 /**
  * 이 화면이 연 폴더 경로.
  */
-workspaces: Array<string>, };
+workspaces: Array<string>,
+/**
+ * 이 화면이 이미 프로젝트로 알고 있는 워크스페이스 id(기억해 둔 목록을 다시 보낼 때). 그 가운데 저장소에 없는 것은
+ * 지운 것이라 다시 만들지 않고 `deleted`로 답한다.
+ */
+known?: Array<string>, };

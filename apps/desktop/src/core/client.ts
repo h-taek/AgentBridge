@@ -32,7 +32,8 @@ function backendOf(device: Device): Backend {
     },
     request: (generation, reqId, method, params) => call('core_link_request', { ...to, generation, reqId, method, params }),
     answer: (generation, questionId, accept) => call('core_link_answer', { ...to, generation, questionId, accept }),
-    setWorkspaces: (generation, paths) => call<HostWorkspacesSetResult>('core_link_set_workspaces', { ...to, generation, paths }),
+    setWorkspaces: (generation, paths, known) =>
+      call<HostWorkspacesSetResult>('core_link_set_workspaces', { ...to, generation, paths, known }),
     ack: (generation, sessionId, seq, openGen) => call('core_link_ack', { ...to, generation, sessionId, seq, openGen }),
     noticeAction: (generation, epoch, noticeId, actionId) =>
       call('core_link_notice_action', { ...to, generation, epoch, noticeId, actionId }),
@@ -98,9 +99,10 @@ export const onReady = (fn: (r: { epoch: number; reconnected: boolean; device: D
 export const onWorkspaces = (fn: (r: HostWorkspacesSetResult, epoch: number, device: Device) => void): (() => void) =>
   wire((device, link) => link.onWorkspaces((r, epoch) => fn(incoming(device, r), epoch, device)));
 
-/** 그 기기에 이 앱이 연 워크스페이스를 알린다. */
-export async function setWorkspaces(paths: string[], device: Device = LOCAL): Promise<HostWorkspacesSetResult> {
-  return incoming(device, await linkFor(device).setWorkspaces(unwrapOut({ paths }).value.paths));
+/** 그 기기에 이 앱이 연 워크스페이스를 알린다. `known`은 그 가운데 이미 프로젝트로 아는 것의 workspaceId다. */
+export async function setWorkspaces(paths: string[], device: Device = LOCAL, known: string[] = []): Promise<HostWorkspacesSetResult> {
+  const out = unwrapOut({ paths, workspaceIds: known }).value;
+  return incoming(device, await linkFor(device).setWorkspaces(out.paths, out.workspaceIds));
 }
 
 export async function attachSession(target: AttachTarget): Promise<SessionAttach> {

@@ -223,6 +223,22 @@ fn samples() -> Vec<Sample> {
     let closing = CoreError::closing().with_close_reason(CloseReason::Idle);
     vec![
         event(
+            "event_workspace_release",
+            Event::WorkspaceRelease(WorkspaceReleaseParams {
+                request_id: "r1".into(),
+                workspace_id: "w1".into(),
+                phase: ReleasePhase::Save,
+            }),
+        ),
+        request(
+            "request_workspace_released",
+            "workspace.released",
+            &WorkspaceReleasedParams {
+                request_id: "r1".into(),
+                unsaved: vec!["a.ts".into()],
+            },
+        ),
+        event(
             "event_browser_command",
             Event::BrowserCommand(BrowserCommandParams {
                 request_id: "r1".into(),

@@ -114,6 +114,25 @@ export async function settleBeforeClose(
   return false;
 }
 
+/** 그 프로젝트의 탭 전부(새 창의 것까지). */
+export const projectTabs = (path: string): Tab[] =>
+  allViews(state)
+    .filter((v) => v.path === path)
+    .flatMap(tabsOf);
+
+/** 묻지 않고 저장을 마친다. 저장하지 못한 수정의 이름을 돌려준다(없으면 빈 목록). */
+export async function saveWithoutAsking(tabs: readonly Tab[]): Promise<string[]> {
+  for (let i = 0; ; i++) {
+    const lines = await collectDiscardLines(tabs);
+    const failed = lines.map((l) => (typeof l === 'string' ? l : 'label' in l ? l.label : ''));
+    if (failed.length > 0 || !changedSinceDiscard(tabs)) return failed;
+    // 저장하는 동안 계속 친다.
+    if (i === RECHECK_LIMIT) {
+      return tabs.filter((tab) => changedSinceDiscard([tab])).map((tab) => getTabKind(tab.kind)?.title(tab as never) ?? tab.title);
+    }
+  }
+}
+
 /** 앱 설정 '닫기 전 확인'은 닫을 때마다 읽는다(spec/02 2.2절). 못 읽으면 켠 것으로 본다. */
 async function confirmEnabled(): Promise<boolean> {
   try {

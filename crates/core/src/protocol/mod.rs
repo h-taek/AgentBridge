@@ -223,6 +223,37 @@ pub struct HelloResult {
 pub struct HostWorkspacesSetParams {
     /// 이 화면이 연 폴더 경로.
     pub workspaces: Vec<String>,
+    /// 이 화면이 이미 프로젝트로 알고 있는 워크스페이스 id(기억해 둔 목록을 다시 보낼 때). 그 가운데 저장소에 없는 것은
+    /// 지운 것이라 다시 만들지 않고 `deleted`로 답한다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub known: Vec<String>,
+}
+
+/// `workspace.release`: 다른 화면이 이 워크스페이스를 지우려 한다(spec/02 6.1절).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceReleaseParams {
+    pub request_id: String,
+    pub workspace_id: String,
+    pub phase: ReleasePhase,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum ReleasePhase {
+    /// 저장하지 않은 수정을 저장한다. 아직 아무것도 닫지 않는다.
+    Save,
+    /// 그 워크스페이스의 탭을 닫고 목록에서 뺀다.
+    Close,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceReleasedParams {
+    pub request_id: String,
+    /// 저장하지 못한 수정의 이름. 비었으면 시킨 일을 마쳤다.
+    pub unsaved: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -241,6 +272,10 @@ pub struct HostWorkspace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub error: Option<KindMessage>,
+    /// `known`에 담아 알린 프로젝트를 그사이 지웠다. 화면은 그것을 목록에서 뺀다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub deleted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -1492,6 +1527,8 @@ pub enum Event {
     ViewerFileChanged(ViewerRef),
     #[serde(rename = "browser.command")]
     BrowserCommand(BrowserCommandParams),
+    #[serde(rename = "workspace.release")]
+    WorkspaceRelease(WorkspaceReleaseParams),
     #[serde(rename = "monitor.changed")]
     MonitorChanged(WorkspaceRef),
     #[serde(rename = "graph.changed")]

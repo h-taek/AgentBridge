@@ -7,13 +7,21 @@ const readyHandlers: ((e: { reconnected: boolean }) => void)[] = [];
 const workspaceHandlers: ((r: HostWorkspacesSetResult) => void)[] = [];
 const settings = { confirmClose: true };
 const confirmCalls: unknown[] = [];
+const eventHandlers = new Map<string, (p: unknown) => void>();
+const sentKnown: string[][] = [];
 let answer: string | null = 'close';
 
 vi.mock('../core/client', () => ({
-  setWorkspaces: (paths: string[]) => setWorkspaces(paths),
+  setWorkspaces: (paths: string[], _device: string, known: string[]) => {
+    sentKnown.push(known);
+    return setWorkspaces(paths);
+  },
   request: vi.fn(async () => []),
   connOf: () => ({ state: 'ready' }),
-  on: () => () => {},
+  on: (method: string, fn: (p: unknown) => void) => {
+    eventHandlers.set(method, fn);
+    return () => {};
+  },
   onReady: (fn: (e: { reconnected: boolean }) => void) => {
     readyHandlers.push(fn);
     return () => {};
@@ -79,6 +87,8 @@ beforeEach(() => {
     workspaces: paths.map((path) => ({ path, workspaceId: `id:${path}` })),
   }));
   confirmCalls.length = 0;
+  eventHandlers.clear();
+  sentKnown.length = 0;
   readyHandlers.length = 0;
   workspaceHandlers.length = 0;
   answer = 'close';
@@ -457,6 +467,66 @@ describe('closing the workspace from the settings screen', () => {
     expect(store.state.workspaces).toEqual([]);
     expect(store.state.center).toBe('new-session');
     off();
+  });
+});
+
+describe('a project deleted from another screen', () => {
+  const editor = (id: string, band: boolean) => ({ id, kind: 'editor' as const, title: `${id}.ts`, data: { path: `/ws/a/${id}.ts`, band } });
+
+  // 잡는 결함: 다른 화면이 지우려 할 때 저장하지 못한 수정이 있는데 마쳤다고 답해 그 수정과 함께 지워지거나, 저장 단계에서 벌써
+  // 탭을 닫거나, 닫기 단계에서 목록에 남긴다. 저장은 묻지 않는다(spec/02 6.1절).
+  it('saves first, reports what it could not save, and closes only when told to', async () => {
+    const { store } = await fresh();
+    const { connectRelease } = await import('./release');
+    const request = vi.mocked((await import('../core/client')).request);
+    request.mockClear();
+    connectRelease();
+    store.openTab('/ws/a', editor('x', true));
+    await flush();
+    const release = async (requestId: string, phase: 'save' | 'close') => {
+      eventHandlers.get('workspace.release')!({ requestId, workspaceId: 'id:/ws/a', phase });
+      await flush();
+    };
+    const replies = () => request.mock.calls.filter(([m]) => m === 'workspace.released').map(([, p]) => p);
+
+    await release('r1', 'save');
+    expect(replies()).toEqual([{ requestId: 'r1', unsaved: ['x.ts'] }]);
+    expect(store.state.listed).toEqual(['/ws/a']);
+
+    store.closeTab('x');
+    store.openTab('/ws/a', editor('y', false));
+    await release('r2', 'save');
+    expect(store.state.workspaces.map((w) => w.path)).toEqual(['/ws/a']);
+    await release('r3', 'close');
+    expect(replies().slice(1)).toEqual([
+      { requestId: 'r2', unsaved: [] },
+      { requestId: 'r3', unsaved: [] },
+    ]);
+    expect(store.state.listed).toEqual([]);
+    expect(confirmCalls).toEqual([]);
+  });
+
+  // 잡는 결함: 이미 아는 프로젝트의 id를 함께 보내지 않아 지운 프로젝트를 core가 다시 만들거나, 지웠다는 답을 막힌 폴더로 여겨
+  // 알림을 띄우거나 목록에 남긴다.
+  it('sends the ids it knows and drops a project answered as deleted', async () => {
+    const { store } = await fresh();
+    const { connectRelease } = await import('./release');
+    const toast = vi.mocked((await import('../overlays')).toast);
+    toast.mockClear();
+    connectRelease();
+    store.openWorkspace('/ws/a');
+    await flush();
+    setWorkspaces.mockImplementation(async (paths) => ({
+      workspaces: paths.map((path) =>
+        path === '/ws/a' ? { path, workspaceId: null, deleted: true } : { path, workspaceId: `id:${path}` },
+      ),
+    }));
+    store.openWorkspace('/ws/b');
+    await flush();
+    await flush();
+    expect(sentKnown.at(-2)).toEqual(['id:/ws/a']);
+    expect(store.state.listed).toEqual(['/ws/b']);
+    expect(toast).not.toHaveBeenCalled();
   });
 });
 

@@ -68,6 +68,7 @@ function fakeCore() {
       return { dispose: () => set!.delete(h) };
     }) as CoreApi['on'],
     host: { focus: unused },
+    released: req('workspace.released'),
     whatsNew: { take: unused },
     session: {
       create: withSnapshot('session.create'),
@@ -856,6 +857,28 @@ describe('chatPanel', () => {
       assert.equal(result, 'closed');
       assert.equal(asked, 0);
       assert.deepEqual(core.sent('session.detach').map((c) => c.params), [{ sessionId: 's1' }]);
+    });
+
+    // 잡는 결함: 다른 화면이 이 폴더의 프로젝트를 지울 때 답하지 않아 삭제가 거절되거나, 세션 탭을 닫지 않고 남긴다. 다른
+    // 프로젝트를 지우는 알림에 이 창의 탭을 닫는다.
+    it('다른 화면이 이 프로젝트를 지우면 세션 탭을 닫고 답한다', async () => {
+      const core = fakeCore();
+      core.replies['workspace.released'] = () => ({});
+      const hub = new TabHub(core.api);
+      hub.wire(noHandlers);
+      const { v } = await openTab(core, hub, 1);
+
+      core.emit('workspace.release', { requestId: 'r1', workspaceId: 'other', phase: 'close' });
+      core.emit('workspace.release', { requestId: 'r2', workspaceId: 'w1', phase: 'save' });
+      assert.equal(v.closed(), 0);
+      core.emit('workspace.release', { requestId: 'r3', workspaceId: 'w1', phase: 'close' });
+      await flush();
+
+      assert.equal(v.closed(), 1);
+      assert.deepEqual(
+        core.sent('workspace.released').map((c) => c.params),
+        ['r1', 'r2', 'r3'].map((requestId) => ({ requestId, unsaved: [] })),
+      );
     });
 
     it('새 세션의 답을 받기 전에 탭을 닫았으면 답이 오는 대로 뗀다 — 아무도 보지 않는 세션이 남지 않게', async () => {

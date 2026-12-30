@@ -1,0 +1,18 @@
+{
+  "kind": "request",
+  "type": "P.RequestParams<\"workspace.released\">",
+  "line": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "method": "workspace.released",
+    "params": {
+      "requestId": "r1",
+      "unsaved": [
+        "a.ts"
+      ]
+    }
+  },
+  "integers": [],
+  "absent": [],
+  "nulls": []
+}

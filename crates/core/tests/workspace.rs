@@ -5,6 +5,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use common::{TestCore, kind};
 use ergane_core::attachments::sanitize_attachment_name;
@@ -261,6 +262,27 @@ fn golden_read_modify_write_bytes() {
 async fn set(c: &mut common::Client, folders: &[&str]) -> Result<Value, Value> {
     c.request("host.workspaces.set", json!({ "workspaces": folders }))
         .await
+}
+
+/// 답을 기다리지 않고 요청을 보낸다. 답은 `wait_reply(id)`로 받는다.
+async fn send(c: &mut common::Client, id: u64, method: &str, params: Value) {
+    let line = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+    c.send_raw(format!("{line}\n").as_bytes()).await.unwrap();
+}
+
+/// 다음 `workspace.release`의 요청 id. 단계가 `phase`여야 한다.
+async fn release_asked(c: &mut common::Client, phase: &str) -> String {
+    let v = c
+        .next_event_named("workspace.release", Duration::from_secs(10))
+        .await
+        .expect("workspace.release");
+    assert_eq!(v["params"]["phase"], phase);
+    s(&v["params"]["requestId"]).to_owned()
+}
+
+async fn released(c: &mut common::Client, request_id: &str, unsaved: &[&str]) {
+    let params = json!({ "requestId": request_id, "unsaved": unsaved });
+    c.request("workspace.released", params).await.unwrap();
 }
 
 fn tree(root: &Path) -> Vec<String> {
@@ -1016,8 +1038,9 @@ async fn takeover_failure_before_the_move_creates_a_new_workspace() {
 }
 
 // 잡는 결함: 목록이 화면이 연 워크스페이스만 주거나 지운 것을 남긴다. 프로젝트 삭제가 세션(서브 포함)이나 워크스페이스 폴더를
-// 남기거나 사용자 폴더를 건드린다. 다른 화면이 연
-// 워크스페이스를 지워 그 화면이 지운 폴더를 다시 쓴다. 지운 뒤 같은 폴더를 다시 열 때 최초 초기화가 돌지 않는다.
+// 남기거나 사용자 폴더를 건드린다. 다른 화면이 연 워크스페이스를 그 화면이 저장하고 닫기 전에 지우거나, 저장하지 못했다는데
+// 지운다. 지우는 사이의 새 세션이나 지우기 전 목록을 다시 보낸 화면이 워크스페이스를 되살린다. 지운 뒤 같은 폴더를 다시 열 때
+// 최초 초기화가 돌지 않는다.
 #[tokio::test]
 async fn workspace_list_and_delete_cover_every_stored_workspace() {
     let inits = Arc::new(AtomicUsize::new(0));
@@ -1071,11 +1094,13 @@ async fn workspace_list_and_delete_cover_every_stored_workspace() {
     );
     set(&mut a, &[&f]).await.unwrap();
 
-    let e = a
-        .request("workspace.delete", req.clone())
-        .await
-        .unwrap_err();
-    assert_eq!(kind(&e), "busy", "다른 화면이 열고 있으면 거절");
+    // 다른 화면이 열고 있으면 먼저 저장을 시킨다. 저장하지 못했다고 하면 아무것도 지우지 않는다.
+    send(&mut a, 900, "workspace.delete", req.clone()).await;
+    let ask = release_asked(&mut b, "save").await;
+    released(&mut b, &ask, &["a.ts"]).await;
+    let e = a.wait_reply(900).await.unwrap_err();
+    assert_eq!(kind(&e), "busy");
+    assert!(e.to_string().contains("a.ts"), "{e}");
     assert_eq!(
         workspace_store::list_sessions(t.core.paths(), &id)
             .unwrap()
@@ -1086,8 +1111,17 @@ async fn workspace_list_and_delete_cover_every_stored_workspace() {
     let item = r#"{"kind":"text","title":"t","text":"x"}"#;
     let item = monitor::parse_item("k", item, "2026-01-02T03:04:05.000Z").unwrap();
     monitor::set_item(&t.core, &id, item).await.unwrap();
-    set(&mut b, &[]).await.unwrap();
-    a.request("workspace.delete", req.clone()).await.unwrap();
+    // 저장을 마친 뒤에야 닫게 하고, 닫았다는 답 뒤에야 지운다. 그동안에는 새 세션을 받지 않는다.
+    send(&mut a, 901, "workspace.delete", req.clone()).await;
+    let ask = release_asked(&mut b, "save").await;
+    released(&mut b, &ask, &[]).await;
+    let ask = release_asked(&mut b, "close").await;
+    let create = json!({ "workspacePath": f, "kind": "shell", "cols": 80, "rows": 24 });
+    let e = b.request("session.create", create).await.unwrap_err();
+    assert_eq!(kind(&e), "busy");
+    assert!(t.core.paths().workspace_dir(&id).is_dir());
+    released(&mut b, &ask, &[]).await;
+    a.wait_reply(901).await.unwrap();
     assert!(
         !t.core.paths().workspace_dir(&id).exists(),
         "워크스페이스 폴더가 지워진다"
@@ -1096,6 +1130,12 @@ async fn workspace_list_and_delete_cover_every_stored_workspace() {
     let e = a.request("workspace.delete", req).await.unwrap_err();
     assert_eq!(kind(&e), "not-found");
     assert!(listed(a.request("workspace.list", json!({})).await.unwrap()).is_empty());
+
+    // 지우기 전 목록을 다시 보내는 화면(끊겼다 다시 붙은 원격 화면 등)은 지운 것을 되살리지 않는다.
+    let stale = json!({ "workspaces": [f], "known": [id] });
+    let stale = b.request("host.workspaces.set", stale).await.unwrap();
+    assert_eq!(stale["workspaces"][0]["deleted"], true);
+    assert!(!t.core.paths().workspace_dir(&id).exists());
 
     assert_eq!(inits.load(Ordering::SeqCst), 1);
     let again = set(&mut a, &[&f]).await.unwrap();
@@ -1114,4 +1154,50 @@ async fn workspace_list_and_delete_cover_every_stored_workspace() {
         2,
         "다시 열면 최초 초기화가 다시 돈다"
     );
+}
+
+// 잡는 결함: 답하지 않는 화면 때문에 삭제가 끝나지 않는다. 이 기기의 화면이 답하지 않았는데 지운다. 답하지 않는 원격 화면이나
+// 끊긴 화면이 삭제를 막는다.
+#[tokio::test]
+async fn delete_does_not_wait_forever_for_other_screens() {
+    let t = TestCore::start().await;
+    let folder = mkfolder("답 없는 화면");
+    let f = folder.to_string_lossy().into_owned();
+    let mut a = t.host().await;
+    let id = s(&set(&mut a, &[&f]).await.unwrap()["workspaces"][0]["workspaceId"]).to_owned();
+    let req = json!({ "workspaceId": id });
+
+    t.core.set_release_limit(Duration::from_millis(200));
+    let mut local = t.host().await;
+    set(&mut local, &[&f]).await.unwrap();
+    let e = a
+        .request("workspace.delete", req.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(kind(&e), "busy");
+    assert!(t.core.paths().workspace_dir(&id).is_dir());
+    set(&mut local, &[]).await.unwrap();
+
+    let mut remote = common::Client::connect(&t.sock()).await;
+    remote
+        .hello(json!({
+            "client": "host", "app": "desktop", "remote": true, "clientId": "other-machine",
+            "version": ergane_core::VERSION, "protocol": ergane_core::protocol::PROTOCOL,
+        }))
+        .await
+        .unwrap();
+    set(&mut remote, &[&f]).await.unwrap();
+    a.request("workspace.delete", req.clone()).await.unwrap();
+    assert!(!t.core.paths().workspace_dir(&id).exists());
+
+    // 끊긴 화면은 시한을 다 기다리지 않는다(답을 받는 시한 10초보다 긴 시한을 둔다).
+    t.core.set_release_limit(Duration::from_secs(60));
+    set(&mut remote, &[]).await.unwrap();
+    set(&mut a, &[&f]).await.unwrap();
+    let mut gone = t.host().await;
+    set(&mut gone, &[&f]).await.unwrap();
+    send(&mut a, 900, "workspace.delete", req).await;
+    release_asked(&mut gone, "save").await;
+    drop(gone);
+    a.wait_reply(900).await.unwrap();
 }

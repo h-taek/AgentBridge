@@ -37,6 +37,8 @@ use crate::single_instance::InstanceLock;
 /// 화면 연결 id(`hello`의 `hostId`).
 pub type HostId = String;
 
+/// 워크스페이스를 지우기 전에 다른 화면이 저장하고 닫기를 기다리는 상한(단계마다).
+pub const RELEASE_LIMIT: Duration = Duration::from_secs(20);
 /// 내려갈 때 수락한 작업을 기다리는 상한.
 pub const DRAIN_LIMIT: Duration = Duration::from_secs(10);
 /// 내려갈 때 연결마다 남은 줄을 다 쓰기를 기다리는 상한.
@@ -473,6 +475,24 @@ pub(crate) struct Handlers {
     pub sessions_changed: Vec<WorkspaceFn>,
 }
 
+/// `Core::begin_workspace_delete`의 표시.
+pub struct DeletingWorkspace(Core, String);
+
+impl Drop for DeletingWorkspace {
+    fn drop(&mut self) {
+        self.0
+            .0
+            .deleting_workspaces
+            .lock()
+            .expect("deleting")
+            .remove(&self.1);
+    }
+}
+
+pub fn deleting_error() -> CoreError {
+    CoreError::busy("지우는 중인 프로젝트다").with_text("workspace.deleting", [])
+}
+
 // ─── Core ───
 
 pub(crate) struct CoreInner {
@@ -494,6 +514,10 @@ pub(crate) struct CoreInner {
     monitors: crate::monitor::Items,
     /// 워크스페이스마다 성공한 최초 초기화 처리기 번호.
     registered_workspaces: Mutex<HashMap<String, HashSet<usize>>>,
+    /// 지우는 중인 워크스페이스(`workspace.delete`).
+    deleting_workspaces: Mutex<HashSet<String>>,
+    /// 지우기 전에 다른 화면의 답을 기다리는 상한.
+    release_limit: Mutex<Duration>,
     stopped_tx: watch::Sender<bool>,
     pub(crate) lock: Mutex<Option<InstanceLock>>,
     pub(crate) accept_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -569,6 +593,8 @@ impl Core {
             graph: Arc::default(),
             monitors: Default::default(),
             registered_workspaces: Mutex::default(),
+            deleting_workspaces: Mutex::default(),
+            release_limit: Mutex::new(RELEASE_LIMIT),
             stopped_tx: watch::channel(false).0,
             lock: Mutex::new(None),
             accept_task: Mutex::new(None),
@@ -912,6 +938,37 @@ impl Core {
             .lock()
             .expect("registered")
             .remove(workspace_id);
+    }
+
+    /// 지우는 중으로 표시한다. 놓일 때 푼다. 이미 지우는 중이면 `busy`.
+    pub fn begin_workspace_delete(
+        &self,
+        workspace_id: &str,
+    ) -> Result<DeletingWorkspace, CoreError> {
+        let mut set = self.0.deleting_workspaces.lock().expect("deleting");
+        if !set.insert(workspace_id.to_owned()) {
+            return Err(deleting_error());
+        }
+        Ok(DeletingWorkspace(self.clone(), workspace_id.to_owned()))
+    }
+
+    /// 지우는 중인 워크스페이스에는 새 자료를 만들지 않는다.
+    pub fn workspace_deleting(&self, workspace_id: &str) -> bool {
+        self.0
+            .deleting_workspaces
+            .lock()
+            .expect("deleting")
+            .contains(workspace_id)
+    }
+
+    pub fn release_limit(&self) -> Duration {
+        *self.0.release_limit.lock().expect("release limit")
+    }
+
+    /// 시험 전용: 응답 없는 화면을 짧게 기다린다.
+    #[doc(hidden)]
+    pub fn set_release_limit(&self, limit: Duration) {
+        *self.0.release_limit.lock().expect("release limit") = limit;
     }
 
     /// 그 워크스페이스를 연 화면.

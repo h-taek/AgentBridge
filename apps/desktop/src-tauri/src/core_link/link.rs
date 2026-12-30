@@ -35,8 +35,14 @@ use crate::error::{self, AppError, AppResult};
 const PROTOCOL: u64 = 1;
 /// 한 줄의 상한(개행 뺀 바이트, spec/03 5.1절). 받는 줄이 넘으면 그 연결을 닫고, 보내는 줄이 넘으면 그 요청만 실패시킨다.
 pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
-/// 하니스를 띄우거나(경로 조회·콜드 스타트) 실행하는(정제 60초 + 기록) 요청. 긴 시한을 쓴다.
-const SLOW_METHODS: [&str; 3] = ["session.create", "session.open", "context.refine"];
+/// 하니스를 띄우거나(경로 조회·콜드 스타트) 실행하는(정제 60초 + 기록) 요청처럼 오래 걸리는 것. 긴 시한을 쓴다.
+const SLOW_METHODS: [&str; 4] = [
+    "session.create",
+    "session.open",
+    "context.refine",
+    // 다른 화면이 저장하고 닫기를 기다리고(단계마다 20초), 세션을 하나씩 지운다.
+    "workspace.delete",
+];
 /// 화면이 그리지 않은(ack 안 된) 세션 출력의 상한. 넘으면 그 세션 출력을 버리고 화면에 `resync`를 보낸다.
 pub const UNDRAWN_LIMIT: usize = 4 * 1024 * 1024;
 /// 붙기를 기다리는 요청의 상한(건수·바이트). 넘는 요청은 바로 `unavailable`이다.
@@ -233,6 +239,9 @@ enum Outgoing {
 #[derive(Default)]
 struct Workspaces {
     latest: Vec<String>,
+    /// 화면이 이미 프로젝트로 아는 워크스페이스 id(화면이 준 것과 `latest`의 답이 준 것). `latest`와 함께 보낸다 — 다시
+    /// 붙어 목록을 또 보낼 때 그사이 지운 프로젝트를 core가 다시 만들지 않는다.
+    known: Vec<String>,
     /// `latest`의 세대. 목록이 들어올 때마다 1씩 는다.
     generation: u64,
     /// 지금 연결에서 답을 받은 세대.
@@ -664,6 +673,7 @@ impl Link {
         self: &Arc<Self>,
         generation: u64,
         paths: Vec<String>,
+        known: Vec<String>,
     ) -> impl Future<Output = AppResult<Value>> + Send + 'static + use<> {
         let (tx, rx) = oneshot::channel();
         let mut id = 0;
@@ -682,6 +692,7 @@ impl Link {
                 phase => {
                     let ws = &mut st.workspaces;
                     ws.latest = paths;
+                    ws.known = known;
                     ws.generation += 1;
                     ws.waiter_count += 1;
                     id = ws.waiter_count;
@@ -1191,7 +1202,7 @@ impl Link {
             return;
         }
         let generation = ws.generation;
-        let params = json!({ "workspaces": ws.latest });
+        let params = json!({ "workspaces": ws.latest, "known": ws.known });
         // 시한 없이 답(또는 연결의 끝)까지 쫓는다. 시한으로 끝을 놓치고 다음 목록을 보내면 core에서 순서가 뒤집힐 수 있다.
         let rx = match self.send_internal(st, "host.workspaces.set", params, None) {
             Ok(rx) => rx,
@@ -1262,6 +1273,12 @@ impl Link {
             return;
         }
         if let Ok(result) = &r {
+            let answered = result["workspaces"].as_array().into_iter().flatten();
+            for id in answered.filter_map(|w| w["workspaceId"].as_str()) {
+                if !st.workspaces.known.iter().any(|k| k == id) {
+                    st.workspaces.known.push(id.to_owned());
+                }
+            }
             st.emit(json!({ "type": "workspaces", "epoch": serial, "result": result }));
         }
         st.resolve_workspaces(generation, &r);
@@ -1802,9 +1819,10 @@ impl Link {
             }
         };
 
-        let (paths, generation) = {
+        let (paths, known, generation) = {
             let st = self.lock();
-            (st.workspaces.latest.clone(), st.workspaces.generation)
+            let ws = &st.workspaces;
+            (ws.latest.clone(), ws.known.clone(), ws.generation)
         };
         // 연 폴더가 없으면 보내지 않는다(익스텐션과 같다). 화면은 빈 목록 결과를 받는다.
         let workspaces = if paths.is_empty() {
@@ -1814,7 +1832,7 @@ impl Link {
                 .call(
                     serial,
                     "host.workspaces.set",
-                    json!({ "workspaces": paths }),
+                    json!({ "workspaces": paths, "known": known }),
                 )
                 .await;
             if let Err(e) = &r {
