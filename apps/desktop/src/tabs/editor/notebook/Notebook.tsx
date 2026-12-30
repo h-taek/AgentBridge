@@ -11,6 +11,7 @@ import { basename } from '../../../state/actions';
 import { Chevron } from '../../../ui/chevron';
 import { Icon } from '../../../ui/icons';
 import { Measured, Virtual } from '../../../ui/virtual';
+import { useWindow } from '../../../ui/windows';
 import { shownPathOf, type BodyProps } from '../Body';
 import { FileDoc } from '../doc';
 import { setDocs } from '../docs';
@@ -567,7 +568,7 @@ function CellEditor(props: {
   let external = false;
 
   const text = () => joined(setup!.textOf(model!));
-  const show = async () => {
+  const show = async (seen: ReturnType<ReturnType<Setup['createCell']>['saveViewState']> = null) => {
     setup = await loadMonaco();
     if (disposed || !near || editor()) return;
     const s = setup;
@@ -582,6 +583,7 @@ function CellEditor(props: {
       });
     }
     const view = s.createCell(edit, model);
+    view.restoreViewState(seen);
     if (untrack(() => props.locked)) s.lock(view);
     const find = s.createFind(view, host);
     s.onKeys(view, {
@@ -592,7 +594,7 @@ function CellEditor(props: {
     });
     view.onDidBlurEditorText(() => {
       // 찾기 창으로 옮긴 초점은 셀을 떠난 것이 아니다.
-      setTimeout(() => !host.contains(document.activeElement) && props.onDone());
+      setTimeout(() => !host.contains(host.ownerDocument.activeElement) && props.onDone());
     });
     if (untrack(() => props.autofocus)) view.focus();
     setEditor(view);
@@ -603,8 +605,9 @@ function CellEditor(props: {
     setEditor(null);
     view.dispose();
   };
-  onMount(() => {
-    const watch = new IntersectionObserver(
+  const win = useWindow();
+  createEffect(() => {
+    const watch = new (win().IntersectionObserver)(
       (entries) => {
         near = entries[entries.length - 1].isIntersecting;
         if (near) void show();
@@ -613,9 +616,24 @@ function CellEditor(props: {
       { root: host.closest('.nb-cells'), rootMargin: NEAR },
     );
     watch.observe(host);
-    if (near) void show();
+    if (near) untrack(() => void show());
     onCleanup(() => watch.disconnect());
   });
+  // 다른 창으로 옮겨졌다. 편집기만 새로 만들고 문서는 그대로 둔다.
+  createEffect(
+    on(
+      win,
+      () => {
+        const view = editor();
+        if (!view) return;
+        const seen = view.saveViewState();
+        setEditor(null);
+        view.dispose();
+        void show(seen);
+      },
+      { defer: true },
+    ),
+  );
   // 바깥에서 바뀐 글(디스크 변경, 내 것 버리기)을 편집기에 넣는다.
   createEffect(() => {
     const s = props.source;

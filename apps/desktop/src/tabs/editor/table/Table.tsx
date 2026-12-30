@@ -6,6 +6,7 @@ import { matches } from '../../../commands/registry';
 import { createBox, createModel, onKeys, textOf } from '../monaco/setup';
 import { joined } from '../text';
 import { Virtual, type VirtualHandle } from '../../../ui/virtual';
+import { onResize, useWindow, winOf } from '../../../ui/windows';
 import { Detail } from './Detail';
 import type { Hit } from './find';
 import { replaceIn, searcher, type Query } from './match';
@@ -518,7 +519,7 @@ export function TableView(props: {
     };
     const onBlur = () => {
       // 다른 앱으로 옮겨 간 것이면 그대로 둔다.
-      if (document.hasFocus() && session() === s) finish(true);
+      if (winOf(scroller).document.hasFocus() && session() === s) finish(true);
     };
     if (start.length > LONG) {
       let host!: HTMLDivElement;
@@ -594,20 +595,18 @@ export function TableView(props: {
     );
   };
 
+  onResize(box, () => scroller.clientWidth > 0 && setView(scroller.clientWidth));
+  // 다른 창으로 옮겨졌다. 고치던 칸은 친 글을 넣고 닫는다.
+  createEffect(on(useWindow(), () => finish(true), { defer: true }));
   onMount(() => {
     setBox(scroller);
     adopt();
-    const watch = new ResizeObserver(() => scroller.clientWidth > 0 && setView(scroller.clientWidth));
-    watch.observe(scroller);
     const onFont = () => {
       setFont(metrics());
       later(hold);
     };
     window.addEventListener('ergane:typography', onFont);
-    onCleanup(() => {
-      watch.disconnect();
-      window.removeEventListener('ergane:typography', onFont);
-    });
+    onCleanup(() => window.removeEventListener('ergane:typography', onFont));
     const { at } = props.start;
     // 목록이 그려진 뒤에 자리를 잡는다.
     later(() => {

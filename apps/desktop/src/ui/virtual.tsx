@@ -1,7 +1,8 @@
 // 긴 목록에서 보이는 만큼만 그린다(diff 탭의 줄, 큰 md 미리보기의 토막, 셀이 많은 노트북). 웹 엔진이 그릴 수 있는 요소의 높이에는 끝이 있어
 // (2^25px) 그보다 긴 목록은 스크롤 자리를 줄여서 잇는다: 양 끝 가까이에서는 1px이 1px이고, 가운데서는 스크롤 막대 1px이 여러 px이다. 휠은
 // 어디서나 1px씩 움직인다.
-import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, type JSX } from 'solid-js';
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, type JSX, untrack } from 'solid-js';
+import { onResize, useWindow } from './windows';
 
 /** 실제로 두는 가장 큰 높이. */
 const MOST = 8_000_000;
@@ -150,7 +151,7 @@ export function Virtual(props: {
 
   // 항목의 높이를 재고, 보이는 곳 위의 것이 바뀌면 보던 것이 밀리지 않게 그만큼 옮긴다.
   const rows = new Map<Element, number>();
-  const sizes = new ResizeObserver((entries) => {
+  const onSizes: ResizeObserverCallback = (entries) => {
     if (props.whole) return;
     const anchor = props.layout.at(top());
     const inside = top() - props.layout.topOf(anchor);
@@ -165,16 +166,31 @@ export function Virtual(props: {
     if (!changed) return;
     setResized((n) => n + 1);
     go(props.layout.topOf(anchor) + inside);
-  });
+  };
+  const win = useWindow();
+  let sizes = new (untrack(win).ResizeObserver)(onSizes);
+  // 다른 창으로 옮겨지면 그 창의 것으로 다시 잰다.
+  createEffect(
+    on(
+      win,
+      (w) => {
+        sizes.disconnect();
+        sizes = new w.ResizeObserver(onSizes);
+        for (const el of rows.keys()) sizes.observe(el);
+      },
+      { defer: true },
+    ),
+  );
+  onResize(
+    () => props.scroller,
+    () => props.scroller.clientHeight > 0 && setView(props.scroller.clientHeight),
+  );
 
   onMount(() => {
     const el = props.scroller;
-    const watch = new ResizeObserver(() => el.clientHeight > 0 && setView(el.clientHeight));
-    watch.observe(el);
     if (el.clientHeight > 0) setView(el.clientHeight);
     el.addEventListener('scroll', onScroll, { passive: true });
     onCleanup(() => {
-      watch.disconnect();
       sizes.disconnect();
       el.removeEventListener('scroll', onScroll);
     });

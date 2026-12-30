@@ -101,6 +101,9 @@ interface Fold {
 export interface JsonFolding {
   /** JSON 파일인가에 따라 켜고 끈다. */
   enable(on: boolean): void;
+  /** 접어 둔 묶음. 편집기를 새로 만들 때 `fold`로 옮긴다. */
+  folded(): { start: number; end: number }[];
+  fold(list: readonly { start: number; end: number }[]): void;
 }
 
 /**
@@ -306,6 +309,10 @@ export function createJsonFolding(editor: editor.ICodeEditor, reattach: (full: b
       if (on) return;
       hover(null);
       drop(() => true);
+    },
+    folded: () => folds.map(({ start, end }) => ({ start, end })),
+    fold(list) {
+      for (const { start, end } of list) add(start, end);
     },
   };
 }

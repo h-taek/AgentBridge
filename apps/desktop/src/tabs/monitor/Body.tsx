@@ -12,6 +12,7 @@ import { t } from '../../i18n';
 import { findWorkspace } from '../../state/actions';
 import type { Tab } from '../../state/model';
 import { errorText, state } from '../../state/store';
+import { onResize, winOf } from '../../ui/windows';
 import { MonitorCard } from './Cards';
 import { CELL, GAP, arrange, columnsFor, loadLayout, offset, rowsOf, saveLayout, span, type Tile } from './layout';
 import type { MonitorData } from './model';
@@ -109,10 +110,7 @@ export function MonitorBody(props: { tab: Tab & { data: MonitorData }; visible: 
       if (inner > 0) setWidth(inner);
     };
     measure();
-    if (typeof ResizeObserver !== 'function') return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    onCleanup(() => ro.disconnect());
+    if (typeof ResizeObserver === 'function') onResize(() => el, measure);
   };
 
   /** 카드 끌기 · 크기 바꾸기. 놓으면 그때의 배치 전부를 기억한다. */
@@ -121,6 +119,7 @@ export function MonitorBody(props: { tab: Tab & { data: MonitorData }; visible: 
     const start = tiles()[key];
     if (!start) return;
     const el = e.currentTarget as HTMLElement;
+    const win = winOf(el);
     const [x0, y0] = [e.clientX, e.clientY];
     let active = false;
     const move = (ev: PointerEvent) => {
@@ -144,18 +143,18 @@ export function MonitorBody(props: { tab: Tab & { data: MonitorData }; visible: 
       }
     };
     const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      window.removeEventListener('pointercancel', up);
+      win.removeEventListener('pointermove', move);
+      win.removeEventListener('pointerup', up);
+      win.removeEventListener('pointercancel', up);
       if (!active) return;
       const placed = tiles();
       setDrag(null);
       setSaved(placed);
       saveLayout(props.tab.data.path, placed);
     };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-    window.addEventListener('pointercancel', up);
+    win.addEventListener('pointermove', move);
+    win.addEventListener('pointerup', up);
+    win.addEventListener('pointercancel', up);
     e.preventDefault();
   };
 

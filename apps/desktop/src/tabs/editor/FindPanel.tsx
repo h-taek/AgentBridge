@@ -36,6 +36,10 @@ export interface Find {
   /** 다음 · 이전 결과로 간다. 찾던 글이 없으면 창을 연다. */
   next(): void;
   previous(): void;
+  /** 찾던 것. 창이 닫혀 있으면 null이다. 편집기를 새로 만들 때 `resume`으로 옮긴다. */
+  query(): Partial<FindQuery> | null;
+  /** 초점은 옮기지 않고 창을 다시 띄운다. */
+  resume(query: Partial<FindQuery>): void;
   /** 줄 번호를 받아 그 줄로 간다(⌥⌘G). */
   gotoLine(): void;
   /** 편집기에 초점이 있을 때의 단축키(setup.ts의 onKeys). */
@@ -172,11 +176,19 @@ export function createPanels(place: HTMLElement, at: Findable): FindPanels {
     close() {
       if (!shown) return false;
       const { dom, dispose } = shown;
-      const inside = dom.contains(document.activeElement);
+      const inside = dom.contains(dom.ownerDocument.activeElement);
       shown = null;
       dispose();
       if (inside) at.focus();
       return true;
+    },
+    query() {
+      const { searchString, replaceString, isRegex, wholeWord, matchCase } = at.state;
+      return shown && { searchString, replaceString, isRegex, wholeWord, matchCase };
+    },
+    resume(query) {
+      at.state.change(query, false);
+      shown ??= panel(at, place, () => find.close());
     },
     next: () => void step('next'),
     previous: () => void step('previous'),
@@ -281,7 +293,7 @@ function panel({ state, ...at }: Findable, place: HTMLElement, close: () => void
             title={t('editor.find.toggleReplace')}
             onClick={() => {
               // 접으면 사라지는 칸에 초점이 있으면 찾기 칸으로 옮긴다(초점이 창 밖으로 나가면 Esc가 듣지 않는다).
-              if (document.activeElement === replaceInput) findInput.focus();
+              if (dom.ownerDocument.activeElement === replaceInput) findInput.focus();
               setReplacing((v) => !v);
             }}
           >

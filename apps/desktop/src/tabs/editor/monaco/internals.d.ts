@@ -60,7 +60,7 @@ declare module 'monaco-editor/editor/contrib/find/browser/findModel.js' {
 declare module 'monaco-editor/editor/browser/controller/editContext/textArea/textAreaEditContextInput.js' {
   /** 숨은 입력 칸을 읽고 쓰는 곳. */
   export class TextAreaInput {
-    readonly _textArea: { getValue(): string };
+    readonly _textArea: { getValue(): string; readonly _actual: HTMLTextAreaElement };
     /** 칸을 커서 앞 글로 맞춘다. */
     writeNativeTextAreaContent(reason: string): void;
   }
@@ -142,3 +142,19 @@ declare module 'monaco-editor/editor/common/diff/rangeMapping.js' {
 
 declare module 'monaco-editor/editor/contrib/*';
 declare module 'monaco-editor/editor/browser/*';
+
+declare module 'monaco-editor/base/browser/dom.js' {
+  /** Monaco가 아는 창. */
+  export function getWindows(): Iterable<{ window: Window }>;
+}
+
+declare module 'monaco-editor/base/browser/window.js' {
+  /** 창에 번호를 단다. Monaco는 화면 갱신을 창 번호마다 묶는다. */
+  export function ensureCodeWindow(window: Window, id: number): void;
+}
+
+declare module 'monaco-editor/base/common/lifecycle.js' {
+  export class DisposableStore {
+    dispose(): void;
+  }
+}

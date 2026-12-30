@@ -20,10 +20,12 @@ import { AbstractLineHighlightOverlay } from 'monaco-editor/editor/browser/viewP
 import { PieceTreeTextBufferBuilder } from 'monaco-editor/editor/common/model/pieceTreeTextBuffer/pieceTreeTextBufferBuilder.js';
 import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker';
 import { matches } from '../../../commands/registry';
+import { winOf } from '../../../ui/windows';
 import { changeOf, lengthOf, type Text } from '../text';
 import { keepFieldWhileTypingHangul } from './hangul';
 import { createJsonFolding, type JsonFolding } from './fold';
 import { FOREGROUND } from './languages';
+import { knowWindows } from './windows';
 import { compareLargeInBackend, handleLargeRanges, keepLargeChangesAsText, wrapLargeWhile } from './large';
 import './monaco.css';
 
@@ -39,6 +41,7 @@ export type Model = monaco.editor.ITextModel;
 keepFieldWhileTypingHangul();
 keepLargeChangesAsText();
 compareLargeInBackend();
+knowWindows();
 
 // 비교 화면의 바뀐 줄 셈만 워커에서 한다.
 (self as { MonacoEnvironment?: monaco.Environment }).MonacoEnvironment = { getWorker: () => new EditorWorker() };
@@ -190,7 +193,7 @@ function showMoreOnClick(editor: monaco.editor.ICodeEditor, reattach: () => void
 
 /** 자리(host)의 크기를 따라간다. 감춘 탭은 크기가 0이라 두었다가 다시 보일 때 맞춘다 — 0에 맞추면 긴 글의 줄바꿈을 모두 다시 셈한다. */
 export function followSize(host: HTMLElement, layout: (size: monaco.editor.IDimension) => void): () => void {
-  const watch = new ResizeObserver(() => {
+  const watch = new (winOf(host).ResizeObserver)(() => {
     const { clientWidth: width, clientHeight: height } = host;
     if (width > 0 && height > 0) layout({ width, height });
   });
@@ -226,7 +229,7 @@ export interface CreateOptions {
   readOnly?: boolean;
 }
 
-/** 파일 편집기(편집기 탭 · 첨부 보기). */
+/** 파일 편집기(편집기 탭 · 첨부 보기). 다른 창으로 옮긴 편집기는 키를 받지 못한다. 옮기면 같은 문서로 새로 만든다. */
 export function createEditor(host: HTMLElement, { model, wrap, readOnly = false }: CreateOptions): Editor & { folding: JsonFolding } {
   const editor = monaco.editor.create(host, {
     ...FILE,

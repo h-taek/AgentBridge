@@ -8,6 +8,7 @@
 //   요소 아래에 캔버스를 깔고 프레임마다 그려 비쳐 보이게 한다. 재생 컨트롤은 영상 요소의 것을 그대로 쓴다.
 import { mediaSrc } from '../../core/mediaSrc';
 import { createEffect, createMemo, createSignal, Match, onCleanup, onMount, Show, Switch, untrack } from 'solid-js';
+import { onResize, onWindow, useWindow } from '../../ui/windows';
 import { t } from '../../i18n';
 import { openMenu } from '../../overlays';
 import { fsRead, onFsChanges } from '../../panels/files/api';
@@ -187,14 +188,8 @@ function ImageView(props: { path: string; src: string; zoom: ZoomControl; focuse
     altPressed = e.altKey;
     setZoomOutCursor(altPressed);
   };
-  onMount(() => {
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('keyup', onKey);
-  });
-  onCleanup(() => {
-    window.removeEventListener('keydown', onKey);
-    window.removeEventListener('keyup', onKey);
-  });
+  onWindow('keydown', onKey);
+  onWindow('keyup', onKey);
   // 탭이 초점을 잃으면 눌림 상태를 잊는다(VS Code setActive(false)).
   createEffect(() => {
     if (!props.focused) {
@@ -253,6 +248,7 @@ function ImageView(props: { path: string; src: string; zoom: ZoomControl; focuse
 function VideoView(props: { src: string; webm: boolean }) {
   let video!: HTMLVideoElement;
   let canvas: HTMLCanvasElement | undefined;
+  const win = useWindow();
   onMount(() => {
     if (!props.webm || !canvas) return;
     const c = canvas;
@@ -260,7 +256,7 @@ function VideoView(props: { src: string; webm: boolean }) {
     const draw = () => {
       if (!g || !video.videoWidth) return;
       const r = video.getBoundingClientRect();
-      const ratio = window.devicePixelRatio || 1;
+      const ratio = win().devicePixelRatio || 1;
       const w = Math.round(r.width * ratio);
       const h = Math.round(r.height * ratio);
       if (c.width !== w || c.height !== h) Object.assign(c, { width: w, height: h });
@@ -275,12 +271,8 @@ function VideoView(props: { src: string; webm: boolean }) {
     };
     video.requestVideoFrameCallback(loop);
     for (const ev of ['loadeddata', 'seeked', 'pause']) video.addEventListener(ev, draw);
-    const ro = new ResizeObserver(draw);
-    ro.observe(video);
-    onCleanup(() => {
-      stop = true;
-      ro.disconnect();
-    });
+    onResize(() => video, draw);
+    onCleanup(() => (stop = true));
   });
   return (
     <div class="media-video">

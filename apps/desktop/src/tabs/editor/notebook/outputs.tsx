@@ -1,8 +1,9 @@
 // 노트북 셀 출력(spec/02 6.3절 노트북 탭). VS Code 기본 렌더러(notebook-renderers)와 같은 형식을 그린다: 스트림 · 오류 추적(색
 // 코드 포함), 그림(png · jpeg · gif · svg), 마크다운, JSON, 글. HTML · JS는 격리된 틀(frames.ts)에서 그린다. 대화형 위젯(ipywidgets)은
 // 그리지 않고 같은 출력의 글 대체 출력을 보인다.
-import { createRenderEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch, untrack } from 'solid-js';
+import { createRenderEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch, untrack, createEffect } from 'solid-js';
 import { openLinkInSystemBrowser } from '../../../ui/external';
+import { onWindow, useWindow } from '../../../ui/windows';
 import { renderPreview } from '../mdPreview';
 import { loadMonaco } from '../monaco/load';
 import { parseAnsi } from './ansi';
@@ -65,22 +66,26 @@ const LONG = 1_000_000;
 /** 긴 글 출력: 보이는 줄만 그리는 읽기 전용 편집기. 끝까지 스크롤하고 찾을 수 있다. 색 코드는 뗀다. */
 function LongText(props: { text: string }) {
   let host!: HTMLDivElement;
-  let closed = false;
-  let dispose: (() => void) | undefined;
-  onMount(async () => {
-    const s = await loadMonaco();
-    if (closed) return;
+  const win = useWindow();
+  const [setup, setSetup] = createSignal<Awaited<ReturnType<typeof loadMonaco>>>();
+  onMount(() => void loadMonaco().then((s) => setSetup(() => s)));
+  createEffect(() => {
+    const s = setup();
+    if (!s) return;
     const model = s.createModel([untrack(() => props.text).replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').replace(/\r\n?/g, '\n')]);
-    const editor = s.createEditor(host, { model, wrap: true, readOnly: true });
-    s.onKeys(editor, s.createFind(editor, host).keys);
-    dispose = () => {
-      editor.dispose();
-      model.dispose();
-    };
-  });
-  onCleanup(() => {
-    closed = true;
-    dispose?.();
+    onCleanup(() => model.dispose());
+    let seen: ReturnType<ReturnType<typeof s.createEditor>['saveViewState']> = null;
+    // 다른 창으로 옮겨지면 편집기만 새로 만든다.
+    createEffect(() => {
+      win();
+      const editor = s.createEditor(host, { model, wrap: true, readOnly: true });
+      editor.restoreViewState(seen);
+      s.onKeys(editor, s.createFind(editor, host).keys);
+      onCleanup(() => {
+        seen = editor.saveViewState();
+        editor.dispose();
+      });
+    });
   });
   return <div class="nb-long" ref={host} data-probe="notebook.longText" />;
 }
@@ -124,8 +129,7 @@ function Frame(props: { html: string; fallback: string; frames: FrameHost }) {
     if (e.source !== el?.contentWindow || d?.name !== name || typeof d.abNbHeight !== 'number') return;
     setHeight(Math.min(Math.max(d.abNbHeight, 16), 4000));
   };
-  window.addEventListener('message', onMessage);
-  onCleanup(() => window.removeEventListener('message', onMessage));
+  onWindow('message', onMessage);
   return (
     <Show when={!failed()} fallback={<PlainText text={props.fallback} />}>
       <Show when={src()}>

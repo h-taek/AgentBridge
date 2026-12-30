@@ -15,6 +15,7 @@ import type { Tab } from '../../state/model';
 import { setSourceView, state } from '../../state/store';
 import { Icon } from '../../ui/icons';
 import '../../ui/ui.css';
+import { useWindow } from '../../ui/windows';
 import { MdPreview, isMarkdownFile } from './mdPreview';
 import { FileDoc } from './doc';
 import { displayPath } from './paths';
@@ -168,24 +169,57 @@ export function EditorBody(props: BodyProps) {
   };
   const focusBody = () => (compare?.diff.getModifiedEditor() ?? (tableOn() ? tableView : view))?.focus();
 
+  let find: ReturnType<Setup['createFind']> | null = null;
+  /** 문서(`model`)를 보일 편집기를 만든다. */
+  const openView = () => {
+    const s = setup!;
+    view = s.createEditor(host, { model: model!, wrap: wrapsLines(doc.path), readOnly: locked });
+    view.getDomNode()?.querySelector('.view-lines')?.setAttribute('data-probe', 'tab.editor.body');
+    view.getDomNode()?.querySelector('.margin')?.setAttribute('data-probe', 'tab.editor.gutter');
+    find = s.createFind(view, host);
+    s.onKeys(view, { 'Cmd+S': () => void doc.saveNow(), ...find.keys });
+    trackScroll(view);
+  };
+  // 다른 창으로 옮겨졌다. 편집기만 새로 만들고 문서는 그대로 둔다(저장하지 않은 수정과 되돌리기 이력이 문서에 있다).
+  createEffect(
+    on(
+      useWindow(),
+      () => {
+        if (!view) return;
+        const old = view;
+        const [seen, folded, query] = [old.saveViewState(), old.folding.folded(), find!.query()];
+        old.dispose();
+        openView();
+        view.folding.enable(setup!.foldsJson(doc.path));
+        view.folding.fold(folded);
+        view.restoreViewState(seen);
+        if (query) find!.resume(query);
+        if (compare) {
+          const { diff, theirs } = compare;
+          const compared = diff.saveViewState();
+          diff.dispose();
+          openCompare(theirs);
+          compare.diff.restoreViewState(compared);
+        }
+        if (props.focused) focusBody();
+      },
+      { defer: true },
+    ),
+  );
+
   const createView = async () => {
     setup = await loadMonaco();
     // 묶음을 불러오는 동안 탭이 닫혔거나 파일이 글이 아니게 됐다.
     if (disposed || view || doc.status().kind !== 'ready') return;
     const s = setup;
     model = s.createModel(doc.text);
-    view = s.createEditor(host, { model, wrap: wrapsLines(doc.path), readOnly: locked });
-    view.getDomNode()?.querySelector('.view-lines')?.setAttribute('data-probe', 'tab.editor.body');
-    view.getDomNode()?.querySelector('.margin')?.setAttribute('data-probe', 'tab.editor.gutter');
-    const find = s.createFind(view, host);
-    s.onKeys(view, { 'Cmd+S': () => void doc.saveNow(), ...find.keys });
+    openView();
     // 비교 화면의 오른쪽(내 것)도 이 문서를 고친다 — 거기서 친 글도 수정 세대와 저장 여부에 잡힌다.
     doc.started(model.getAlternativeVersionId());
     model.onDidChangeContent((e) => {
       if (isMarkdownFile(doc.path)) showMd(s.textOf(model!));
       if (!external) doc.edited({ changes: s.linesChanged(e), state: model!.getAlternativeVersionId() });
     });
-    trackScroll(view);
     if (isMarkdownFile(doc.path)) showMd(doc.text);
     doc.attach({
       getText: () => s.textOf(model!),
@@ -234,8 +268,11 @@ export function EditorBody(props: BodyProps) {
       old.dispose();
       return;
     }
-    const diff = s.createCompare(compareHost, theirs, model!);
-    if (locked) s.lock(diff.getModifiedEditor());
+    openCompare(theirs);
+  };
+  const openCompare = (theirs: ReturnType<Setup['createModel']>) => {
+    const diff = setup!.createCompare(compareHost, theirs, model!);
+    if (locked) setup!.lock(diff.getModifiedEditor());
     compare = { diff, theirs };
     trackScroll(diff.getModifiedEditor());
   };
