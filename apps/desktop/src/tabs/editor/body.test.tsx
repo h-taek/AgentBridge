@@ -292,4 +292,25 @@ describe('editor tab and the file watcher', () => {
     expect(kind.changedSinceDiscard!(tab)).toBe(true);
     dispose();
   });
+
+  // 잡는 결함: 섞인 줄 끝을 고친 자리와 함께 옮기지 않아, 줄을 지웠다 되돌리면 그 줄의 줄 끝이 바뀐 채 저장된다.
+  it('gives a deleted line its own line end back when the deletion is undone', async () => {
+    files.set('/ws/a/m.txt', 'a\r\nb\nc\r\nd\r\n');
+    const tab = { id: 'e6', kind: 'editor' as const, title: 'm.txt', data: { path: '/ws/a/m.txt' } };
+    const el = document.createElement('div');
+    document.body.append(el);
+    const dispose = render(() => <EditorBody tab={tab} visible={true} focused={false} />, el);
+    await settle();
+    const model = editorIn(el)[0].getModel()!;
+    const edit = (range: [number, number, number, number], text: string) => {
+      model.pushStackElement();
+      model.pushEditOperations([], [{ range: new monaco.Range(...range), text }], () => null);
+    };
+    edit([1, 1, 1, 1], 'top\n');
+    edit([2, 1, 4, 1], '');
+    model.undo();
+    dispose();
+    await settle();
+    expect(files.get('/ws/a/m.txt')).toBe('top\r\na\r\nb\nc\r\nd\r\n');
+  });
 });

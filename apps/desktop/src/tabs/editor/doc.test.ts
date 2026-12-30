@@ -380,11 +380,20 @@ describe('line endings', () => {
     expect(doc.band()).toBe(false);
   });
 
-  it('keeps a mixed file in the line ending most of it uses', async () => {
+  // 잡는 결함: 내 수정이 있는 채 바깥에서 바뀐 섞인 파일을 '내 버전 유지'로 덮을 때, 디스크의 줄 번호를 내 글에 그대로 대어 다른 줄의 줄 끝이 바뀐다.
+  it('fits the mixed line endings of the disk to my text when it takes over the file', async () => {
     const { doc, disk, type } = await openDoc('a\r\nb\r\nc\n');
-    type('a\nb\nc\nd');
-    await doc.flush();
-    expect(disk.writes.map((w) => w.content)).toEqual(['a\r\nb\r\nc\r\nd']);
+    type('new\na\nb\nc\n');
+    disk.files.set(PATH, 'a\r\nb\r\nc\nd\r\n');
+    await doc.externalChange();
+    expect(doc.band()).toBe(true);
+    await doc.keepMine();
+    expect(disk.writes.at(-1)!.content).toBe('new\r\na\r\nb\r\nc\r\n');
+    disk.files.set(PATH, 'x\r\na\nb\r\nc\r\n');
+    type('0\nx\na\nb\nc\n');
+    await doc.externalChange();
+    await doc.keepMine();
+    expect(disk.writes.at(-1)!.content).toBe('0\r\nx\r\na\nb\r\nc\r\n');
   });
 
   // 잡는 결함: 줄 끝 표기만 바뀐 바깥 변경(내용은 같다)이 내 수정이 있는 탭에 충돌 띠를 띄워 저장이 멈춘다.
@@ -397,6 +406,16 @@ describe('line endings', () => {
     await doc.flush();
     // 새 줄 끝(CRLF)으로, 바깥 변경 뒤의 version을 기준으로 쓴다.
     expect(disk.writes.map((w) => [w.content, w.expected])).toEqual([['a\r\nB\r\n', 'v:a\r\nb\r\n']]);
+  });
+
+  // 잡는 결함: 줄 끝만 바뀐 바깥 변경을 따라갈 때, 섞인 줄 끝을 위에 줄을 더 넣은 내 글의 엉뚱한 줄에 댄다.
+  it('fits newly mixed line endings to my unsaved text', async () => {
+    const { doc, disk, type } = await openDoc('a\nb\nc\n');
+    type('new\na\nb\nc\n');
+    disk.files.set(PATH, 'a\r\nb\nc\r\n');
+    await doc.externalChange();
+    await doc.flush();
+    expect(disk.writes.at(-1)!.content).toBe('new\r\na\r\nb\nc\r\n');
   });
 
   // 잡는 결함: 원격 연결이 끊긴 사이의 저장이 실패한 채 남아, 다시 붙어도 더 칠 때까지 원격 파일에 반영되지 않는다.

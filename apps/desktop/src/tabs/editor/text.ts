@@ -102,15 +102,37 @@ function count(s: string, char: string): number {
 /** 디스크의 글을 화면의 글(줄 끝 LF, BOM 없음)과 되돌려 쓸 때 필요한 것으로 나눈다. */
 export interface Decoded {
   text: Text;
-  /** 파일이 쓰는 줄 끝: 가장 많은 쪽(같으면 LF). 섞여 있으면 많은 쪽으로 통일해 저장한다. */
+  /** 파일이 쓰는 줄 끝: 가장 많은 쪽(같으면 LF). 새로 넣은 줄이 이것을 쓴다. */
   eol: string;
   bom: boolean;
+  /** 줄 끝이 `eol`과 다른 줄들. 고치지 않은 줄은 저장할 때 제 줄 끝으로 되돌아간다. */
+  odd: OddEnds;
+}
+
+/** 줄 끝이 다른 줄(1부터, 앞에서부터)과 그 줄 끝. */
+export interface OddEnds {
+  lines: readonly number[];
+  ends: readonly string[];
+}
+export const NO_ODD: OddEnds = { lines: [], ends: [] };
+
+/** `start`~`end`줄이 줄바꿈 `added`개인 글로 바뀐 일(뒤에서부터 준다) 뒤의 자리. */
+export function moveOdd(odd: OddEnds, changes: readonly { start: number; end: number; added: number }[]): OddEnds {
+  for (const { start, end, added } of changes) {
+    const { lines } = odd;
+    const by = added - (end - start);
+    if (lines.length === 0 || lines[lines.length - 1] < start || (by === 0 && start === end)) continue;
+    // 바뀐 곳의 줄바꿈은 새 글의 것이다. `end`줄의 줄 끝은 바뀐 곳 뒤에 있어 남는다.
+    const keep = (line: number) => line < start || line >= end;
+    odd = { lines: lines.filter(keep).map((l) => (l < start ? l : l + by)), ends: odd.ends.filter((_, i) => keep(lines[i])) };
+  }
+  return odd;
 }
 
 export function decode(raw: Text): Decoded {
   const bom = raw[0]?.startsWith('\ufeff') ?? false;
   const pieces = bom ? [raw[0].slice(1), ...raw.slice(1)] : raw;
-  if (!pieces.some((p) => p.includes('\r'))) return { text: pieces, eol: '\n', bom };
+  if (!pieces.some((p) => p.includes('\r'))) return { text: pieces, eol: '\n', bom, odd: NO_ODD };
   // `\r`과 `\n`이 두 조각으로 갈리지 않게 끝의 `\r`을 다음 조각으로 넘긴다.
   let [held, crlf, cr, lf] = ['', 0, 0, 0];
   const text = pieces.map((piece, i) => {
@@ -127,13 +149,59 @@ export function decode(raw: Text): Decoded {
     lf += allLf - pairs;
     return lfOnly;
   });
-  return { text, eol: crlf > lf && crlf >= cr ? '\r\n' : cr > lf && cr > crlf ? '\r' : '\n', bom };
+  const eol = crlf > lf && crlf >= cr ? '\r\n' : cr > lf && cr > crlf ? '\r' : '\n';
+  return { text, eol, bom, odd: [crlf, cr, lf].filter((n) => n > 0).length > 1 ? oddOf(pieces, eol) : NO_ODD };
+}
+
+function oddOf(pieces: Text, eol: string): OddEnds {
+  const [lines, ends]: [number[], string[]] = [[], []];
+  let [line, held] = [1, ''];
+  pieces.forEach((piece, i) => {
+    let s = held + piece;
+    held = '';
+    if (i < pieces.length - 1 && s.endsWith('\r')) {
+      held = '\r';
+      s = s.slice(0, -1);
+    }
+    for (const [end] of s.matchAll(/\r\n?|\n/g)) {
+      if (end !== eol) {
+        lines.push(line);
+        ends.push(end);
+      }
+      line++;
+    }
+  });
+  return { lines, ends };
 }
 
 /** 화면의 글을 디스크의 글로 되돌린다. 한 조각씩 만들어 큰 파일이 통째로 두 벌이 되지 않는다. */
-export function* encode(text: Text, { eol, bom }: Pick<Decoded, 'eol' | 'bom'>): Generator<string> {
+export function* encode(text: Text, { eol, bom, odd = NO_ODD }: Pick<Decoded, 'eol' | 'bom'> & { odd?: OddEnds }): Generator<string> {
   if (bom) yield '\ufeff';
-  for (const piece of text) yield eol === '\n' ? piece : piece.replaceAll('\n', eol);
+  const plain = (s: string) => (eol === '\n' ? s : s.replaceAll('\n', eol));
+  // `last`는 앞줄의 줄 끝, `blank`는 이번 줄에 아직 글자가 없다는 뜻이다.
+  let [line, next, last, blank] = [1, 0, '', false];
+  for (const piece of text) {
+    if (next === odd.lines.length && last !== '\r') {
+      yield plain(piece);
+      continue;
+    }
+    const out: string[] = [];
+    let [from, start] = [0, 0];
+    for (let at = piece.indexOf('\n'); at !== -1 && (next < odd.lines.length || last === '\r'); at = piece.indexOf('\n', start)) {
+      let end = line++ === odd.lines[next] ? odd.ends[next++] : eol;
+      // 고친 뒤 홀로 있는 `\r` 바로 뒤에 `\n`이 오면 두 줄이 한 줄로 읽힌다.
+      if (end === '\n' && last === '\r' && at === start && (start > 0 || blank)) end = '\r';
+      if (end !== eol) {
+        out.push(plain(piece.slice(from, at)), end);
+        from = at + 1;
+      }
+      last = end;
+      start = at + 1;
+    }
+    if (piece !== '') blank = start === piece.length;
+    out.push(plain(piece.slice(from)));
+    yield out.join('');
+  }
 }
 
 /** 조각을 `size` 글자 안팎으로 다시 나눈다. 두 글자로 이루어진 문자의 가운데는 자르지 않는다. */

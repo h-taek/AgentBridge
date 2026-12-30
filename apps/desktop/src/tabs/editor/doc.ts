@@ -8,7 +8,7 @@
 import { createSignal } from 'solid-js';
 import { coalesced } from '../../coalesced';
 import type { FsText } from '../../panels/files/api';
-import { decode, encode, lengthOf, sameText, type Text } from './text';
+import { changeOf, decode, encode, lengthOf, moveOdd, NO_ODD, sameText, slice, type OddEnds, type Text } from './text';
 
 export interface DocFs {
   /** `force`면 큰 파일 확인 기준을 넘어도 내용을 읽는다. `known` 버전 그대로면 내용 없이 `unchanged`다. */
@@ -21,6 +21,19 @@ export interface DocSurface {
   getText(): Text;
   setText(text: Text): void;
 }
+
+/** 사용자가 고친 일. */
+export interface DocEdit {
+  /** 바뀐 줄들과 새 글의 줄바꿈 수(뒤에서부터, 자리는 바뀌기 전의 것). */
+  changes: { start: number; end: number; added: number }[];
+  /** 문서 상태의 번호. 되돌리면 앞의 번호로 돌아온다. */
+  state: number;
+}
+
+/** 되돌리기에 쓰려고 기억하는 상태의 수. */
+const STATES = 200;
+
+const newlines = (text: Text) => text.reduce((n, s) => n + s.split('\n').length - 1, 0);
 
 export type DocStatus =
   | { kind: 'loading' }
@@ -68,6 +81,10 @@ export class FileDoc {
   private base: { text: Text; version: string } | null = null;
   /** 디스크 파일의 줄 끝과 BOM. 저장할 때 이 표기로 되돌려 쓴다. */
   private form = { eol: '\n', bom: false };
+  /** 화면의 글에서 줄 끝이 다른 줄들. 고치는 대로 따라간다. */
+  private odd: OddEnds = NO_ODD;
+  /** 문서 상태마다의 `odd`. 지운 줄을 되돌리면 그 줄 끝도 돌아온다. */
+  private readonly oddAt = new Map<number, OddEnds>();
   /** 마지막 저장에 걸린 시간. */
   private took = 0;
   /** 큰 파일 열기를 확인했다. */
@@ -129,9 +146,10 @@ export class FileDoc {
     return this.edits;
   }
 
-  /** 사용자가 고쳤다. 띠가 떠 있으면 저장하지 않는다. */
-  edited(): void {
+  /** 사용자가 고쳤다. 띠가 떠 있으면 저장하지 않는다. 바뀐 곳(`edit`)을 모르면 섞인 줄 끝은 많은 쪽으로 통일한다. */
+  edited(edit?: DocEdit): void {
     this.edits++;
+    this.follow(edit);
     // 되돌리기로 디스크 내용에 돌아왔으면 저장 실패 표시도 푼다.
     if (this.saveFailed() && !this.dirty()) this.setSaveFailed(false);
     if (this.band()) return;
@@ -140,6 +158,23 @@ export class FileDoc {
       this.timer = undefined;
       void this.enqueue(() => this.save());
     }, Math.max(SAVE_DELAY_MS, this.took * SAVE_REST));
+  }
+
+  private follow(edit?: DocEdit): void {
+    if (this.odd.lines.length === 0 && this.oddAt.size === 0) return;
+    if (!edit) {
+      this.odd = NO_ODD;
+      this.oddAt.clear();
+      return;
+    }
+    this.odd = this.oddAt.get(edit.state) ?? moveOdd(this.odd, edit.changes);
+    this.oddAt.set(edit.state, this.odd);
+    if (this.oddAt.size > STATES) this.oddAt.delete(this.oddAt.keys().next().value!);
+  }
+
+  /** 편집기 문서를 만들었다. `state`는 고치기 전의 상태 번호다. */
+  started(state: number): void {
+    if (this.odd.lines.length > 0) this.oddAt.set(state, this.odd);
   }
 
   /** ⌘S. 띠가 떠 있으면 아무것도 하지 않는다. */
@@ -155,8 +190,8 @@ export class FileDoc {
     this.cancelTimer();
     if (this.band() || (!pending && !this.dirty())) return this.queue;
     // 화면은 곧 사라지므로 지금 글을 잡아 둔다.
-    const text = this.surface?.getText();
-    return this.enqueue(() => this.save(text));
+    const [text, odd] = [this.surface?.getText(), this.odd];
+    return this.enqueue(() => this.save(text, odd));
   }
 
   /**
@@ -234,6 +269,7 @@ export class FileDoc {
       this.setBand(false);
       try {
         this.adopt(await this.reread());
+        this.fitOdd();
       } catch (e) {
         if (kindOf(e) !== 'not-found') {
           this.setBand(true);
@@ -309,6 +345,7 @@ export class FileDoc {
       // 지워진 파일(다시 켠 앱이 되살린 탭 등): 빈 내용으로 열고 '(삭제됨)'. 고치면 다시 만든다.
       this.base = { text: [], version: '' };
       this.form = { eol: '\n', bom: false };
+      this.odd = NO_ODD;
       this.setDeleted(true);
       this.setStatus({ kind: 'ready' });
     }
@@ -330,9 +367,21 @@ export class FileDoc {
   }
 
   /** 읽은 내용을 기준으로 삼는다: 줄 끝을 LF로 맞춰 두고 파일의 줄 끝은 따로 기억한다. */
-  private adopt(r: FsText, { text, eol, bom } = decode(r.content ?? [])): void {
+  private adopt(r: FsText, { text, eol, bom, odd } = decode(r.content ?? [])): void {
     this.form = { eol, bom };
+    this.odd = odd;
+    this.oddAt.clear();
     this.base = { text, version: r.version };
+  }
+
+  /** 디스크에서 읽은 `odd`를, 디스크와 다른 내 글의 줄에 맞춘다. */
+  private fitOdd(): void {
+    if (this.odd.lines.length === 0 || !this.surface || !this.base) return;
+    const change = changeOf(this.base.text, this.surface.getText());
+    if (!change) return;
+    const start = newlines(slice(this.base.text, 0, change.start)) + 1;
+    const end = start + newlines(slice(this.base.text, change.start, change.end));
+    this.odd = moveOdd(this.odd, [{ start, end, added: newlines(change.insert) }]);
   }
 
   private async check(): Promise<void> {
@@ -357,6 +406,7 @@ export class FileDoc {
     if (this.base && r.content !== null && sameText(disk.text, this.base.text)) {
       // 줄 끝 표기만 바뀐 바깥 변경: 충돌이 아니다. 버전과 줄 끝만 새로 알고 내 수정은 그대로 이어 저장한다.
       this.adopt(r, disk);
+      this.fitOdd();
       return this.saveLost();
     }
     if (!this.dirty()) {
@@ -383,14 +433,14 @@ export class FileDoc {
   }
 
   /** `text`가 없으면 화면의 지금 글을 쓴다. */
-  private async save(text = this.surface?.getText()): Promise<void> {
+  private async save(text = this.surface?.getText(), odd = this.odd): Promise<void> {
     if (this.band() || text === undefined || !this.base || this.status().kind !== 'ready') return;
     if (sameText(text, this.base.text) && !this.deleted()) return;
     const recreate = this.deleted();
     this.lost = false;
     try {
       const from = performance.now();
-      const { version } = await this.fs.write(this.currentPath, encode(text, this.form), recreate ? null : this.base.version);
+      const { version } = await this.fs.write(this.currentPath, encode(text, { ...this.form, odd }), recreate ? null : this.base.version);
       this.took = performance.now() - from;
       this.base = { text, version };
       this.setDeleted(false);
@@ -400,7 +450,7 @@ export class FileDoc {
       if (kindOf(e) === 'conflict' && diskVersion === null) {
         // 지워진 뒤 이벤트가 닿기 전에 저장했다: 다시 만든다.
         this.setDeleted(true);
-        return this.save(text);
+        return this.save(text, odd);
       }
       if (kindOf(e) === 'conflict') {
         await this.raiseBand();

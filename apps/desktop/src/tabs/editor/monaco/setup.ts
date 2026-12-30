@@ -29,6 +29,7 @@ import './monaco.css';
 export { monaco };
 export { createFind, revealLine, type Find } from '../FindPanel';
 export { applyLanguage } from './languages';
+export { linesChanged } from './changes';
 export type Editor = monaco.editor.IStandaloneCodeEditor;
 export type Model = monaco.editor.ITextModel;
 

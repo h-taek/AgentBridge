@@ -1,6 +1,6 @@
 // 글 조각(text.ts). 조각의 경계는 읽을 때와 고친 뒤가 서로 다르다.
 import { describe, expect, it } from 'vitest';
-import { changeOf, decode, encode, joined, sameText, sized, slice, type Text } from './text';
+import { changeOf, decode, encode, joined, moveOdd, sameText, sized, slice, type Text } from './text';
 
 /** 고칠 곳을 옛 글에 넣어 본다. */
 const applied = (old: Text, next: Text) => {
@@ -33,5 +33,32 @@ describe('text in pieces', () => {
     expect([joined(disk.text), disk.eol, disk.bom]).toEqual(['a\nb\nc\n', '\r\n', true]);
     expect([...encode(disk.text, disk)].join('')).toBe('\ufeffa\r\nb\r\nc\r\n');
     expect(decode(['a\r', 'b\r', 'c\n']).eol).toBe('\r');
+  });
+
+  // 잡는 결함: 줄 끝이 섞인 파일(Excel의 CSV는 행이 CRLF, 칸 안이 LF다)을 한 글자 고쳐 저장하면 고치지 않은 줄의 줄 끝까지 바뀐다.
+  // 기대값: 원본의 글자마다 줄 끝을 그대로 쥐고 같은 자리를 고친 글.
+  it('keeps the line ends of lines that were not edited in a mixed file', () => {
+    let seed = 5;
+    const pick = (n: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % 65521 % n;
+    for (let round = 0; round < 500; round++) {
+      const plain = Array.from({ length: 3 + pick(20) }, () => ['a', 'b', '\r\n', '\r\n', '\n', '\r'][pick(6)]).map((c, i, all) => (c === '\n' && all[i - 1] === '\r' ? 'c' : c));
+      const cut = pick(plain.join('').length + 1);
+      const disk = decode([plain.join('').slice(0, cut), plain.join('').slice(cut)]);
+      let { odd } = disk;
+      const units = [...plain];
+      for (let step = 0; step < 3; step++) {
+        const from = pick(units.length + 1);
+        const to = Math.min(units.length, from + pick(4));
+        const put = ['x', '\n', 'x\ny', ''][pick(4)];
+        const line = (at: number) => units.slice(0, at).filter((u) => /[\r\n]/.test(u)).length + 1;
+        odd = moveOdd(odd, [{ start: line(from), end: line(to), added: put.split('\n').length - 1 }]);
+        units.splice(from, to - from, ...[...put].map((c) => (c === '\n' ? disk.eol : c)));
+      }
+      // 홀로 있는 `\r` 뒤에 빈 줄을 `\n`으로 끝내면 두 줄이 하나로 읽힌다. 그 줄은 `\r`로 끝낸다.
+      units.forEach((u, i) => u === '\n' && units[i - 1] === '\r' && (units[i] = '\r'));
+      const text = units.join('').replace(/\r\n?/g, '\n');
+      const half = pick(text.length + 1);
+      expect([plain, [...encode([text.slice(0, half), text.slice(half)], { ...disk, odd })].join('')]).toEqual([plain, units.join('')]);
+    }
   });
 });

@@ -142,9 +142,10 @@ export function EditorBody(props: BodyProps) {
     const find = s.createFind(view, host);
     s.onKeys(view, { 'Cmd+S': () => void doc.saveNow(), ...find.keys });
     // 비교 화면의 오른쪽(내 것)도 이 문서를 고친다 — 거기서 친 글도 수정 세대와 저장 여부에 잡힌다.
-    model.onDidChangeContent(() => {
+    doc.started(model.getAlternativeVersionId());
+    model.onDidChangeContent((e) => {
       if (isMarkdownFile(doc.path)) showMd(s.textOf(model!));
-      if (!external) doc.edited();
+      if (!external) doc.edited({ changes: s.linesChanged(e), state: model!.getAlternativeVersionId() });
     });
     trackScroll(view);
     if (isMarkdownFile(doc.path)) showMd(doc.text);
@@ -156,6 +157,7 @@ export function EditorBody(props: BodyProps) {
           s.replaceText(model!, text, view!);
         } finally {
           external = false;
+          doc.started(model!.getAlternativeVersionId());
         }
       },
     });
