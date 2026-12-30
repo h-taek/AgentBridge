@@ -209,11 +209,23 @@ A project stays in the left panel after you close its tab. If you move or rename
 
 To change the name shown in Ergane, right-click a project in the left panel and select **Rename**. The folder on disk keeps its name.
 
+To delete a project, right-click it and select **Delete project**.
+
+> warn: Deleting a project also deletes its sessions, context, isolated worktrees, and the conversations stored in the CLIs. This cannot be undone. Files in the project folder are not deleted.
+
 ## Split a tab
 
 Drag a tab to the left, right, top, or bottom edge of the tab area. A gray area shows where it will go. You can also right-click a tab and select **Split right** or **Split down**.
 
 Press [[⌘]][[\]] to split the current tab to the right. Drag the divider to resize.
+
+## Lock a tab group
+
+When a group is locked, new tabs such as files and browsers open in another group. Use the lock at the right end of the tab bar to lock or unlock a group. The group where sessions open starts locked.
+
+## New window
+
+Right-click a tab and select **Move to new window** to open it in a separate window. When you close that window, its tabs return to the main window.
 
 ## View two projects
 
@@ -266,6 +278,10 @@ Press [[⌘]][[K]] and type. Press [[Enter]] to open a result, or [[⌘]][[Enter
 ## Command palette
 
 Press [[⇧]][[⌘]][[P]], or type `>` at the start of the search box. Commands without a shortcut are available here too.
+
+## Open by path
+
+Press [[⇧]][[⌘]][[G]], or type `$` at the start of the search box, then enter a file path. You can also open files outside the project.
 
 === attachments | Basics | Attachments
 Attach images and files to a session, and reuse them from the library.
@@ -545,7 +561,7 @@ To change it yourself, select **Edit project** at the bottom of the panel.
 
 ## Editor
 
-A simple editor with syntax highlighting and in-file search. Changes save automatically one second after you stop typing.
+An editor with syntax highlighting and in-file search. Changes save automatically one second after you stop typing.
 
 If an agent changes the same file before your changes are saved, autosave stops and you choose what to do.
 
@@ -562,6 +578,7 @@ If an agent changes the same file before your changes are saved, autosave stops 
 | Kind | Formats and features |
 |---|---|
 | Markdown | Switch between preview and source |
+| CSV, TSV, JSONL, NDJSON | Switch between table and source, edit cells |
 | Images | JPG, PNG, GIF, WebP, AVIF, SVG, BMP, ICO |
 | Video and audio | MP4, WebM, MP3, WAV, OGG |
 | PDF | View only |
@@ -940,6 +957,7 @@ Shortcuts for the desktop app. They cannot be changed.
 | [[⌘]][[N]] | New session |
 | [[⌘]][[K]] | Search |
 | [[⇧]][[⌘]][[P]] | Command palette |
+| [[⇧]][[⌘]][[G]] | Open by path |
 | [[⌘]][[,]] | Settings |
 | [[⌘]][[B]] | Toggle the left panel |
 

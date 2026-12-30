@@ -34,7 +34,7 @@ To change it yourself, select **Edit project** at the bottom of the panel.
 
 ## Editor
 
-A simple editor with syntax highlighting and in-file search. Changes save automatically one second after you stop typing.
+An editor with syntax highlighting and in-file search. Changes save automatically one second after you stop typing.
 
 If an agent changes the same file before your changes are saved, autosave stops and you choose what to do.
 
@@ -51,6 +51,7 @@ If an agent changes the same file before your changes are saved, autosave stops 
 | Kind | Formats and features |
 |---|---|
 | Markdown | Switch between preview and source |
+| CSV, TSV, JSONL, NDJSON | Switch between table and source, edit cells |
 | Images | JPG, PNG, GIF, WebP, AVIF, SVG, BMP, ICO |
 | Video and audio | MP4, WebM, MP3, WAV, OGG |
 | PDF | View only |
