@@ -21,7 +21,6 @@ import { findTab, sessionIdOf } from '../../state/actions';
 import type { DiffSource, Tab } from '../../state/model';
 import { errorText, state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
-import { HeadRow } from '../../ui/controls';
 import { StatusDot } from '../../ui/dot';
 import { Icon } from '../../ui/icons';
 import '../../ui/ui.css';
@@ -578,40 +577,38 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
 
   return (
     <div class="diff-tab diff-root" data-probe="diff.body">
-      <HeadRow>
-        <div class="dt-head" classList={{ scrolled: scrolled() }} data-probe="diff.head">
-          <span class="dt-path">{src().path}</span>
-          <span class="dt-sp" />
-          <button
-            type="button"
-            class="dt-btn"
-            data-probe="diff.head.prev"
-            title={t('diff.prevChange')}
-            onClick={() => goHunk(-1)}
-          >
-            <Chevron dir="up" kind="dropdown" />
-          </button>
-          <button
-            type="button"
-            class="dt-btn"
-            data-probe="diff.head.next"
-            title={t('diff.nextChange')}
-            onClick={() => goHunk(1)}
-          >
-            <Chevron dir="down" kind="dropdown" />
-          </button>
-          <button
-            type="button"
-            class="dt-btn"
-            data-probe="diff.head.split"
-            title={t('diff.split')}
-            aria-pressed={mode() === 'split'}
-            onClick={() => setMode(mode() === 'split' ? 'unified' : 'split')}
-          >
-            <Icon name="split" size={15} />
-          </button>
-        </div>
-      </HeadRow>
+      <div class="ui-head" classList={{ scrolled: scrolled() }} data-probe="diff.head">
+        <span class="dt-path">{src().path}</span>
+        <span class="dt-sp" />
+        <button
+          type="button"
+          class="dt-btn"
+          data-probe="diff.head.prev"
+          title={t('diff.prevChange')}
+          onClick={() => goHunk(-1)}
+        >
+          <Chevron dir="up" kind="dropdown" />
+        </button>
+        <button
+          type="button"
+          class="dt-btn"
+          data-probe="diff.head.next"
+          title={t('diff.nextChange')}
+          onClick={() => goHunk(1)}
+        >
+          <Chevron dir="down" kind="dropdown" />
+        </button>
+        <button
+          type="button"
+          class="dt-btn"
+          data-probe="diff.head.split"
+          title={t('diff.split')}
+          aria-pressed={mode() === 'split'}
+          onClick={() => setMode(mode() === 'split' ? 'unified' : 'split')}
+        >
+          <Icon name="split" size={15} />
+        </button>
+      </div>
       <div class="dt-scroll" ref={scroller} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}>
         <Show when={lost()}>
           {(text) => (
