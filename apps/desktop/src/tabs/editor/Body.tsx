@@ -229,7 +229,7 @@ export function EditorBody(props: BodyProps) {
     void s.applyLanguage(s.monaco, theirs, doc.path);
     if (compare) {
       const old = compare.theirs;
-      compare.diff.setModel({ original: theirs, modified: model! });
+      s.setCompared(compare.diff, { original: theirs, modified: model! });
       compare.theirs = theirs;
       old.dispose();
       return;

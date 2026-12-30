@@ -288,6 +288,21 @@ export function createBox(host: HTMLElement, model: Model): Editor {
   return editor;
 }
 
+const compared = new WeakMap<monaco.editor.IStandaloneDiffEditor, { dispose(): void }>();
+
+/**
+ * 비교 화면의 두 문서를 바꾼다. Monaco는 문서를 바로 받으면 비교를 셈하는 모델을 만들고 풀지 않아, 화면을 닫은 뒤에도 글이 바뀔 때마다
+ * 버린 문서를 견준다. 그래서 여기서 만들고 바꾸거나 닫을 때 푼다.
+ */
+export function setCompared(diff: monaco.editor.IStandaloneDiffEditor, models: monaco.editor.IDiffEditorModel | null): void {
+  const before = compared.get(diff);
+  const next = models && diff.createViewModel(models);
+  diff.setModel(next);
+  if (next) compared.set(diff, next);
+  else compared.delete(diff);
+  before?.dispose();
+}
+
 /** 비교 화면: 왼쪽은 읽기 전용, 오른쪽은 고칠 수 있다. */
 export function createCompare(host: HTMLElement, original: Model, modified: Model): monaco.editor.IStandaloneDiffEditor {
   const diff = monaco.editor.createDiffEditor(host, {
@@ -306,18 +321,24 @@ export function createCompare(host: HTMLElement, original: Model, modified: Mode
     renderGutterMenu: false,
     dimension: { width: host.clientWidth, height: host.clientHeight },
   });
-  diff.setModel({ original, modified });
+  setCompared(diff, { original, modified });
   for (const side of [diff.getOriginalEditor(), diff.getModifiedEditor()]) {
     fitGutter(side);
     showMoreOnClick(side, () => {
       const [models, seen] = [diff.getModel(), diff.saveViewState()];
-      diff.setModel(null);
-      diff.setModel(models);
+      setCompared(diff, null);
+      setCompared(diff, models);
       diff.restoreViewState(seen);
     });
   }
   const off = [followSize(host, (size) => diff.layout(size)), followTypography((o) => diff.updateOptions(o))];
-  diff.onDidDispose(() => off.forEach((f) => f()));
+  // 비교 화면은 닫혀도 onDidDispose를 내지 않는다.
+  const dispose = diff.dispose.bind(diff);
+  diff.dispose = () => {
+    off.forEach((f) => f());
+    dispose();
+    compared.get(diff)?.dispose();
+  };
   return diff;
 }
 
