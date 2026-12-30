@@ -5,9 +5,11 @@
 //   나머지 구멍 자리는 웹뷰가 받는다.
 //   메뉴 · 팝오버 · 확인 창 · 검색 창처럼 바깥을 누르면 닫히는 것이 떠 있는 동안은 창 전체를 앱 화면이 받는다.
 // - 흐림이 있는 면은 구멍과 겹치는 조각마다 흐림 판 자리를 알린다(CSS 흐림은 아래 웹뷰를 흐리지 못한다).
+// - 창(메인 창과 새 창)마다 따로 한다. 좌표는 모두 그 창의 것이다.
 // - 앱 화면의 입력 칸에 초점이 가면 키보드 초점을 앱 화면으로 돌린다(웹뷰를 누른 뒤에는 키가 웹뷰로 간다).
 import { invoke } from '@tauri-apps/api/core';
 import { overlayOpen } from '../../overlays';
+import { isTextField, windowIdOf, type AppWindow } from '../../ui/windows';
 
 export interface Box {
   x: number;
@@ -73,12 +75,6 @@ export function glassPieces(face: Box, radius: number, holes: Hole[]): Glass[] {
   return out;
 }
 
-const holes = new Map<string, Hole>();
-let raf = 0;
-let sent = '';
-let winPath = '';
-let wasModal = false;
-
 const visible = (el: Element): DOMRect | null => {
   const r = el.getBoundingClientRect();
   if (r.width <= 0 || r.height <= 0) return null;
@@ -86,96 +82,112 @@ const visible = (el: Element): DOMRect | null => {
   return cs.visibility === 'hidden' ? null : r;
 };
 
-const editable = (el: Element | null): boolean =>
-  !!el && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || (el as HTMLElement).isContentEditable);
-
-/** 앱 화면의 입력 칸에 초점이 있는데 키가 앱 화면으로 오지 않고 있다(웹뷰가 키보드를 쥐고 있다). */
-function takeKeyboard(): void {
-  if (editable(document.activeElement) && !document.hasFocus()) void invoke('browser_layer_focus').catch(() => undefined);
-}
-
-let listening = false;
-function listen(): void {
-  if (listening) return;
-  listening = true;
-  // 위에 뜬 면 안의 입력 칸에 초점이 갈 때만 가져온다. 가운데 화면의 칸(터미널 등)이 저절로 초점을 받을 때 웹뷰에서 치던 키를
-  // 빼앗지 않게.
-  document.addEventListener(
-    'focusin',
-    (e) => {
-      const target = e.target as Element | null;
-      if (target?.closest?.('.ov, .ovf') || overlayOpen()) takeKeyboard();
-    },
-    true,
-  );
-}
-
 /** 창 바탕은 html의 `--layer-win`, 가운데 면은 그 .stage의 `--layer-hole`을 clip-path로 쓴다(theme.css · shell.css). */
 function setVar(el: HTMLElement, name: string, value: string): void {
   if (value === 'none') el.style.removeProperty(name);
   else if (el.style.getPropertyValue(name) !== value) el.style.setProperty(name, value);
 }
 
-function frame(): void {
-  raf = 0;
-  const list = [...holes.values()];
-  const W = window.innerWidth;
-  const H = window.innerHeight;
+interface Layer {
+  holes: Map<string, Hole>;
+  schedule(): void;
+}
 
-  // innerWidth · innerHeight는 정수로 잘린 값이라, 그대로 두면 창 오른쪽 · 아래 끝에 바탕이 칠해지지 않은 줄이 남는다.
-  const win = holePath({ x: 0, y: 0, width: W + 1, height: H + 1 }, list);
-  if (win !== winPath) {
-    winPath = win;
-    setVar(document.documentElement, '--layer-win', win);
-  }
-  for (const stage of document.querySelectorAll<HTMLElement>('.stage')) {
-    const r = stage.getBoundingClientRect();
-    setVar(stage, '--layer-hole', holePath({ x: r.left, y: r.top, width: r.width, height: r.height }, list));
-  }
+function createLayer(win: AppWindow): Layer {
+  const doc = win.document;
+  const holes = new Map<string, Hole>();
+  let raf = 0;
+  let sent = '';
+  let winPath = '';
+  let wasModal = false;
 
-  const modal = overlayOpen();
-  if (modal && !wasModal) queueMicrotask(takeKeyboard);
-  wasModal = modal;
-  const hits: [number, number, number, number][] = [];
-  const glass: Glass[] = [];
-  if (list.length > 0) {
-    if (modal) hits.push([0, 0, W, H]);
-    for (const el of document.querySelectorAll('.ov, .ovf, [data-layer-hit]')) {
-      const r = visible(el);
-      if (!r) continue;
-      const cs = getComputedStyle(el);
-      if (!modal && cs.pointerEvents !== 'none') hits.push([n(r.left), n(r.top), n(r.width), n(r.height)]);
-      if (cs.backdropFilter && cs.backdropFilter !== 'none') {
-        const face = { x: n(r.left), y: n(r.top), width: n(r.width), height: n(r.height) };
-        glass.push(...glassPieces(face, parseFloat(cs.borderTopLeftRadius) || 0, list));
+  /** 앱 화면의 입력 칸에 초점이 있는데 키가 앱 화면으로 오지 않고 있다(웹뷰가 키보드를 쥐고 있다). */
+  function takeKeyboard(): void {
+    if (isTextField(doc.activeElement) && !doc.hasFocus()) void invoke('browser_layer_focus', { window: windowIdOf(win) }).catch(() => undefined);
+  }
+  // 위에 뜬 면 안의 입력 칸에 초점이 갈 때만 가져온다. 가운데 화면의 칸(터미널 등)이 저절로 초점을 받을 때 웹뷰에서 치던 키를
+  // 빼앗지 않게.
+  doc.addEventListener(
+    'focusin',
+    (e) => {
+      const target = e.target as Element | null;
+      if (target?.closest?.('.ov, .ovf') || overlayOpen(windowIdOf(win))) takeKeyboard();
+    },
+    true,
+  );
+
+  function frame(): void {
+    raf = 0;
+    const list = [...holes.values()];
+    const W = win.innerWidth;
+    const H = win.innerHeight;
+
+    // innerWidth · innerHeight는 정수로 잘린 값이라, 그대로 두면 창 오른쪽 · 아래 끝에 바탕이 칠해지지 않은 줄이 남는다.
+    const path = holePath({ x: 0, y: 0, width: W + 1, height: H + 1 }, list);
+    if (path !== winPath) {
+      winPath = path;
+      setVar(doc.documentElement, '--layer-win', path);
+    }
+    for (const stage of doc.querySelectorAll<HTMLElement>('.stage')) {
+      const r = stage.getBoundingClientRect();
+      setVar(stage, '--layer-hole', holePath({ x: r.left, y: r.top, width: r.width, height: r.height }, list));
+    }
+
+    const modal = overlayOpen(windowIdOf(win));
+    if (modal && !wasModal) queueMicrotask(takeKeyboard);
+    wasModal = modal;
+    const hits: [number, number, number, number][] = [];
+    const glass: Glass[] = [];
+    if (list.length > 0) {
+      if (modal) hits.push([0, 0, W, H]);
+      for (const el of doc.querySelectorAll('.ov, .ovf, [data-layer-hit]')) {
+        const r = visible(el);
+        if (!r) continue;
+        const cs = getComputedStyle(el);
+        if (!modal && cs.pointerEvents !== 'none') hits.push([n(r.left), n(r.top), n(r.width), n(r.height)]);
+        if (cs.backdropFilter && cs.backdropFilter !== 'none') {
+          const face = { x: n(r.left), y: n(r.top), width: n(r.width), height: n(r.height) };
+          glass.push(...glassPieces(face, parseFloat(cs.borderTopLeftRadius) || 0, list));
+        }
       }
     }
+    const shown = list.map((h): [number, number, number, number] => [n(h.x), n(h.y), n(h.width), n(h.height)]);
+    const key = JSON.stringify([hits, shown, glass]);
+    if (key !== sent) {
+      sent = key;
+      void invoke('browser_layer_set', { window: windowIdOf(win), hits, holes: shown, glass }).catch(() => undefined);
+    }
+    if (list.length > 0) raf = win.requestAnimationFrame(frame);
   }
-  const shown = list.map((h): [number, number, number, number] => [n(h.x), n(h.y), n(h.width), n(h.height)]);
-  const key = JSON.stringify([hits, shown, glass]);
-  if (key !== sent) {
-    sent = key;
-    void invoke('browser_layer_set', { hits, holes: shown, glass }).catch(() => undefined);
-  }
-  if (list.length > 0) raf = requestAnimationFrame(frame);
+
+  return {
+    holes,
+    schedule() {
+      if (!raf) raf = win.requestAnimationFrame(frame);
+    },
+  };
 }
 
-function schedule(): void {
-  if (!raf) raf = requestAnimationFrame(frame);
-}
+const layers = new WeakMap<AppWindow, Layer>();
+/** 구멍을 낸 탭 → 그 창. */
+const placed = new Map<string, AppWindow>();
 
-/** 탭 웹뷰가 이 자리(창 좌표)에 보인다. 보이는 동안 화면마다 부른다. */
-export function setHole(id: string, hole: Hole): void {
-  listen();
-  const cur = holes.get(id);
+/** 탭 웹뷰가 `win` 창의 이 자리(창 좌표)에 보인다. 보이는 동안 화면마다 부른다. */
+export function setHole(win: AppWindow, id: string, hole: Hole): void {
+  if (placed.get(id) !== win) clearHole(id);
+  placed.set(id, win);
+  let layer = layers.get(win);
+  if (!layer) layers.set(win, (layer = createLayer(win)));
+  const cur = layer.holes.get(id);
   if (!cur || cur.x !== hole.x || cur.y !== hole.y || cur.width !== hole.width || cur.height !== hole.height || cur.radius !== hole.radius || cur.tail !== hole.tail) {
-    holes.set(id, hole);
+    layer.holes.set(id, hole);
   }
-  schedule();
+  layer.schedule();
 }
 
-/** 탭 웹뷰가 숨었거나 닫혔다. */
+/** 탭 웹뷰가 숨었거나 닫혔거나 다른 창으로 옮겨 간다. */
 export function clearHole(id: string): void {
-  if (!holes.delete(id)) return;
-  schedule();
+  const layer = layers.get(placed.get(id)!);
+  placed.delete(id);
+  if (layer?.holes.delete(id)) layer.schedule();
 }

@@ -2,6 +2,7 @@
 // SF Mono는 macOS에 파일로만 있고 이름으로는 웹뷰에서 찾을 수 없다(일반 글자는 ui-monospace로 닿지만 터미널을 그리는 캔버스는
 // 못 닿는다). 그래서 백엔드가 읽어 준 파일을 웹 글꼴로 건다. 못 읽으면 Menlo로 그린다.
 import { call } from '../invoke';
+import { everyWindow } from './windows';
 
 export const SF_MONO = 'SF Mono';
 const FACE = 'Ergane SF Mono';
@@ -17,7 +18,8 @@ export function loadSfMono(): Promise<boolean> {
       const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
       const face = new FontFace(FACE, bytes.buffer, { weight: '100 900' });
       await face.load();
-      document.fonts.add(face);
+      // 글꼴은 문서마다 따로 건다. 뒤에 여는 새 창에도 건다.
+      everyWindow((w) => void w.document.fonts.add(face));
       return true;
     } catch {
       return false;

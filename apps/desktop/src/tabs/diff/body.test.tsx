@@ -12,7 +12,7 @@ const m = vi.hoisted(() => ({
   popover: null as null | (() => unknown),
   gitListeners: new Set<(cwd: string) => void>(),
   listeners: new Set<(c: unknown) => void>(),
-  state: { workspaces: [] as unknown[], sessions: {} as Record<string, unknown[]> },
+  state: { workspaces: [] as unknown[], windows: [], sessions: {} as Record<string, unknown[]> },
 }));
 
 vi.mock('../../invoke', () => ({ call: m.invoke }));
@@ -102,7 +102,7 @@ const WORKTREE: DiffSource = { source: 'worktree', cwd: WS, path: 'a.ts' };
 beforeEach(() => {
   overlayLayer = document.createElement('div');
   document.body.append(overlayLayer);
-  stopOverlays = render(() => <OverlayHost />, overlayLayer);
+  stopOverlays = render(() => <OverlayHost window={null} />, overlayLayer);
   m.invoke.mockReset();
   m.request.mockReset();
   m.toast.mockReset();

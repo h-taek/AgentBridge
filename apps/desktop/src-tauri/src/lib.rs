@@ -29,6 +29,7 @@ pub mod remote;
 pub mod service;
 pub mod updater;
 mod wheel;
+pub mod windows;
 
 use tauri::{AppHandle, Manager, RunEvent, Runtime, Url, WebviewWindowBuilder, ipc::Invoke};
 
@@ -53,9 +54,10 @@ pub enum Module {
     Remote,
     Diag,
     Glass,
+    Windows,
 }
 
-const PREFIXES: [(&str, Module); 16] = [
+const PREFIXES: [(&str, Module); 17] = [
     ("core_link_", Module::CoreLink),
     ("app_store_", Module::AppStore),
     ("env_", Module::Env),
@@ -72,6 +74,7 @@ const PREFIXES: [(&str, Module); 16] = [
     ("remote_", Module::Remote),
     ("diag_", Module::Diag),
     ("glass_", Module::Glass),
+    ("window_", Module::Windows),
 ];
 
 /// 명령 이름의 접두사로 모듈을 고른다. 어느 모듈의 것도 아니면 `None`이다.
@@ -105,6 +108,7 @@ pub fn dispatcher<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
     let remote = remote::handler::<R>();
     let diag = diag::handler::<R>();
     let glass = glass::handler::<R>();
+    let windows = windows::handler::<R>();
     move |invoke| {
         let command = invoke.message.command().to_string();
         let label = invoke.message.webview().label().to_string();
@@ -126,6 +130,7 @@ pub fn dispatcher<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
             Some(Module::Remote) => remote(invoke),
             Some(Module::Diag) => diag(invoke),
             Some(Module::Glass) => glass(invoke),
+            Some(Module::Windows) => windows(invoke),
             None => false,
         }
     }
@@ -143,6 +148,7 @@ fn init_modules<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     github::init(app)?;
     keys::init(app)?;
     browser::init(app)?;
+    windows::init(app)?;
     quit::init(app)?;
     recover::init(app)?;
     kernel::init(app)?;
@@ -223,9 +229,11 @@ fn create_main_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     } else {
         None
     };
+    let opener = app.clone();
     WebviewWindowBuilder::from_config(app, config)?
         .initialization_script(media::key_script(app))
         .on_navigation(move |url| is_app_url(url, dev_url.as_ref()))
+        .on_new_window(move |url, features| windows::on_new_window(&opener, &url, features))
         .build()?;
     Ok(())
 }
@@ -239,12 +247,16 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .register_asynchronous_uri_scheme_protocol(media::SCHEME, media::handle)
         .invoke_handler(dispatcher())
-        .on_window_event(quit::on_window_event)
+        .on_window_event(|window, event| {
+            quit::on_window_event(window, event);
+            windows::on_window_event(window, event);
+        })
         .on_page_load(|webview, payload| {
             wheel::on_page_load(webview, payload);
             quit::on_page_load(webview, payload);
             browser::on_page_load(webview, payload);
             mobile::on_page_load(webview, payload);
+            windows::on_page_load(webview, payload);
         })
         .on_web_content_process_terminate(recover::on_web_content_process_terminate)
         .on_menu_event(quit::on_menu_event)

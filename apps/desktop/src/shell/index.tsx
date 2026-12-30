@@ -24,6 +24,8 @@ import { startWhatsNew } from '../overlays/whatsNew/WhatsNew';
 import { startQuitGuard } from './quit';
 import { startUpdater } from './updater';
 import { RightPanel } from './RightPanel';
+import { Bodies } from './Bodies';
+import { startWindows } from './Detached';
 import { Stage } from './Stage';
 import { TabBar } from './TabBar';
 import { startZoom } from './zoom';
@@ -56,6 +58,7 @@ export function Shell() {
       startWheelDevice(),
       startMonitorWatching(),
       startCoreSwitches(),
+      startWindows(),
     ];
     void readAppSettings()
       .then((s) => setLanguage(s.language))
@@ -102,7 +105,8 @@ export function Shell() {
       <Show when={showRight()}>
         <RightPanel />
       </Show>
-      <OverlayHost />
+      <Bodies />
+      <OverlayHost window={null} />
     </div>
   );
 }

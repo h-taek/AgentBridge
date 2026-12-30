@@ -29,6 +29,8 @@ struct Request {
     id: String,
     eval: Option<String>,
     shot: Option<String>,
+    /// `shot`이 찍을 새 창의 id. 없으면 메인 창이다.
+    window: Option<String>,
 }
 
 /// 개발 HOME. `ERGANE_DEV_HOME`이 있으면 그것이고, 없으면 `$HOME/ergane-devhome`이다
@@ -171,11 +173,16 @@ async fn run_eval<R: Runtime>(app: &AppHandle<R>, id: &str, js: &str) -> Result<
     }
 }
 
-async fn run_shot<R: Runtime>(app: &AppHandle<R>, path: &str) -> Result<(), String> {
+async fn run_shot<R: Runtime>(
+    app: &AppHandle<R>,
+    path: &str,
+    window: Option<&str>,
+) -> Result<(), String> {
     if !Path::new(path).is_absolute() {
         return Err("shot 경로는 절대 경로여야 한다".into());
     }
-    let window = app.get_window(MAIN).ok_or("main 창이 없다")?;
+    let label = crate::windows::host_label(window).map_err(|e| format!("{e:?}"))?;
+    let window = app.get_window(&label).ok_or("그 창이 없다")?;
     let ns_window = window.ns_window().map_err(|e| e.to_string())? as usize;
     let (tx, rx) = oneshot::channel();
     app.run_on_main_thread(move || {
@@ -242,7 +249,7 @@ async fn serve_connection<R: Runtime>(
                 Ok(value) => json!({ "id": request.id, "ok": true, "result": value }),
                 Err(error) => json!({ "id": request.id, "ok": false, "error": error }),
             },
-            (None, Some(path)) => match run_shot(&app, path).await {
+            (None, Some(path)) => match run_shot(&app, path, request.window.as_deref()).await {
                 Ok(()) => json!({ "id": request.id, "ok": true, "path": path }),
                 Err(error) => json!({ "id": request.id, "ok": false, "error": error }),
             },

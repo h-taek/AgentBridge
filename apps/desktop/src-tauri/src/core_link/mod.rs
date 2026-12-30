@@ -317,6 +317,18 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
     ]
 }
 
+/// 앱 창(메인 창과 새 창)의 초점을 core에 알리게 한다. 창 사이를 옮기면 초점을 잃은 알림 뒤에 얻은 알림이 온다.
+pub fn follow_focus<R: Runtime>(window: &tauri::Window<R>) {
+    let app = window.app_handle().clone();
+    window.on_window_event(move |event| {
+        if let WindowEvent::Focused(focused) = event {
+            for link in app.state::<CoreLink>().all() {
+                link.set_focused(*focused);
+            }
+        }
+    });
+}
+
 /// 연결을 만든다. 붙기는 화면이 채널을 걸 때 시작한다.
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     let rt = tauri::async_runtime::handle().inner().clone();
@@ -348,14 +360,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     // 자식 웹뷰가 붙은 창에서는 get_webview_window가 None이라 창으로 찾는다(계획 4.4절 끝).
     if let Some(window) = app.get_window(MAIN) {
         link.set_focused(window.is_focused().unwrap_or(false));
-        let on_focus = app.clone();
-        window.on_window_event(move |event| {
-            if let WindowEvent::Focused(focused) = event {
-                for link in on_focus.state::<CoreLink>().all() {
-                    link.set_focused(*focused);
-                }
-            }
-        });
+        follow_focus(&window);
     }
     app.manage(CoreLink {
         local: link,

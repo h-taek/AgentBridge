@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const m = vi.hoisted(() => ({
   openTab: vi.fn(),
   focusTab: vi.fn(),
-  state: { workspaces: [] as unknown[], focusPath: null as string | null },
+  state: { workspaces: [] as unknown[], windows: [] as unknown[], focusPath: null as string | null },
 }));
 vi.mock('../../state/store', () => ({ openTab: m.openTab, focusTab: m.focusTab, state: m.state }));
 vi.mock('../../core/client', () => ({ request: vi.fn(), on: () => () => undefined, onReady: () => () => undefined }));

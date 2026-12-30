@@ -1,7 +1,7 @@
-//! 메인 창에 끈 파일(Finder 등)을 화면에 알린다(spec/02 6.3절 파일 끌어 놓기, spec/03 14절).
+//! 앱 창(메인 창과 새 창)에 끈 파일(Finder 등)을 화면에 알린다(spec/02 6.3절 파일 끌어 놓기, spec/03 14절).
 //!
 //! 웹 표준 끌어 놓기는 파일의 실제 경로를 주지 않아서 Tauri가 운영체제 끌어 놓기를 먼저 받는다. 이 모듈은 그것을
-//! `drop:drag { phase, paths?, dirs?, position?, shift }`로 화면에 넘기기만 한다 — 들어옴(`enter`, 경로 포함) · 움직임(`over`) ·
+//! `drop:drag { phase, window, paths?, dirs?, position?, shift }`로 화면에 넘기기만 한다 — 들어옴(`enter`, 경로 포함) · 움직임(`over`) ·
 //! 놓음(`drop`, 경로 포함) · 나감(`leave`). 놓은 뒤의 일(탭으로 열기, 세션 입력에 넣기, core 첨부로 복사)은 화면이 정한다.
 //! `shift`는 그 순간 Shift가 눌려 있는지다. 끄는 동안에는 Finder가 앞에 있어 키 입력이 창에 오지 않으므로 macOS에
 //! 지금 눌린 키를 묻는다(`NSEvent.modifierFlags`). 위치는 창 안 포인트다 — 런타임은 `PhysicalPosition`에 담지만 macOS wry가
@@ -11,7 +11,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Value, json};
-use tauri::{AppHandle, DragDropEvent, Emitter, Manager, PhysicalPosition, Runtime, WebviewEvent};
+use tauri::{
+    AppHandle, DragDropEvent, Emitter, Manager, PhysicalPosition, Runtime, Webview, WebviewEvent,
+};
 
 use crate::error::AppResult;
 
@@ -82,6 +84,22 @@ pub fn payload(event: &DragDropEvent, shift: bool) -> Option<Value> {
     })
 }
 
+/// 그 창에 끈 파일을 화면에 알린다. `window`는 새 창의 id이고 메인 창이면 null이다.
+pub fn listen<R: Runtime>(webview: &Webview<R>) {
+    let handle = webview.app_handle().clone();
+    let window = crate::windows::id_of(webview.label()).map(str::to_string);
+    webview.on_webview_event(move |event| {
+        if let WebviewEvent::DragDrop(drag) = event
+            && let Some(mut value) = payload(drag, shift_down())
+        {
+            value["window"] = json!(window);
+            if let Err(e) = handle.emit_to(MAIN, DRAG_EVENT, value) {
+                tracing::warn!("끌어 놓기를 화면에 알리지 못했다: {e}");
+            }
+        }
+    });
+}
+
 /// 메인 웹뷰의 끌어 놓기를 화면에 알린다.
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     app.manage(Drops::default());
@@ -92,15 +110,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
             .state::<Drops>()
             .listening
             .store(true, Ordering::Relaxed);
-        let handle = app.clone();
-        webview.on_webview_event(move |event| {
-            if let WebviewEvent::DragDrop(drag) = event
-                && let Some(value) = payload(drag, shift_down())
-                && let Err(e) = handle.emit_to(MAIN, DRAG_EVENT, value)
-            {
-                tracing::warn!("끌어 놓기를 화면에 알리지 못했다: {e}");
-            }
-        });
+        listen(&webview);
     } else {
         tracing::warn!("메인 웹뷰가 없어 끌어 놓기를 받지 못한다");
     }
@@ -123,8 +133,8 @@ mod tests {
         let tauri_line = cargo.lines().find(|l| l.starts_with("tauri = ")).unwrap();
         assert!(tauri_line.contains("\"unstable\""), "{tauri_line}");
         let source = include_str!("mod.rs");
-        let init =
-            &source[source.find("pub fn init<").unwrap()..source.find("pub fn on_exit<").unwrap()];
+        let init = &source
+            [source.find("pub fn listen<").unwrap()..source.find("pub fn on_exit<").unwrap()];
         assert!(init.contains("get_webview(MAIN)") && init.contains("WebviewEvent::DragDrop"));
         assert!(!init.contains("WindowEvent::DragDrop"));
     }

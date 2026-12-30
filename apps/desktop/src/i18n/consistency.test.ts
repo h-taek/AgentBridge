@@ -61,7 +61,7 @@ const T_SITES: { file: string; prefix: string; values: readonly string[] | 'open
   { file: 'tabs/browser/Body.tsx', prefix: 'browser.err.', values: ['empty', 'notAddress', 'notHtml', 'outside'] }, // tabs/browser/address.ts reason
   { file: 'tabs/browser/agent/command.ts', prefix: 'browser.err.', values: ['empty', 'notAddress', 'notHtml', 'outside'] }, // tabs/browser/address.ts reason
   { file: 'shell/remotes.ts', prefix: 'remote.fail.', values: ['auth', 'login-needed', 'host-key-changed', 'app-missing', 'app-launch'] }, // src-tauri remote/host.rs의 이유 가운데 호스트 이름만 넣는 것
-  { file: 'shell/Stage.tsx', prefix: 'remote.band.', values: ['connecting', 'retrying', 'offline'] },
+  { file: 'shell/Bodies.tsx', prefix: 'remote.band.', values: ['connecting', 'retrying', 'offline'] },
   { file: 'overlays/remote/index.tsx', prefix: 'remote.add.', values: ['name', 'address', 'port', 'key'] },
   { file: 'shell/LeftPanel.tsx', prefix: 'shell.time.', values: TIME_KEYS },
   { file: 'overlays/search/Search.tsx', prefix: 'shell.time.', values: TIME_KEYS },

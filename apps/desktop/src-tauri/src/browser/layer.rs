@@ -7,7 +7,8 @@
 //!   메서드가 같은 판정으로 탭 웹뷰의 것을 대신 부른다. 끌기·뗌은 누름을 넘긴 탭으로 간다.
 //! - 파일 끌기는 `hitTest:`를 타지 않고 맨 위 뷰(메인)가 받으므로, 메인의 끌기 메서드가 같은 판정으로 탭 웹뷰의 것을 대신 부른다.
 //! - 위에 뜬 면의 흐림은 CSS가 아래 웹뷰를 흐리지 못하므로, 면 자리마다 macOS 흐림 판을 두 웹뷰 사이에 깐다(`set_overlays`).
-//! - 메서드는 웹뷰 클래스(wry `WryWebView`)에 한 번 바꿔 넣고 그 안에서 메인인지 가른다. 객체의 클래스를 바꾸면 KVO가 만든
+//! - 앱 화면을 그리는 창(메인 창과 새 창)마다 위의 것을 따로 둔다(`Host`). 아래에서 '메인'은 그 창의 앱 화면 웹뷰다.
+//! - 메서드는 웹뷰 클래스(wry `WryWebView`)에 한 번 바꿔 넣고 그 안에서 앱 화면인지 가른다. 객체의 클래스를 바꾸면 KVO가 만든
 //!   클래스와 부딪혀 죽는다(research 13 11절). KVO 클래스는 이 메서드들을 다시 정의하지 않아 바탕 클래스를 바꾸면 둘 다 따른다.
 //! - 키보드 초점은 사용자가 페이지를 누를 때만 탭 웹뷰로 간다(spec/02 6.10절). 페이지 안 요소가 초점을 받으면 WebKit이 그 웹뷰를
 //!   창의 초점으로 삼으므로, 창의 `makeFirstResponder:`에서 사용자가 누른 것이 아닌 이동을 거절한다.
@@ -36,6 +37,7 @@ pub fn contains(rects: &[[f64; 4]], x: f64, y: f64) -> bool {
 
 #[cfg(target_os = "macos")]
 mod imp {
+    use std::cell::RefCell;
     use std::ffi::{CStr, c_char, c_void};
     use std::ptr::null_mut;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -50,15 +52,29 @@ mod imp {
     use super::super::stage;
     use super::{Glass, contains};
 
-    /// 메인 웹뷰 포인터(한 번 정해지면 앱이 끝날 때까지 같다).
-    static MAIN: AtomicUsize = AtomicUsize::new(0);
-    /// 위에 뜬 면의 사각형(메인 CSS px). 이 안의 클릭·끌기는 메인이 받는다.
-    static HITS: Mutex<Vec<[f64; 4]>> = Mutex::new(Vec::new());
-    /// 화면이 탭 웹뷰를 보여 주는 자리(구멍, 메인 CSS px). 이 밖의 클릭·끌기는 메인이 받는다.
-    static HOLES: Mutex<Vec<[f64; 4]>> = Mutex::new(Vec::new());
-    /// 깔아 둔 흐림 판(뷰 포인터).
-    static GLASS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
-    /// 끌기가 지금 넘어가 있는 탭 웹뷰(없으면 0 — 메인이 받는다).
+    /// 앱 화면을 그리는 창 하나의 상태.
+    struct Host {
+        /// 앱 화면 웹뷰 포인터. 창을 닫기 전에 `remove_host`로 뺀다.
+        view: usize,
+        /// 위에 뜬 면의 사각형(메인 CSS px). 이 안의 클릭·끌기는 메인이 받는다.
+        hits: Vec<[f64; 4]>,
+        /// 화면이 탭 웹뷰를 보여 주는 자리(구멍, 메인 CSS px). 이 밖의 클릭·끌기는 메인이 받는다.
+        holes: Vec<[f64; 4]>,
+        /// 깔아 둔 흐림 판(뷰 포인터).
+        glass: Vec<usize>,
+    }
+
+    thread_local! {
+        /// AppKit이 이 메서드들을 부르고 화면이 자리를 알리는 곳은 모두 메인 스레드다.
+        static HOSTS: RefCell<Vec<Host>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// `view`가 앱 화면이면 그 창의 상태로 `f`를 돌린다.
+    fn with_host<T>(view: *mut AnyObject, f: impl FnOnce(&mut Host) -> T) -> Option<T> {
+        HOSTS.with_borrow_mut(|hosts| hosts.iter_mut().find(|h| h.view == view as usize).map(f))
+    }
+
+    /// 끌기가 지금 넘어가 있는 탭 웹뷰(없으면 0 — 메인이 받는다). 마우스는 하나라 창마다 두지 않는다.
     static DRAG: AtomicUsize = AtomicUsize::new(0);
 
     /// 바꿔 넣기 전의 구현.
@@ -87,7 +103,7 @@ mod imp {
     }
 
     fn is_main(this: *mut AnyObject) -> bool {
-        this as usize == MAIN.load(Ordering::Relaxed)
+        with_host(this, |_| ()).is_some()
     }
 
     /// 부모 좌표의 점 `p`를 메인 CSS px로.
@@ -102,7 +118,7 @@ mod imp {
     /// 부모 좌표의 점 `p`가 메인이 받을 자리(위에 뜬 면)인가.
     unsafe fn on_overlay(main: *mut AnyObject, parent: *mut AnyObject, p: NSPoint) -> bool {
         let (x, y) = unsafe { css_point(main, parent, p) };
-        contains(&HITS.lock().unwrap(), x, y)
+        with_host(main, |h| contains(&h.hits, x, y)).unwrap_or(false)
     }
 
     /// 부모 좌표의 점 `p` 아래 보이는 탭 웹뷰(stage.rs가 감싼 것). 화면이 알린 구멍 밖이면 null이다.
@@ -113,7 +129,7 @@ mod imp {
     ) -> *mut AnyObject {
         unsafe {
             let (x, y) = css_point(main, parent, p);
-            if !contains(&HOLES.lock().unwrap(), x, y) {
+            if !with_host(main, |h| contains(&h.holes, x, y)).unwrap_or(false) {
                 return null_mut();
             }
             let subviews: *mut AnyObject = msg_send![parent, subviews];
@@ -473,14 +489,23 @@ mod imp {
         });
     }
 
-    /// 메인 웹뷰를 기억하고 웹뷰 클래스의 메서드를 바꿔 넣는다. 여러 번 불러도 한 번만 한다. `pressed`는 사용자가 누른 탭 웹뷰의
+    /// 앱 화면 웹뷰를 기억하고 웹뷰 클래스의 메서드를 바꿔 넣는다. 여러 번 불러도 한 번만 한다. `pressed`는 사용자가 누른 탭 웹뷰의
     /// 포인터를 받는다.
     pub fn install(main: *mut c_void, pressed: impl Fn(usize) + Send + Sync + 'static) {
         if main.is_null() {
             return;
         }
         let _ = PRESSED.set(Box::new(pressed));
-        let _ = MAIN.compare_exchange(0, main as usize, Ordering::Relaxed, Ordering::Relaxed);
+        HOSTS.with_borrow_mut(|hosts| {
+            if !hosts.iter().any(|h| h.view == main as usize) {
+                hosts.push(Host {
+                    view: main as usize,
+                    hits: Vec::new(),
+                    holes: Vec::new(),
+                    glass: Vec::new(),
+                });
+            }
+        });
         // `main`은 with_webview가 넘긴 살아 있는 메인 웹뷰다.
         unsafe { guard_focus(main as *mut AnyObject) };
         ORIG.get_or_init(|| {
@@ -553,21 +578,42 @@ mod imp {
         });
     }
 
-    /// 탭 웹뷰를 감싸(stage.rs) 같은 부모 안에서 메인 바로 아래로 옮긴다.
+    /// 창을 닫기 전에 그 앱 화면을 뺀다. 웹뷰 포인터는 창이 닫힌 뒤 다른 웹뷰의 것이 될 수 있다.
+    pub fn remove_host(main: *mut c_void) {
+        let glass = with_host(main as *mut AnyObject, |h| std::mem::take(&mut h.glass));
+        unsafe { drop_glass(glass.unwrap_or_default()) };
+        HOSTS.with_borrow_mut(|hosts| hosts.retain(|h| h.view != main as usize));
+    }
+
+    /// 깔아 둔 흐림 판을 걷는다. 판은 `set_overlays`가 만들어 우리가 붙잡고 있는 것이다.
+    unsafe fn drop_glass(glass: Vec<usize>) {
+        for v in glass {
+            let v = v as *mut AnyObject;
+            unsafe {
+                let _: () = msg_send![v, removeFromSuperview];
+                let _: () = msg_send![v, release];
+            }
+        }
+    }
+
+    /// 탭 웹뷰를 감싸(stage.rs) 같은 부모 안에서 그 창의 앱 화면 바로 아래로 옮긴다.
     pub fn sink(tab: *mut c_void) {
-        let main = MAIN.load(Ordering::Relaxed) as *mut AnyObject;
-        if main.is_null() || tab.is_null() {
+        if tab.is_null() {
             return;
         }
-        // 둘 다 살아 있는 뷰다(메인은 앱이 끝날 때까지, 탭은 with_webview 클로저 안).
+        let views: Vec<usize> = HOSTS.with_borrow(|hosts| hosts.iter().map(|h| h.view).collect());
+        // 모두 살아 있는 뷰다(앱 화면은 창이 닫히기 전에 빠지고, 탭은 with_webview 클로저 안).
         unsafe {
             let tab = tab as *mut AnyObject;
             let parent: *mut AnyObject = msg_send![tab, superview];
-            let main_parent: *mut AnyObject = msg_send![main, superview];
-            if parent.is_null() || parent != main_parent {
-                tracing::warn!("탭 웹뷰가 메인과 같은 부모에 있지 않아 아래로 옮기지 못했다");
+            let main = views.into_iter().map(|v| v as *mut AnyObject).find(|v| {
+                let around: *mut AnyObject = msg_send![*v, superview];
+                !parent.is_null() && around == parent
+            });
+            let Some(main) = main else {
+                tracing::warn!("탭 웹뷰와 같은 부모에 앱 화면이 없어 아래로 옮기지 못했다");
                 return;
-            }
+            };
             stage::wrap(tab, parent, main);
         }
     }
@@ -590,32 +636,31 @@ mod imp {
         })
     }
 
-    /// 위에 뜬 면의 사각형과 흐림 판 자리를 바꾼다. `main`은 메인 웹뷰다.
+    /// 위에 뜬 면의 사각형과 흐림 판 자리를 바꾼다. `main`은 그 창의 앱 화면 웹뷰다.
     pub fn set_overlays(
         main: *mut c_void,
         hits: Vec<[f64; 4]>,
         holes: Vec<[f64; 4]>,
         glass: &[Glass],
     ) {
-        *HITS.lock().unwrap() = hits;
-        *HOLES.lock().unwrap() = holes;
-        if main.is_null() {
-            return;
-        }
+        let old = with_host(main as *mut AnyObject, |h| {
+            h.hits = hits;
+            h.holes = holes;
+            std::mem::take(&mut h.glass)
+        });
+        // 브라우저 탭을 연 적이 없는 창이다.
+        let Some(old) = old else { return };
         // `main`은 with_webview가 넘긴 살아 있는 메인 웹뷰다. 판은 alloc/init(+1) 뒤 부모가 붙잡고(+1), 뗄 때 둘 다 놓는다.
         unsafe {
             let main = main as *mut AnyObject;
             let parent: *mut AnyObject = msg_send![main, superview];
-            for v in GLASS.lock().unwrap().drain(..) {
-                let v = v as *mut AnyObject;
-                let _: () = msg_send![v, removeFromSuperview];
-                let _: () = msg_send![v, release];
-            }
+            drop_glass(old);
             if parent.is_null() {
                 return;
             }
             let zoom: f64 = msg_send![main, pageZoom];
             let cls = glass_class();
+            let mut laid = Vec::with_capacity(glass.len());
             for g in glass {
                 let r = NSRect::new(
                     NSPoint::new(g.x * zoom, g.y * zoom),
@@ -650,8 +695,9 @@ mod imp {
                     let _: () = msg_send![layer, setMaskedCorners: mask];
                 }
                 let _: () = msg_send![parent, addSubview: v, positioned: -1isize, relativeTo: main];
-                GLASS.lock().unwrap().push(v as usize);
+                laid.push(v as usize);
             }
+            with_host(main, |h| h.glass = laid);
         }
     }
 
@@ -682,6 +728,7 @@ mod imp {
     use super::Glass;
 
     pub fn install(_main: *mut c_void, _pressed: impl Fn(usize) + Send + Sync + 'static) {}
+    pub fn remove_host(_main: *mut c_void) {}
     pub fn sink(_tab: *mut c_void) {}
     pub fn set_overlays(
         _main: *mut c_void,
@@ -693,7 +740,7 @@ mod imp {
     pub fn focus_main(_main: *mut c_void) {}
 }
 
-pub use imp::{focus_main, install, set_overlays, sink};
+pub use imp::{focus_main, install, remove_host, set_overlays, sink};
 
 #[cfg(test)]
 mod tests {

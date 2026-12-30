@@ -48,9 +48,10 @@ describe('tab bodies', () => {
     const store = await import('../state/store');
     const { render } = await import('solid-js/web');
     const { Stage } = await import('./Stage');
+    const { Bodies } = await import('./Bodies');
     const root = document.createElement('div');
     document.body.appendChild(root);
-    const dispose = render(() => <Stage />, root);
+    const dispose = render(() => <><Stage /><Bodies /></>, root);
     const open = (path: string, id: string) => store.openTab(path, { id, kind: 'probe', title: id, data: {} });
 
     store.openWorkspace('/ws/a');
@@ -90,9 +91,10 @@ describe('body order', () => {
     const store = await import('../state/store');
     const { render } = await import('solid-js/web');
     const { Stage } = await import('./Stage');
+    const { Bodies } = await import('./Bodies');
     const root = document.createElement('div');
     document.body.appendChild(root);
-    const dispose = render(() => <Stage />, root);
+    const dispose = render(() => <><Stage /><Bodies /></>, root);
     const open = (path: string, id: string) => store.openTab(path, { id, kind: 'none', title: id, data: {} });
     store.openWorkspace('/ws/a');
     open('/ws/a', 'x');
@@ -125,9 +127,10 @@ describe('tab heads', () => {
     const store = await import('../state/store');
     const { render } = await import('solid-js/web');
     const { Stage } = await import('./Stage');
+    const { Bodies } = await import('./Bodies');
     const root = document.createElement('div');
     document.body.appendChild(root);
-    const dispose = render(() => <Stage />, root);
+    const dispose = render(() => <><Stage /><Bodies /></>, root);
     store.openWorkspace('/ws/k');
     store.openTab('/ws/k', { id: 'k1', kind: 'none', title: 'k1', data: {} });
     store.openTab('/ws/k', { id: 'k2', kind: 'none', title: 'k2', data: {} });
@@ -194,9 +197,10 @@ describe('side by side cards', () => {
     const store = await import('../state/store');
     const { render } = await import('solid-js/web');
     const { Stage } = await import('./Stage');
+    const { Bodies } = await import('./Bodies');
     const root = document.createElement('div');
     document.body.appendChild(root);
-    const dispose = render(() => <Stage />, root);
+    const dispose = render(() => <><Stage /><Bodies /></>, root);
     for (const p of ['/ws/a', '/ws/b', '/ws/c']) store.openWorkspace(p);
     store.setSideBySide(['/ws/c', '/ws/a', '/ws/b']);
     await flush();
@@ -223,9 +227,10 @@ describe('drop beside a group', () => {
     const store = await import('../state/store');
     const { render } = await import('solid-js/web');
     const { Stage, fileDropTarget } = await import('./Stage');
+    const { Bodies } = await import('./Bodies');
     const root = document.createElement('div');
     document.body.appendChild(root);
-    const dispose = render(() => <Stage />, root);
+    const dispose = render(() => <><Stage /><Bodies /></>, root);
     store.openWorkspace('/ws/a');
     for (const id of ['x', 'y']) store.openTab('/ws/a', { id, kind: 'none', title: id, data: {} });
     await flush();
@@ -233,7 +238,7 @@ describe('drop beside a group', () => {
     root.querySelector('.group .tabbar')!.getBoundingClientRect = () => new DOMRect(0, -20, 100, 10);
     const old = store.state.workspaces[0].focusGroupId;
 
-    const t = fileDropTarget(x, y)!;
+    const t = fileDropTarget(window, x, y)!;
     store.dropTab('y', t.gid, t.zone);
 
     const w = store.state.workspaces[0];
@@ -257,12 +262,13 @@ describe('the + of a locked group', () => {
     await import('../tabs/monitor/commands');
     const { render } = await import('solid-js/web');
     const { Stage } = await import('./Stage');
+    const { Bodies } = await import('./Bodies');
     // 터미널 몸체는 xterm을 띄우므로 빈 것으로 바꾼다.
     const { registerTabKind } = await import('../tabs/registry');
     registerTabKind({ id: 'terminal', icon: 'file', title: (tab) => tab.title, Body: () => null, serialize: (d) => d, restore: () => null });
     const root = document.createElement('div');
     document.body.appendChild(root);
-    const dispose = render(() => <Stage />, root);
+    const dispose = render(() => <><Stage /><Bodies /></>, root);
     store.openWorkspace('/ws/p');
     store.openTab('/ws/p', { id: 'f', kind: 'none', title: 'f', data: {} });
     await flush();

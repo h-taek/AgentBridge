@@ -1,7 +1,7 @@
 //! `keys_*` 명령: 브라우저 탭 같은 자식 웹뷰에 초점이 있어도 앱이 받는 단축키(spec/02 6.8절).
 //!
 //! 자식 웹뷰의 키 입력은 그 웹 페이지로만 가서 메인 웹뷰의 단축키 수신(`listenKeybindings`)이 보지 못한다. 그래서 macOS가 키 입력을
-//! 웹뷰에 넘기기 전에 앱 단위로 한 번 본다(`NSEvent` 로컬 모니터). 초점이 메인 웹뷰가 아닌 웹뷰에 있고 눌린 키가 화면이 맡긴
+//! 웹뷰에 넘기기 전에 앱 단위로 한 번 본다(`NSEvent` 로컬 모니터). 초점이 앱 화면(메인 창과 새 창)이 아닌 웹뷰에 있고 눌린 키가 화면이 맡긴
 //! 단축키면, 그 입력을 페이지에 넘기지 않고 메인 웹뷰에 `keys:command { id }`로 알린다. 페이지는 이 길에 닿지 못한다(페이지가 만든
 //! 키 이벤트는 웹 프로세스 안에만 있고 이 모니터를 지나지 않는다).
 //!
@@ -131,8 +131,8 @@ pub fn parse(binding: &str) -> AppResult<Chord> {
 #[derive(Default)]
 struct Inner {
     reserved: Vec<(Chord, String)>,
-    /// 메인 웹뷰(WKWebView)의 주소. 초점이 이 웹뷰 안이면 화면이 직접 받으므로 건드리지 않는다.
-    main_view: usize,
+    /// 앱 화면 웹뷰(메인 창과 새 창, WKWebView)의 주소. 초점이 이 웹뷰 안이면 화면이 직접 받으므로 건드리지 않는다.
+    hosts: Vec<usize>,
     /// 터미널에 초점이 있어 ⌘A를 화면이 받는다.
     select_all: bool,
 }
@@ -155,7 +155,15 @@ impl Keys {
             .map(|(_, id)| id.clone())
     }
 
-    /// 메인 웹뷰에서 눌린 키가 터미널이 받을 ⌘A인가.
+    pub fn add_host(&self, view: usize) {
+        self.0.lock().unwrap().hosts.push(view);
+    }
+
+    pub fn remove_host(&self, view: usize) {
+        self.0.lock().unwrap().hosts.retain(|v| *v != view);
+    }
+
+    /// 앱 화면에서 눌린 키가 터미널이 받을 ⌘A인가.
     fn takes_select_all(&self, flags: u64, key_code: u16) -> bool {
         self.0.lock().unwrap().select_all && flags & MOD_MASK == CMD && key_code == 0
     }
@@ -204,18 +212,18 @@ pub fn watch<R: Runtime>(app: &AppHandle<R>) {
     };
     let main = keys.clone();
     if let Err(e) = webview.with_webview(move |platform| {
-        main.0.lock().unwrap().main_view = platform.inner() as usize;
+        main.add_host(platform.inner() as usize);
     }) {
         tracing::warn!("메인 웹뷰를 찾지 못해 브라우저 탭 안 단축키를 받지 못한다: {e}");
         return;
     }
     let handle = app.clone();
     native::watch(move |flags, key_code, focused_view| {
-        let main_view = keys.0.lock().unwrap().main_view;
+        let ours = keys.0.lock().unwrap().hosts.contains(&focused_view);
         if focused_view == 0 {
             return false;
         }
-        if focused_view == main_view {
+        if ours {
             let take = keys.takes_select_all(flags, key_code);
             if take && let Err(e) = handle.emit_to(MAIN, SELECT_ALL_EVENT, ()) {
                 tracing::warn!("전체 선택을 화면에 알리지 못했다: {e}");

@@ -1,13 +1,11 @@
-// 검색 창을 body에 한 번 붙인다. 공통 틀의 OverlayHost는 D2 파일이라 건드리지 않고, 처음 열 때 스스로 붙는다.
-import { render } from 'solid-js/web';
+// 검색 창을 body에 한 번 붙인다(처음 열 때). 열 때마다 초점이 있는 창으로 옮긴다.
+import { createFloat } from '../float';
 import { SearchWindow } from './Search';
+import { searchOpen } from './state';
 
-let host: HTMLElement | null = null;
+let place: (() => void) | null = null;
 
 export function ensureSearchMounted(): void {
-  if (host) return;
-  host = document.createElement('div');
-  host.className = 'search-host';
-  document.body.appendChild(host);
-  render(() => <SearchWindow />, host);
+  place ??= createFloat(() => <SearchWindow />, 'search-host');
+  if (!searchOpen()) place();
 }

@@ -6,7 +6,7 @@ const m = vi.hoisted(() => ({
   workspace: { focusGroupId: 'g', groups: { g: { activeTabId: 't', tabs: [{ id: 't', kind: 'browser', data: { address: '/repo/a.html' } }] } } },
 }));
 vi.mock('../../commands/registry', () => ({ registerCommand: (command: typeof m.commands[number]) => m.commands.push(command) }));
-vi.mock('../../state/actions', () => ({ findWorkspace: () => m.workspace }));
+vi.mock('../../state/actions', () => ({ activePath: () => '/repo', focusedView: () => m.workspace }));
 vi.mock('../../state/store', () => ({ state: { focusPath: '/repo' } }));
 vi.mock('./open', () => ({ openBrowserTab: vi.fn() }));
 vi.mock('./siteZoom', () => ({ VIEWER_SITE: '127.0.0.1', siteOf: () => null, stepSiteZoom: m.zoom }));

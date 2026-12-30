@@ -8,6 +8,7 @@ import { listen } from '@tauri-apps/api/event';
 import { readAppSettings } from '../app_store/api';
 import { documentGeneration, rememberGeneration } from '../documentGeneration';
 import { call } from '../invoke';
+import { allTabs } from '../state/actions';
 import { flushSave, state } from '../state/store';
 import { collectDiscardLines, collectQuitLines, confirmClosing, settleBeforeClose } from './actions';
 
@@ -63,7 +64,7 @@ const defaultPrompt: QuitPrompt = {
     } catch {
       // 못 읽으면 켠 것으로 본다.
     }
-    const tabs = state.workspaces.flatMap((w) => Object.values(w.groups).flatMap((g) => g.tabs));
+    const tabs = allTabs(state);
     // 저장 못 한 수정은 설정과 상관없이 묻는다.
     const discards = await collectDiscardLines(tabs);
     if (!(await confirmClosing(enabled ? await collectQuitLines(tabs) : [], discards))) return false;

@@ -14,6 +14,8 @@ import { timeAgo } from '../../shell/sessionRows';
 import { findSessionTab, openContext, openFileTab, openSessionTab, state, workspaceOfSession } from '../../state/store';
 import { HostMark } from '../../ui/HostMark';
 import { Icon } from '../../ui/icons';
+import { onWindow, useWindow } from '../../ui/windows';
+import { activePath } from '../../state/actions';
 import { StatusDot } from '../../ui/dot';
 import { holdOverlay, toast } from '..';
 import {
@@ -91,6 +93,7 @@ function Panel() {
   const now = Date.now();
   let input!: HTMLInputElement;
   let list: HTMLDivElement | undefined;
+  const { document } = useWindow()();
   const before = document.activeElement as HTMLElement | null;
 
   const parsed = createMemo(() => parseInput(raw()));
@@ -117,10 +120,10 @@ function Panel() {
       return conversationRows(hits, workspaces());
     },
     files: async (text) => {
-      const path = state.focusPath;
+      const path = activePath(state);
       return path ? fileRows(await fsFind(path, text, FILE_LIMIT)) : [];
     },
-    cancelFiles: () => void fsFindCancel(deviceOf(state.focusPath)).catch(() => undefined),
+    cancelFiles: () => void fsFindCancel(deviceOf(activePath(state))).catch(() => undefined),
   });
 
   createEffect(() => {
@@ -134,8 +137,8 @@ function Panel() {
   /** 친 경로가 가리키는 폴더와 거를 이름. 경로는 초점 워크스페이스의 기기 것이다. 열린 워크스페이스가 없으면 쓸 수 없다. */
   const typed = createMemo(() => {
     const { path } = parsed();
-    if (path === null || state.focusPath === null) return null;
-    const device = deviceOf(state.focusPath);
+    if (path === null || activePath(state) === null) return null;
+    const device = deviceOf(activePath(state));
     const home = homeOf(device);
     if (home === null) return null;
     const { dir, name } = pathTarget(path, home);
@@ -250,8 +253,7 @@ function Panel() {
       if (row) choose(row, e.metaKey);
     }
   };
-  window.addEventListener('keydown', onKey, true);
-  onCleanup(() => window.removeEventListener('keydown', onKey, true));
+  onWindow('keydown', onKey, true);
 
   const ago = (iso: string) => {
     const a = timeAgo(iso, now);

@@ -17,7 +17,7 @@ import { onFsChanges } from '../../panels/files/api';
 import { githubPrDiffOpen } from '../../panels/github/api';
 import { gitDiffClose, gitDiffLines, gitDiffOpen, onGitChanged, type DiffFollow } from '../../panels/git/api';
 import { acquireWatch, needsWorkTree } from '../../panels/git/watcher';
-import { findTab, sessionIdOf } from '../../state/actions';
+import { findTab, findWorkspace, sessionIdOf, viewAt } from '../../state/actions';
 import type { DiffSource, Tab } from '../../state/model';
 import { errorText, state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
@@ -25,6 +25,7 @@ import { StatusDot } from '../../ui/dot';
 import { Icon } from '../../ui/icons';
 import '../../ui/ui.css';
 import { Virtual, type VirtualHandle } from '../../ui/virtual';
+import { onResize, onWindow } from '../../ui/windows';
 import { DiffLayout } from './layout';
 import { Lines } from './lines';
 import { blockFilePath } from './path';
@@ -181,8 +182,7 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
     const onWindowFocus = () => {
       if (untrack(() => props.visible)) void reload();
     };
-    window.addEventListener('focus', onWindowFocus);
-    onCleanup(() => window.removeEventListener('focus', onWindowFocus));
+    onWindow('focus', onWindowFocus);
   });
 
   createEffect(
@@ -278,10 +278,15 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
   };
 
   const focusedSessionId = () => {
-    const w = state.workspaces.find((x) => x.path === workspacePath());
-    const group = w ? w.groups[w.focusGroupId] : undefined;
-    const tab = group?.tabs.find((x) => x.id === group.activeTabId);
-    return tab ? sessionIdOf(tab) : null;
+    // 이 탭이 새 창에 있으면 그 창의 세션을 먼저 본다.
+    const place = findTab(state, props.tab.id);
+    for (const w of [place && viewAt(state, place), findWorkspace(state, workspacePath())]) {
+      const group = w ? w.groups[w.focusGroupId] : undefined;
+      const tab = group?.tabs.find((x) => x.id === group.activeTabId);
+      const id = tab && sessionIdOf(tab);
+      if (id) return id;
+    }
+    return null;
   };
 
   /** 초점 세션(실행 중이면), 없으면 실행 중인 첫 세션, 그것도 없으면 목록의 첫 세션. */
@@ -357,9 +362,10 @@ export function DiffBody(props: { tab: Tab & { data: DiffSource }; visible: bool
         class="dt-cmt"
         data-probe="diff.note"
         ref={(el) => {
-          const watch = new ResizeObserver(() => setNoteHeight(el.offsetHeight));
-          watch.observe(el);
-          onCleanup(() => watch.disconnect());
+          onResize(
+            () => el,
+            () => setNoteHeight(el.offsetHeight),
+          );
         }}
       >
         <div class={`dt-frow${props.tint === 'add' || props.tint === 'del' ? ` dt-${props.tint}` : ''}`} classList={{ 'dt-frow-split': props.split }}>

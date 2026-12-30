@@ -14,11 +14,14 @@ import { setSessionPlace } from '../core/sessionDevice';
 import { deviceOf, LOCAL, pathOf, type Device } from '../core/ref';
 import { t } from '../i18n';
 import { toast } from '../overlays';
+import { setFocusSource } from '../ui/windows';
 import * as A from './actions';
-import { initialState, type AppState, type Center, type ContextDoc, type DiffSource, type NewSessionDraft, type PendingSession, type Tab } from './model';
+import { initialState, type AppState, type Center, type ContextDoc, type DiffSource, type NewSessionDraft, type PendingSession, type Tab, type WindowBounds } from './model';
 
 const [state, setState] = createStore<AppState>(initialState());
 export { state };
+
+setFocusSource(() => state.focusWindow);
 
 /** 저장을 시작해도 되는가(복원을 마쳤다). */
 const [restored, setRestored] = createSignal(false);
@@ -73,7 +76,7 @@ export const moveWorkspace = (path: string, to: number) => apply((s) => A.moveWo
 export const setSplitSize = (count: number, i: number, boundary: number) => apply((s) => A.setSplitSize(s, count, i, boundary));
 export const openSplit = (path: string) => apply((s) => A.openSplit(s, path));
 export const closeSplit = () => apply((s) => A.closeSplit(s));
-export const openTab = (path: string, tab: Tab, opts?: { groupId?: string; focus?: boolean }) =>
+export const openTab = (path: string, tab: Tab, opts?: A.OpenTabOptions) =>
   apply((s) => A.openTab(s, path, tab, opts));
 /** 확인 없이 뺀다. 사용자가 닫는 길은 shell/closing의 requestCloseTabs다(beforeClose·모은 확인). */
 export const closeTab = (tabId: string) => apply((s) => A.closeTab(s, tabId));
@@ -83,11 +86,17 @@ export const setTabData = (tabId: string, data: unknown) => apply((s) => A.setTa
 export const moveTab = (tabId: string, groupId: string, index: number) => apply((s) => A.moveTab(s, tabId, groupId, index));
 export const splitGroup = (groupId: string, dir: 'row' | 'column', tabId?: string) =>
   apply((s) => A.splitGroup(s, groupId, dir, tabId));
-export const focusGroup = (path: string, groupId: string) => apply((s) => A.focusGroup(s, path, groupId));
+export const focusGroup = (groupId: string) => apply((s) => A.focusGroup(s, groupId));
 export const setGroupLocked = (groupId: string, locked: boolean) => apply((s) => A.setGroupLocked(s, groupId, locked));
 export const dropTab = (tabId: string, groupId: string, zone: A.Zone) =>
   apply((s) => A.dropTab(s, tabId, groupId, zone));
-export const resizeLayout = (path: string, at: number[], sizes: number[]) => apply((s) => A.resizeLayout(s, path, at, sizes));
+export const resizeLayout = (view: A.ViewRef, at: number[], sizes: number[]) => apply((s) => A.resizeLayout(s, view, at, sizes));
+export const moveTabToWindow = (tabId: string) => apply((s) => A.moveTabToWindow(s, tabId));
+export const moveTabToMain = (tabId: string) => apply((s) => A.moveTabToMain(s, tabId));
+/** 새 창을 닫는다. 남은 탭은 메인 창으로 돌아간다. */
+export const closeWindow = (id: string) => apply((s) => A.closeWindow(s, id));
+export const setFocusWindow = (id: string | null) => apply((s) => A.setFocusWindow(s, id));
+export const setWindowBounds = (id: string, bounds: WindowBounds) => apply((s) => A.setWindowBounds(s, id, bounds));
 export const setCenter = (center: Center) => apply((s) => A.setCenter(s, center));
 /** 전체 화면을 닫고 직전 화면으로 돌아간다(A.closeScreen). 메모리·설정 화면도 이것을 쓴다. */
 export const closeScreen = () => apply((s) => A.closeScreen(s));

@@ -165,7 +165,7 @@ describe('WebPage', () => {
   // 기대값 출처: spec/03 데스크톱 절(브라우저 탭 웹뷰는 앱 화면 아래, 패널이 떠도 숨기지 않는다).
   it('cuts its place out of the app while shown and keeps the live webview under overlays', async () => {
     await mount();
-    expect(m.setHole).toHaveBeenLastCalledWith('t-1', expect.objectContaining({ x: 100, y: 100, width: 400, height: 300 }));
+    expect(m.setHole).toHaveBeenLastCalledWith(window, 't-1', expect.objectContaining({ x: 100, y: 100, width: 400, height: 300 }));
     m.calls.length = 0;
     m.setDialog!({ id: 'd', tab: 't-1', kind: 'alert', message: '메시지' });
     await flush();

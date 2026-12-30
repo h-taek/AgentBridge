@@ -14,9 +14,10 @@ import { t } from '../i18n';
 import { AppError } from '../invoke';
 import { confirm, toast } from '../overlays';
 import { fsCopy } from '../panels/files/api';
-import type { Zone } from '../state/actions';
-import { openFileTab, openFileTabIn, openWorkspace, state } from '../state/store';
+import { activePath, findTab, viewOfGroup, type Zone } from '../state/actions';
+import { openFileTab, openFileTabIn, openWorkspace, setFocusWindow, state } from '../state/store';
 import { live, type LiveTab } from '../tabs/session/live';
+import { windowById, windowIdOf, type AppWindow } from '../ui/windows';
 import { zoom } from '../ui/zoomLevel';
 import { fileDropTarget, showFileDrop } from './Stage';
 
@@ -30,6 +31,8 @@ export interface Mover {
 
 interface Drag {
   source: DragSource;
+  /** 끄는 자리의 창. 좌표도 이 창의 것이다. */
+  win: AppWindow;
   paths: string[];
   dirs: boolean[];
   /** 끄는 도중 Shift가 한 번이라도 보였다. */
@@ -52,7 +55,7 @@ let zone: HTMLElement | null = null;
 let reportTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** 그 칸이 든 프로젝트의 기기. */
-const deviceIn = (gid: string): Device => deviceOf(state.workspaces.find((w) => gid in w.groups)?.path);
+const deviceIn = (gid: string): Device => deviceOf(viewOfGroup(state, gid)?.path);
 
 /** Shift로 놓은 것을 그 탭이 받는가. 원격 세션에는 Finder의 파일만 첨부로 올린다(폴더와 터미널은 받지 않는다). */
 const accepts = (d: Drag, tab: LiveTab, device: Device): boolean =>
@@ -60,11 +63,8 @@ const accepts = (d: Drag, tab: LiveTab, device: Device): boolean =>
 
 /** 그 칸에 보이는 탭이 세션 · 터미널이면 그 탭. */
 function liveIn(gid: string): LiveTab | undefined {
-  for (const w of state.workspaces) {
-    const g = w.groups[gid];
-    if (g?.activeTabId) return live.get(g.activeTabId);
-  }
-  return undefined;
+  const tabId = viewOfGroup(state, gid)?.groups[gid].activeTabId;
+  return tabId ? live.get(tabId) : undefined;
 }
 
 /**
@@ -98,10 +98,11 @@ function markInto(dir: string | null): void {
 
 function decide(x: number, y: number): Decision {
   if (!drag) return null;
-  const dir = treeDropDir(x, y);
+  // 파일 트리는 메인 창에만 있다.
+  const dir = drag.win === window ? treeDropDir(x, y) : null;
   if (dir && drag.source === 'finder') return { kind: 'copy', dir };
   if (dir) return drag.mover?.movable(drag.paths, dir).length ? { kind: 'move', dir } : null;
-  const target = fileDropTarget(x, y);
+  const target = fileDropTarget(drag.win, x, y);
   if (!target) return null;
   const device = deviceIn(target.gid);
   // 파일 트리의 줄은 기기가 다른 프로젝트의 칸에 놓을 수 없다.
@@ -112,9 +113,11 @@ function decide(x: number, y: number): Decision {
 }
 
 function placeZone(tab: LiveTab, text: string, report: boolean): void {
-  const term = document.querySelector(`[data-session-tab="${tab.tabId}"]`)?.getBoundingClientRect();
-  if (!term) return;
-  zone ??= document.body.appendChild(Object.assign(document.createElement('div'), { className: 'file-insert-zone' }));
+  const win = windowById(findTab(state, tab.tabId)?.window ?? null);
+  const el = win?.document.querySelector(`[data-session-tab="${tab.tabId}"]`);
+  const term = el?.getBoundingClientRect();
+  if (!el || !term) return;
+  zone ??= el.ownerDocument.body.appendChild(Object.assign(document.createElement('div'), { className: 'file-insert-zone' }));
   zone.dataset.probe = report ? 'drop.report' : 'drop.insert';
   zone.classList.toggle('report', report);
   zone.textContent = text;
@@ -167,9 +170,9 @@ function clear(): void {
 }
 
 /** 끌기를 시작한다(Finder의 들어옴, 트리 줄 끌기의 시작). */
-export function beginFileDrag(source: DragSource, paths: string[], dirs: boolean[], shift: boolean, mover?: Mover): void {
+export function beginFileDrag(source: DragSource, paths: string[], dirs: boolean[], shift: boolean, mover?: Mover, win: AppWindow = window): void {
   clearTimeout(reportTimer);
-  drag = { source, paths, dirs, shift, mover };
+  drag = { source, win, paths, dirs, shift, mover };
 }
 
 /** 끄는 중. 좌표는 창 안 CSS 픽셀이다. */
@@ -190,7 +193,7 @@ export async function endFileDrag(x: number, y: number, shift: boolean, paths?: 
   drag.shift ||= shift;
   if (paths) Object.assign(drag, { paths, dirs: dirs ?? paths.map(() => false) });
   const d = decide(x, y);
-  const { source, paths: all, dirs: kinds, mover } = drag;
+  const { source, win, paths: all, dirs: kinds, mover } = drag;
   clear();
   if (d?.kind === 'insert') {
     const failed = source === 'finder' ? await d.tab.dropFiles(all, kinds) : (d.tab.insertPaths(all), null);
@@ -208,6 +211,8 @@ export async function endFileDrag(x: number, y: number, shift: boolean, paths?: 
     if (mover) await place((replace) => mover.moveInto(all, d.dir, replace));
     return;
   }
+  // 칸 밖에 놓아도 놓은 창에 연다.
+  setFocusWindow(windowIdOf(win));
   open(source, all, kinds, d);
 }
 
@@ -244,7 +249,7 @@ async function place(put: (replace: boolean) => Promise<void>): Promise<void> {
 function open(source: DragSource, paths: string[], dirs: boolean[], d: Decision): void {
   if (source === 'tree' && d?.kind !== 'open') return;
   // 칸 밖에 놓은 파일은 초점 프로젝트에 열린다.
-  const device = d?.kind === 'open' ? deviceIn(d.gid) : deviceOf(state.focusPath);
+  const device = d?.kind === 'open' ? deviceIn(d.gid) : deviceOf(activePath(state));
   if (source === 'finder' && device !== LOCAL && dirs.includes(false)) void toast({ kind: 'info', message: t('remote.drop') });
   let first = true;
   paths.forEach((p, i) => {
@@ -261,6 +266,8 @@ function open(source: DragSource, paths: string[], dirs: boolean[], d: Decision)
 
 interface DragPayload {
   phase: 'enter' | 'over' | 'drop' | 'leave';
+  /** 끄는 자리의 새 창 id. 메인 창이면 null. */
+  window: string | null;
   paths?: string[];
   dirs?: boolean[];
   /** 창 안 포인트(백엔드 drop 모듈). */
@@ -285,7 +292,7 @@ export function listenFileDrops(): void {
     const { x, y } = dropPoint(p.position);
     switch (p.phase) {
       case 'enter':
-        beginFileDrag('finder', p.paths ?? [], p.dirs ?? [], p.shift);
+        beginFileDrag('finder', p.paths ?? [], p.dirs ?? [], p.shift, undefined, windowById(p.window));
         moveFileDrag(x, y, p.shift);
         break;
       case 'over':

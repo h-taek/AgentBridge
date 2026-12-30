@@ -86,7 +86,7 @@ describe('session tabs are one per session', () => {
     expect(w.groups[second].tabs.map(A.sessionIdOf)).toEqual(['s1']);
     expect(w.focusGroupId).toBe(second);
 
-    s = A.focusGroup(s, '/ws/a', first);
+    s = A.focusGroup(s, first);
     const again = A.openSessionTab(s, 's1', { focus: true, beside: true });
     const w2 = A.findWorkspace(again, '/ws/a')!;
     expect(A.groupOrder(w2.layout)).toHaveLength(2);
@@ -183,7 +183,7 @@ describe('locked groups', () => {
     s = A.openSessionTab(s, 's1', { focus: true });
     expect(panes(s)).toEqual([{ tabs: ['s1'], locked: true }, { tabs: ['sh'], locked: false }]);
 
-    s = A.focusGroup(s, '/ws/a', shell);
+    s = A.focusGroup(s, shell);
     s = A.openSessionTab(s, 's2', { focus: true });
     expect(panes(s)[0].tabs).toEqual(['s1', 's2']);
 
@@ -483,6 +483,82 @@ describe('left list', () => {
   });
 });
 
+describe('detached windows', () => {
+  const place = (s: AppState, id: string) => A.findTab(s, id)!.window;
+  /** '/ws/a'의 탭 둘(파일 · 세션 s1)을 새 창 'w'로 옮기고 메인에는 'stay'만 남긴 상태. */
+  const detached = () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.setSessions(s, '/ws/a', [item('s1'), item('sub', { parentSessionId: 's1' }), item('other')]);
+    s = A.openTab(s, '/ws/a', tab('stay'));
+    s = A.openTab(s, '/ws/a', tab('file'));
+    s = A.openTab(s, '/ws/a', { id: 'ses', kind: 'session', title: 'x', data: { sessionId: 's1' } });
+    s = A.moveTabToWindow(s, 'file', 'w');
+    return A.moveTab(A.openTab(A.closeTab(s, 'ses'), '/ws/a', { id: 'ses', kind: 'session', title: 'x', data: { sessionId: 's1' } }), 'ses', A.findTab(s, 'file')!.groupId, 1);
+  };
+
+  // 잡는 결함: 새 창을 닫으면 남은 탭이 사라지거나(세션이 끝나고 저장하지 않은 글을 잃는다) 메인 창이 보던 화면이 바뀐다. 마지막 탭이
+  // 떠났는데 빈 창이 남는다. 출처: spec/02 6.1절 '새 창을 닫으면', '마지막 탭이 닫히거나 옮겨 가면 창도 닫힌다'.
+  it('returns every tab to the main window when a window closes, and drops a window with no tab left', () => {
+    let s = detached();
+    expect([place(s, 'stay'), place(s, 'file'), place(s, 'ses')]).toEqual([null, 'w', 'w']);
+    s = A.openWorkspace(s, '/ws/b');
+    const closed = A.closeWindow(s, 'w');
+    expect(closed.windows).toEqual([]);
+    expect(A.tabsOf(A.findWorkspace(closed, '/ws/a')!).map((t) => t.id).sort()).toEqual(['file', 'ses', 'stay']);
+    expect(closed.focusPath).toBe('/ws/b');
+
+    const one = A.moveTabToMain(A.closeTab(s, 'ses'), 'file');
+    expect(one.windows).toEqual([]);
+    expect([one.focusWindow, one.focusPath, place(one, 'file')]).toEqual([null, '/ws/a', null]);
+  });
+
+  // 잡는 결함: 새 창의 세션이 연 서브나 브라우저 탭이 메인 창에 열린다. 에이전트가 연 탭이 사용자가 보던 창에서 초점을 가져간다.
+  it('opens what a session starts in the window of that session without moving focus', () => {
+    let s = A.focusTab(detached(), 'stay');
+    s = A.openSessionTab(s, 'sub', { focus: false });
+    s = A.openTab(s, '/ws/a', tab('page', 'browser'), { focus: false, opener: 's1' });
+    s = A.openSessionTab(s, 'other', { focus: false });
+    expect([A.findSessionTab(s, 'sub')!.window, place(s, 'page'), A.findSessionTab(s, 'other')!.window]).toEqual(['w', 'w', null]);
+    expect(s.focusWindow).toBeNull();
+    expect(focusedTabId(s)).toBe('stay');
+  });
+
+  // 잡는 결함: 새 창에서 연 파일이 메인 창에 열리거나, 메인 창의 다른 프로젝트 파일이 새 창에 섞인다.
+  it('opens a file in the focused window only when it belongs to that project', () => {
+    let s = A.focusTab(A.openWorkspace(detached(), '/ws/b'), 'file');
+    s = A.openFileTab(s, '/ws/a/new.ts');
+    const own = A.allTabs(s).find((t) => t.title === 'new.ts')!;
+    expect([place(s, own.id), s.focusWindow]).toEqual(['w', 'w']);
+    s = A.openFileTab(s, '/ws/b/far.ts');
+    const far = A.allTabs(s).find((t) => t.title === 'far.ts')!;
+    expect([place(s, far.id), s.focusWindow, s.focusPath]).toEqual([null, null, '/ws/b']);
+  });
+
+  // 잡는 결함: 앱을 다시 켜면 새 창의 자리나 탭이 사라진다. 이 기능이 없던 때의 저장본을 읽지 못한다. 같은 세션의 탭이 두 창에 생긴다.
+  it('comes back after a restart, once per session, and reads files saved before windows existed', () => {
+    const bounds = { x: 40, y: 60, width: 900, height: 700 };
+    const s = A.setWindowBounds(detached(), 'w', bounds);
+    const saved = JSON.parse(JSON.stringify(A.serialize(s)));
+    const back = A.restore(saved);
+    expect(back.windows).toEqual(s.windows);
+
+    saved.workspaces[0].groups[0].tabs.push({ id: 'twin', kind: 'session', title: 'x', data: { sessionId: 's1' } });
+    const twice = A.restore(saved);
+    expect(A.allTabs(twice).filter((t) => A.sessionIdOf(t) === 's1')).toHaveLength(1);
+
+    const { windows: _none, ...old } = saved;
+    expect(A.restore(old).windows).toEqual([]);
+    expect(A.findTab(A.restore(old), 'stay')).not.toBeNull();
+  });
+
+  // 잡는 결함: 프로젝트를 닫아도 그 새 창이 남아 돌아갈 곳 없는 탭이 된다. 다른 프로젝트를 닫았는데 새 창이 함께 닫힌다.
+  it('closes with its own project only', () => {
+    const s = A.openWorkspace(detached(), '/ws/b');
+    expect(A.closeWorkspace(s, '/ws/b').windows).toHaveLength(1);
+    expect(A.closeWorkspace(s, '/ws/a').windows).toEqual([]);
+  });
+});
+
 describe('serialize / restore', () => {
   // 잡는 결함: 창 상태를 저장·복원하는 사이 워크스페이스 순서·탭·분할 비율·초점·나란히 보기·패널이 하나라도 바뀐다.
   // 사용자가 만든 빈 분할이 합쳐지거나 왼쪽 패널 폭이 기본값으로 돌아간다.
@@ -493,7 +569,7 @@ describe('serialize / restore', () => {
     s = A.openTab(s, '/ws/a', tab('t2', 'session', { sessionId: 's2' }), { groupId: A.findTab(s, 't1')!.groupId });
     s = A.splitGroup(s, A.findTab(s, 't2')!.groupId, 'column', 't2');
     const w = A.findWorkspace(s, '/ws/a')!;
-    s = A.resizeLayout(s, '/ws/a', [], [0.3, 0.7]);
+    s = A.resizeLayout(s, { path: '/ws/a', window: null }, [], [0.3, 0.7]);
     s = A.focusTab(s, 't1');
     s = A.setGroupLocked(s, A.findTab(s, 't2')!.groupId, true);
     s = A.setSideBySide(s, ['/ws/a', '/ws/b']);

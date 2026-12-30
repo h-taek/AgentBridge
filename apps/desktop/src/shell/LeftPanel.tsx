@@ -506,7 +506,7 @@ function EntryRow(props: RowProps & { row: Exclude<Row, { type: 'more' }> }) {
   const subCount = () => props.row.subCount;
   const selected = () => {
     const place = findSessionTab(state, e().sessionId);
-    if (!place || state.center !== 'tabs' || state.focusPath !== place.path) return false;
+    if (!place || place.window !== null || state.center !== 'tabs' || state.focusPath !== place.path) return false;
     const w = state.workspaces.find((x) => x.path === place.path)!;
     return w.focusGroupId === place.groupId && w.groups[place.groupId].activeTabId === place.tab.id;
   };

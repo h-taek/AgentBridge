@@ -22,15 +22,36 @@ export interface Group {
 
 export type Layout = { group: string } | { dir: 'row' | 'column'; children: Layout[]; sizes: number[] };
 
-export interface WorkspaceView {
-  path: string;
-  workspaceId: string | null;
-  title: string;
+/** 탭 칸의 배치. 메인 창의 워크스페이스 카드와 새 창이 같은 규칙으로 쓴다. */
+export interface TabArea {
   groups: Record<string, Group>;
   layout: Layout;
   focusGroupId: string;
   /** 초점을 둔 칸(최근이 앞). 초점 칸이 잠겼을 때 새 탭이 갈 칸을 고른다. 초점을 옮긴 적이 없으면 없다. */
   recentGroupIds?: string[];
+}
+
+export interface WorkspaceView extends TabArea {
+  path: string;
+  workspaceId: string | null;
+  title: string;
+}
+
+/** 새 창의 자리와 크기(모든 화면을 아우르는 좌표, 논리 픽셀). */
+export interface WindowBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** 탭을 떼어 낸 새 창(spec/02 6.1절). 떼어 낸 탭의 워크스페이스에 묶이고, 그 워크스페이스는 늘 열려 있다. 탭이 하나도 없으면 없앤다. */
+export interface DetachedWindow extends TabArea {
+  id: string;
+  /** 묶인 워크스페이스. */
+  path: string;
+  /** 아직 열리지 않아 모르면 null. */
+  bounds: WindowBounds | null;
 }
 
 /** `files`는 새 세션 화면에서 붙인 파일의 원래 경로다. 첫 지시 끝에 `@경로`로 붙고, 세션 id를 받으면 그 세션의 첨부로 복사한다. */
@@ -70,6 +91,11 @@ export interface AppState {
   parked: Record<string, ParkedWorkspace>;
   /** 워크스페이스 경로 → 마지막으로 연 시각(ISO, openWorkspace). 왼쪽 목록을 최근 쓴 순서로 놓는 데 쓴다. */
   opened: Record<string, string>;
+  /** 떼어 낸 새 창. */
+  windows: DetachedWindow[];
+  /** 초점이 있는 새 창의 id. null이면 메인 창이다. 저장하지 않는다. */
+  focusWindow: string | null;
+  /** 메인 창의 초점 워크스페이스. */
   focusPath: string | null;
   /** 나란히 띄운 워크스페이스(둘 이상, 화면 왼쪽부터). 윗단 탭 줄에서도 이 순서로 붙어 있다. */
   sideBySide: string[] | null;
@@ -116,6 +142,8 @@ export function initialState(): AppState {
     listed: [],
     parked: {},
     opened: {},
+    windows: [],
+    focusWindow: null,
     focusPath: null,
     sideBySide: null,
     splitPending: null,

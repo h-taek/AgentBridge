@@ -1,5 +1,6 @@
 // ⌘K — 검색 창(명령 팔레트 겸용)을 연다. 공통 틀의 왼쪽 메뉴 '검색'도 이 명령을 부른다(shell/LeftPanel.tsx).
 import { registerCommand } from '../../commands/registry';
+import { activePath } from '../../state/actions';
 import { state } from '../../state/store';
 import { ensureSearchMounted } from './mount';
 import { openSearch, toggleSearch } from './state';
@@ -34,7 +35,7 @@ registerCommand({
   titleKey: 'search.cmd.path',
   descKey: 'search.cmd.path.desc',
   keybinding: 'Shift+Cmd+G',
-  when: () => state.focusPath !== null,
+  when: () => activePath(state) !== null,
   run: () => {
     ensureSearchMounted();
     openSearch('$');

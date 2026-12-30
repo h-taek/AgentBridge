@@ -16,6 +16,7 @@ use tauri_plugin_dialog::{
 use crate::app_store::{ReadOutcome, Store};
 use crate::browser;
 use crate::error::AppResult;
+use crate::windows;
 
 const MAIN: &str = "main";
 /// 이 시간 안에 `LIMIT`번까지만 스스로 다시 불러온다.
@@ -47,6 +48,7 @@ impl Recover {
 
 /// 앱 빌더의 `on_web_content_process_terminate` 훅(`lib.rs`가 건다).
 pub fn on_web_content_process_terminate<R: Runtime>(webview: &Webview<R>) {
+    // 새 창은 메인 화면과 같은 웹 프로세스로 그린다. 메인 화면을 되살리면 새 창도 다시 열린다(`windows`).
     if webview.label() != MAIN {
         browser::on_web_content_process_terminate(webview);
         return;
@@ -58,6 +60,7 @@ pub fn on_web_content_process_terminate<R: Runtime>(webview: &Webview<R>) {
     } else {
         tracing::error!("메인 화면의 웹 프로세스가 거듭 끝났다. 사용자에게 묻는다");
         browser::main_document_gone(app);
+        windows::close_all(app);
         ask(app);
     }
 }

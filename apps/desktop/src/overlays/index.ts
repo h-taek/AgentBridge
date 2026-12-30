@@ -1,8 +1,10 @@
 // 오버레이 띄우기(계획 3.6절): 메뉴·확인 창·알림·팝오버. 그리기는 OverlayHost(host.tsx)이고 공통 틀이 한 번 단다.
 // 브라우저 탭 웹뷰는 앱 화면 아래에 있어 오버레이는 그 위에 그대로 그린다. 바깥을 누르면 닫히는 것(overlayOpen)이 떠 있는 동안은
 // 앱 화면이 창 전체의 클릭을 받는다(tabs/browser/layer.ts).
-import { createSignal, type Accessor, type JSX } from 'solid-js';
+// 모두 초점이 있는 창에 뜬다(spec/02 6.1절). 그 창이 닫히면 메인 창이 이어 보인다.
+import { createSignal, type JSX } from 'solid-js';
 import type { Harness, SessionActivity } from '@ergane/ui/protocol';
+import { activeWindowId, shownIn, useWindow, windowIdOf, type WindowId } from '../ui/windows';
 
 /** 줄 앞의 하니스 상태 점(세션 고르기). closed면 끝난 세션이다. */
 export interface MenuDot {
@@ -53,20 +55,24 @@ export interface ToastOptions {
   actions?: { id: string; label: string }[];
 }
 
-export interface MenuState {
+/** 뜬 창. */
+interface Placed {
+  window: WindowId;
+}
+export interface MenuState extends Placed {
   anchor: DOMRect;
   items: MenuItem[];
   opts: MenuOptions;
   resolve: (id: string | null) => void;
 }
-export interface ConfirmState extends ConfirmOptions {
+export interface ConfirmState extends ConfirmOptions, Placed {
   resolve: (id: string | null) => void;
 }
-export interface ToastState extends ToastOptions {
+export interface ToastState extends ToastOptions, Placed {
   key: number;
   resolve: (id: string | null) => void;
 }
-export interface PopoverState extends PopoverOptions {
+export interface PopoverState extends PopoverOptions, Placed {
   key: number;
   anchor: DOMRect;
   render: () => JSX.Element;
@@ -76,7 +82,8 @@ const [menu, setMenu] = createSignal<MenuState | null>(null);
 const [dialog, setDialog] = createSignal<ConfirmState | null>(null);
 const [toasts, setToasts] = createSignal<ToastState[]>([]);
 const [popovers, setPopovers] = createSignal<PopoverState[]>([]);
-const [held, setHeld] = createSignal(0);
+/** 잡은 창마다 하나씩. */
+const [held, setHeld] = createSignal<readonly WindowId[]>([]);
 let nextKey = 1;
 
 export const overlayState = { menu, dialog, toasts, popovers };
@@ -86,17 +93,20 @@ export function toastStays(o: ToastOptions): boolean {
   return o.kind !== 'info' || !!o.actions?.length;
 }
 
-export const overlayOpen: Accessor<boolean> = () =>
-  menu() !== null || dialog() !== null || popovers().length > 0 || held() > 0;
 
-/** 이 파일 밖에서 그리는 바깥 클릭으로 닫히는 오버레이(검색 창 등)가 떠 있는 동안 잡는다. 돌려받은 함수로 놓는다. */
+/** 그 창에 바깥을 누르면 닫히는 것이 떠 있는가. */
+export const overlayOpen = (id: WindowId): boolean =>
+  shownIn(menu(), id) || shownIn(dialog(), id) || popovers().some((p) => shownIn(p, id)) || held().some((x) => shownIn({ window: x }, id));
+
+/** 이 파일 밖에서 그리는 바깥 클릭으로 닫히는 오버레이(검색 창 등)가 떠 있는 동안 잡는다. 그 컴포넌트가 놓인 창에 건다. 돌려받은 함수로 놓는다. */
 export function holdOverlay(): () => void {
-  setHeld((n) => n + 1);
+  const id = windowIdOf(useWindow()());
+  setHeld((list) => [...list, id]);
   let released = false;
   return () => {
     if (released) return;
     released = true;
-    setHeld((n) => n - 1);
+    setHeld((list) => list.filter((_, i) => i !== list.indexOf(id)));
   };
 }
 
@@ -105,6 +115,7 @@ export function openMenu(anchor: DOMRect, items: MenuItem[], opts: MenuOptions =
   menu()?.resolve(null);
   return new Promise((resolve) => {
     const state: MenuState = {
+      window: activeWindowId(),
       anchor,
       items,
       opts,
@@ -123,6 +134,7 @@ export function confirm(o: ConfirmOptions): Promise<string | null> {
   return new Promise((resolve) => {
     const state: ConfirmState = {
       ...o,
+      window: activeWindowId(),
       resolve: (id) => {
         if (dialog() === state) setDialog(null);
         resolve(id);
@@ -138,6 +150,7 @@ export function toast(o: ToastOptions): Promise<string | null> {
     const key = nextKey++;
     const state: ToastState = {
       ...o,
+      window: activeWindowId(),
       key,
       resolve: (id) => {
         setToasts((list) => list.filter((x) => x.key !== key));
@@ -151,7 +164,7 @@ export function toast(o: ToastOptions): Promise<string | null> {
 /** anchor 아래에 render를 띄운다. 돌려받은 함수로 닫는다. 바깥을 누르거나 Esc면 닫힌다. */
 export function openPopover(anchor: DOMRect, render: () => JSX.Element, opts: PopoverOptions = {}): () => void {
   const key = nextKey++;
-  setPopovers((list) => [...list, { key, anchor, render, frame: opts.frame ?? 'tip', align: opts.align, probe: opts.probe }]);
+  setPopovers((list) => [...list, { key, window: activeWindowId(), anchor, render, frame: opts.frame ?? 'tip', align: opts.align, probe: opts.probe }]);
   return () => setPopovers((list) => list.filter((p) => p.key !== key));
 }
 

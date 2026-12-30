@@ -3,7 +3,6 @@
 // UTF-8이 아니면 편집기 탭의 이진 파일 안내. 닫기는 X · Esc · 내용 바깥 바탕 누르기. ⌥⌘R · ⌘⌫는 보고 있는 첨부에 동작한다.
 // 공통 틀(OverlayHost)은 건드리지 않고 업데이트 안내처럼 body에 스스로 붙으며, 떠 있는 동안 holdOverlay로 잡는다.
 import { Match, Show, Switch, createSignal, onCleanup, onMount } from 'solid-js';
-import { render } from 'solid-js/web';
 import { mediaSrc } from '../../core/mediaSrc';
 import { t } from '../../i18n';
 import { fsReadText } from '../../panels/files/api';
@@ -13,7 +12,9 @@ import { loadMonaco } from '../../tabs/editor/monaco/load';
 import { wrapsLines } from '../../tabs/editor/monaco/wrap';
 import { decode } from '../../tabs/editor/text';
 import { Icon } from '../../ui/icons';
+import { onWindow } from '../../ui/windows';
 import { holdOverlay } from '..';
+import { createFloat } from '../float';
 import './viewer.css';
 
 export interface AttachmentActions {
@@ -22,18 +23,15 @@ export interface AttachmentActions {
 }
 
 const [shown, setShown] = createSignal<{ path: string; actions: AttachmentActions } | null>(null);
-let host: HTMLElement | null = null;
+let place: (() => void) | null = null;
 
 export function openAttachment(path: string, actions: AttachmentActions): void {
-  if (!host) {
-    host = document.createElement('div');
-    document.body.appendChild(host);
-    render(() => (
-      <Show when={shown()} keyed>
-        {(s) => <Sheet path={s.path} actions={s.actions} />}
-      </Show>
-    ), host);
-  }
+  place ??= createFloat(() => (
+    <Show when={shown()} keyed>
+      {(s) => <Sheet path={s.path} actions={s.actions} />}
+    </Show>
+  ));
+  place();
   setShown({ path, actions });
 }
 
@@ -52,11 +50,8 @@ function Sheet(props: { path: string; actions: AttachmentActions }) {
     e.preventDefault();
     e.stopPropagation();
   };
-  onMount(() => window.addEventListener('keydown', onKey, true));
-  onCleanup(() => {
-    window.removeEventListener('keydown', onKey, true);
-    release();
-  });
+  onWindow('keydown', onKey, true);
+  onCleanup(release);
   return (
     <div
       class="ov fv"

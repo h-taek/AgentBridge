@@ -49,7 +49,7 @@ describe('layer report', () => {
     const flush = () => frames.splice(0).forEach((cb) => cb(0));
     const lastHoles = () => (invoke.mock.calls.filter((c) => c[0] === 'browser_layer_set').at(-1)?.[1] as { holes?: unknown } | undefined)?.holes;
 
-    setHole('t1', { x: 10, y: 40, width: 300, height: 200, radius: 8 });
+    setHole(window, 't1', { x: 10, y: 40, width: 300, height: 200, radius: 8 });
     flush();
     expect(lastHoles()).toEqual([[10, 40, 300, 200]]);
     clearHole('t1');
