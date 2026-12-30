@@ -21,13 +21,13 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, Runtime};
 
+use crate::compare::{self, Follow, Which};
 use crate::error::AppResult;
 use crate::service::{Args, Client, Event, Sink, out, unknown};
 
 use history::Graph;
 use ops::{Branches, Mode};
 use status::{Change, Status};
-use versions::Versions;
 
 #[derive(Default)]
 struct Inner {
@@ -36,6 +36,8 @@ struct Inner {
     handles: Mutex<HashMap<String, (bool, watch::Handle)>>,
     /// 감시 목록 갱신은 한 번에 하나씩 한다(저장소를 열어 보는 동안 다음 갱신이 끼어들지 않게).
     updating: tokio::sync::Mutex<()>,
+    /// 열린 diff 탭이 글을 물어 가는 비교들.
+    compared: Arc<compare::Open>,
 }
 
 #[derive(Default, Clone)]
@@ -46,6 +48,12 @@ impl Git {
     pub fn clear(&self) {
         self.clear_handles();
         self.0.sinks.clear();
+        self.0.compared.clear();
+    }
+
+    /// 비교들. PR의 diff(`github`)도 여기 둔다.
+    pub fn compared(&self) -> &Arc<compare::Open> {
+        &self.0.compared
     }
 
     fn clear_handles(&self) {
@@ -86,22 +94,32 @@ async fn git_commit_detail(cwd: String, sha: String) -> AppResult<history::Commi
     history::commit_detail(&repo::open(&cwd).await?, &sha).await
 }
 
-async fn git_file_versions(
-    cwd: String,
-    path: String,
-    source: String,
-    sha: Option<String>,
-    force: Option<bool>,
-) -> AppResult<Versions> {
-    let repo = repo::open(&cwd).await?;
-    versions::file_versions(
+/// diff 탭이 여는 비교. 화면에는 바뀐 자리와 (많지 않으면) 그 둘레의 글을 보낸다.
+async fn git_diff_open(git: &Git, a: &Args) -> AppResult<Value> {
+    let repo = repo::open(&a.get::<String>("cwd")?).await?;
+    let v = versions::file_versions(
         &repo,
-        &path,
-        &source,
-        sha.as_deref(),
-        force.unwrap_or(false),
+        &a.get::<String>("path")?,
+        &a.get::<String>("source")?,
+        a.get::<Option<String>>("sha")?.as_deref(),
+        a.get::<Option<bool>>("force")?.unwrap_or(false),
+        a.get::<Option<String>>("known")?.as_deref(),
     )
-    .await
+    .await?;
+    git.compared()
+        .answer(v, a.get::<Option<Follow>>("follow")?)
+        .await
+}
+
+/// 열린 비교의 한쪽에서 `from`(1부터)부터 `count`줄의 글.
+async fn git_diff_lines(git: &Git, a: &Args) -> AppResult<Vec<String>> {
+    let c = git.compared().get(a.get("id")?)?;
+    let (which, from, count): (Which, usize, usize) =
+        (a.get("side")?, a.get("from")?, a.get("count")?);
+    let whole = a.get::<Option<bool>>("whole")?.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || c.lines(which, from, count, whole))
+        .await
+        .map_err(|e| crate::error::AppError::external(crate::error::IO, e.to_string()))
 }
 
 async fn git_stage(cwd: String, paths: Option<Vec<String>>) -> AppResult<()> {
@@ -184,6 +202,7 @@ impl Git {
     async fn resubscribe(&self, sink: impl Fn(&Value) -> bool + Send + Sync + 'static) {
         let _one = self.0.updating.lock().await;
         self.clear_handles();
+        self.0.compared.clear();
         self.0.sinks.replace(sink);
     }
 }
@@ -207,14 +226,12 @@ pub async fn run(
         "git_graph" => out(git_graph(a.get("cwd")?, a.get("skip")?, a.get("limit")?).await),
         "git_commit_files" => out(git_commit_files(a.get("cwd")?, a.get("sha")?).await),
         "git_commit_detail" => out(git_commit_detail(a.get("cwd")?, a.get("sha")?).await),
-        "git_file_versions" => out(git_file_versions(
-            a.get("cwd")?,
-            a.get("path")?,
-            a.get("source")?,
-            a.get("sha")?,
-            a.get("force")?,
-        )
-        .await),
+        "git_diff_open" => git_diff_open(git, &a).await,
+        "git_diff_lines" => out(git_diff_lines(git, &a).await),
+        "git_diff_close" => {
+            git.compared().close(a.get("id")?);
+            Ok(Value::Null)
+        }
         "git_stage" => out(git_stage(a.get("cwd")?, a.get("paths")?).await),
         "git_unstage" => out(git_unstage(a.get("cwd")?, a.get("paths")?).await),
         "git_commit" => out(git_commit(a.get("cwd")?, a.get("message")?, a.get("mode")?).await),

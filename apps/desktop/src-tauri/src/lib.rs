@@ -6,6 +6,7 @@
 
 pub mod app_store;
 pub mod browser;
+pub mod compare;
 pub mod core_link;
 pub mod diag;
 pub mod display;

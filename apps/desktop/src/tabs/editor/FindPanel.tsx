@@ -1,44 +1,17 @@
-// 파일 안 찾기 · 바꾸기 창(목업 11 '편집기 찾기'). 찾기 · 바꾸기 동작은 @codemirror/search 그대로이고 창만 그린다(createPanel).
-// 창의 위치(편집기는 오른쪽 위에 뜨고, 노트북 셀은 셀 안 자리를 차지한다)는 cm.ts의 테마가 정한다.
-import { closeSearchPanel, findNext, findPrevious, getSearchQuery, replaceAll, replaceNext, SearchQuery, setSearchQuery } from '@codemirror/search';
-import type { EditorState } from '@codemirror/state';
-import { runScopeHandlers, type EditorView, type Panel, type ViewUpdate } from '@codemirror/view';
-import { batch, createRenderEffect, createSignal, Show, type JSX } from 'solid-js';
+// 파일 안 찾기 · 바꾸기 창(목업 11 '편집기 찾기')과 줄 이동 창. 찾기 · 바꾸기 동작은 Monaco의 찾기 모델 그대로이고 창만 그린다.
+// 편집기에서는 글 위 오른쪽에 뜨고, 노트북 셀에서는 셀 안 위쪽에 자리를 차지한다(find.css).
+import { FindModelBoundToEditorModel, MATCHES_LIMIT } from 'monaco-editor/editor/contrib/find/browser/findModel.js';
+import { FindReplaceState, type FindQuery } from 'monaco-editor/editor/contrib/find/browser/findState.js';
+import { createRenderEffect, createSignal, Show, type JSX } from 'solid-js';
 import { render } from 'solid-js/web';
+import { matches } from '../../commands/registry';
 import { t } from '../../i18n';
 import '../../overlays/overlays.css';
 import { Chevron } from '../../ui/chevron';
 import { Icon } from '../../ui/icons';
+import { isHuge, replaceEverywhere } from './monaco/large';
+import type { Editor } from './monaco/setup';
 import './find.css';
-
-/** 세는 결과 수의 위(VS Code와 같다). 넘으면 '19999+'. */
-const MAX_COUNT = 19999;
-/** 이보다 큰 문서는 결과를 세지 않는다(전체를 훑어야 한다. 문자열 찾기는 1M 글자에 60ms쯤). */
-const MAX_COUNT_DOC = 5_000_000;
-/** 이보다 큰 문서는 입력이 멈춘 뒤에 센다. */
-const LATER_COUNT_DOC = 200_000;
-
-/** 결과의 자리. null이면 세지 않았다. */
-type Hits = { from: number[]; to: number[]; more: boolean } | null;
-
-function collect(state: EditorState, query: SearchQuery): Hits {
-  if (state.doc.length > MAX_COUNT_DOC) return null;
-  const hits = { from: [] as number[], to: [] as number[], more: false };
-  if (!query.valid) return hits;
-  const cursor = query.getCursor(state);
-  for (let next = cursor.next(); !next.done; next = cursor.next()) {
-    if (hits.from.length === MAX_COUNT) return { ...hits, more: true };
-    hits.from.push(next.value.from);
-    hits.to.push(next.value.to);
-  }
-  return hits;
-}
-
-/** 결과가 달라지는 조건이 같다(바꿀 글은 결과를 바꾸지 않는다). */
-const sameSearch = (a: SearchQuery, b: SearchQuery) =>
-  a.search === b.search && a.caseSensitive === b.caseSensitive && a.regexp === b.regexp && a.wholeWord === b.wholeWord;
-
-type QueryPatch = Partial<Pick<SearchQuery, 'search' | 'replace' | 'caseSensitive' | 'regexp' | 'wholeWord'>>;
 
 function Toggle(props: { on: boolean; title: string; onClick: () => void; children: JSX.Element }) {
   return (
@@ -57,37 +30,137 @@ function Action(props: { off?: boolean; title: string; name: string; onClick: ()
   );
 }
 
-export function findPanel(view: EditorView): Panel {
-  let current = getSearchQuery(view.state);
-  const [query, setQuery] = createSignal(current);
-  const [hits, setHits] = createSignal<Hits>(null);
-  const [selection, setSelection] = createSignal(view.state.selection.main);
-  const [readOnly, setReadOnly] = createSignal(view.state.readOnly);
+export interface Find {
+  open(): boolean;
+  close(): boolean;
+  /** 다음 · 이전 결과로 간다. 찾던 글이 없으면 창을 연다. */
+  next(): void;
+  previous(): void;
+  /** 줄 번호를 받아 그 줄로 간다(⌥⌘G). */
+  gotoLine(): void;
+  /** 편집기에 초점이 있을 때의 단축키(setup.ts의 onKeys). */
+  keys: Record<string, () => boolean | void>;
+}
+
+/** 편집기 하나의 찾기. 창은 `place`에 뜬다. */
+export function createFind(editor: Editor, place: HTMLElement): Find {
+  const state = new FindReplaceState();
+  let shown: { dom: HTMLElement; focus(): void; dispose(): void } | null = null;
+  let closeLine: (() => void) | null = null;
+
+  /** 편집기에서 고른 글(한 줄, 100자까지)이 찾는 글이 된다. */
+  const seed = () => {
+    const at = editor.getSelection();
+    if (!at || at.isEmpty() || at.startLineNumber !== at.endLineNumber || at.endColumn - at.startColumn > 100) return;
+    state.change({ searchString: editor.getModel()!.getValueInRange(at), isRegex: false }, false);
+  };
+  const find: Find = {
+    open() {
+      seed();
+      shown ??= panel(editor, state, place, () => find.close());
+      shown.focus();
+      return true;
+    },
+    close() {
+      if (!shown) return false;
+      const { dom, dispose } = shown;
+      const inside = dom.contains(document.activeElement);
+      shown = null;
+      dispose();
+      editor.getContainerDomNode().classList.remove('on-match');
+      if (inside) editor.focus();
+      return true;
+    },
+    next: () => step((m) => m.moveToNextMatch()),
+    previous: () => step((m) => m.moveToPrevMatch()),
+    gotoLine() {
+      closeLine ??= linePanel(editor, place, () => {
+        closeLine?.();
+        closeLine = null;
+        editor.focus();
+      });
+    },
+    // ⇧⌘G는 앱의 '경로로 열기'라 넣지 않는다.
+    keys: {
+      'Cmd+F': () => find.open(),
+      'Cmd+G': () => find.next(),
+      F3: () => find.next(),
+      'Shift+F3': () => find.previous(),
+      'Alt+Cmd+G': () => find.gotoLine(),
+      Escape: () => find.close(),
+    },
+  };
+  const step = (move: (model: FindModelBoundToEditorModel) => void) => {
+    if (!state.searchString) return void find.open();
+    if (shown) return move(models.get(shown.dom)!);
+    const model = new FindModelBoundToEditorModel(editor, state);
+    move(model);
+    model.dispose();
+  };
+  // 문서를 떼었다 다시 붙이면(setup.ts showMoreOnClick) 결과 표시가 지워진다. 창을 새로 만들어 다시 찾는다.
+  editor.onDidChangeModel(() => {
+    if (!shown || !editor.getModel()) return;
+    shown.dispose();
+    shown = panel(editor, state, place, () => find.close());
+  });
+  editor.onDidDispose(() => {
+    shown?.dispose();
+    closeLine?.();
+    state.dispose();
+  });
+  return find;
+}
+
+/** 떠 있는 창의 찾기 모델. */
+const models = new WeakMap<HTMLElement, FindModelBoundToEditorModel>();
+
+function panel(editor: Editor, state: FindReplaceState, place: HTMLElement, close: () => void) {
+  const model = new FindModelBoundToEditorModel(editor, state);
+  /** 고른 자리가 몇 번째 결과인가. 결과가 아니면 0이다. */
+  const position = () => {
+    const selection = editor.getSelection()!;
+    const touched = model._decorations.getCurrentMatchesPosition(selection);
+    // 앞 결과와 맞닿아 있으면 그 앞 결과의 번호가 온다.
+    return touched && ([touched, touched + 1].find((n) => model._decorations.getDecorationRangeAt(n - 1)?.equalsRange(selection)) ?? 0);
+  };
+  const read = () => ({
+    search: state.searchString,
+    replace: state.replaceString,
+    caseSensitive: state.matchCase,
+    wholeWord: state.wholeWord,
+    regexp: state.isRegex,
+    total: state.matchesCount,
+    at: position(),
+    readOnly: editor.getRawOptions().readOnly ?? false,
+  });
+  const [now, setNow] = createSignal(read());
   const [replacing, setReplacing] = createSignal(false);
-
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const count = () => {
-    clearTimeout(timer);
-    if (view.state.doc.length <= LATER_COUNT_DOC) setHits(collect(view.state, current));
-    else timer = setTimeout(() => setHits(collect(view.state, current)), 200);
+  const update = () => {
+    if (!editor.getModel()) return;
+    setNow(read());
+    // 고른 것이 찾은 결과면 '같은 글' 표시가 찾기 결과의 칠과 겹치지 않게 감춘다(monaco.css).
+    editor.getContainerDomNode().classList.toggle('on-match', now().at !== 0);
   };
+  const off = [state.onFindReplaceStateChange(update), editor.onDidChangeCursorSelection(update), editor.onDidChangeConfiguration(update)];
 
-  const commit = (patch: QueryPatch) => {
-    const { search, replace, caseSensitive, regexp, wholeWord } = current;
-    const next = new SearchQuery({ search, replace, caseSensitive, regexp, wholeWord, ...patch });
-    if (!next.eq(current)) view.dispatch({ effects: setSearchQuery.of(next) });
-  };
-
+  const commit = (patch: Partial<FindQuery>) => state.change(patch, false);
   const status = () => {
-    const found = hits();
-    if (!query().search || !found) return '';
-    if (found.from.length === 0) return t('editor.find.none');
-    const { from, to } = selection();
-    const at = found.from.indexOf(from);
-    const total = found.more ? `${MAX_COUNT}+` : found.from.length;
-    return t('editor.find.count', [at >= 0 && found.to[at] === to ? at + 1 : '?', total]);
+    const { search, total, at } = now();
+    if (!search) return '';
+    if (total === 0) return t('editor.find.none');
+    return t('editor.find.count', [at || '?', total >= MATCHES_LIMIT ? `${MATCHES_LIMIT}+` : total]);
   };
-  const off = () => !query().valid || hits()?.from.length === 0;
+  const none = () => now().total === 0;
+  const replaceAll = () => {
+    if (!isHuge(editor.getModel()!)) return model.replaceAll();
+    // Monaco는 큰 문서의 글 전체를 글자 하나로 꺼내지 못한다.
+    const pattern = model._getReplacePattern();
+    replaceEverywhere(
+      editor,
+      (scope) => model._findMatches([scope], pattern.hasReplacementPatterns, 2 ** 30),
+      (m) => pattern.buildReplaceString(m.matches, false),
+    );
+  };
 
   let findInput!: HTMLInputElement;
   let replaceInput: HTMLInputElement | undefined;
@@ -95,15 +168,22 @@ export function findPanel(view: EditorView): Panel {
   const dom = document.createElement('div');
   dom.className = 'ov fnd';
   dom.setAttribute('data-probe', 'tab.editor.find');
+  models.set(dom, model);
   dom.addEventListener('keydown', (e) => {
-    if (runScopeHandlers(view, e, 'search-panel')) e.preventDefault();
-    else if (e.keyCode === 13 && e.target === findInput) {
-      e.preventDefault();
-      (e.shiftKey ? findPrevious : findNext)(view);
-    } else if (e.keyCode === 13 && e.target === replaceInput) {
-      e.preventDefault();
-      replaceNext(view);
-    }
+    // 입력기가 처리하는 키(조합 중의 Enter 등)는 건드리지 않는다.
+    if (e.keyCode === 229) return;
+    const field = e.target === findInput || e.target === replaceInput;
+    if (matches('Escape', e)) close();
+    else if (field && matches('Enter', e)) {
+      if (e.target === replaceInput) model.replace();
+      else model.moveToNextMatch();
+    } else if (e.target === findInput && matches('Shift+Enter', e)) model.moveToPrevMatch();
+    else if (matches('Cmd+G', e) || matches('F3', e)) model.moveToNextMatch();
+    else if (matches('Shift+F3', e)) model.moveToPrevMatch();
+    else if (matches('Cmd+F', e)) findInput.select();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
   });
   // 단추를 눌러도 초점은 입력 칸에 남는다(맥 웹 엔진은 단추에 초점을 주지 않아 Enter · Esc가 끊긴다).
   dom.addEventListener('mousedown', (e) => {
@@ -121,7 +201,7 @@ export function findPanel(view: EditorView): Panel {
   const dispose = render(
     () => (
       <>
-        <Show when={!readOnly()}>
+        <Show when={!now().readOnly}>
           <button
             type="button"
             class="ex"
@@ -131,7 +211,7 @@ export function findPanel(view: EditorView): Panel {
             title={t('editor.find.toggleReplace')}
             onClick={() => {
               // 접으면 사라지는 칸에 초점이 있으면 찾기 칸으로 옮긴다(초점이 창 밖으로 나가면 Esc가 듣지 않는다).
-              if (view.root.activeElement === replaceInput) findInput.focus();
+              if (document.activeElement === replaceInput) findInput.focus();
               setReplacing((v) => !v);
             }}
           >
@@ -143,7 +223,7 @@ export function findPanel(view: EditorView): Panel {
             <input
               ref={(el) => {
                 findInput = el;
-                bind(el, () => query().search);
+                bind(el, () => now().search);
               }}
               type="text"
               {...{ 'main-field': 'true' }}
@@ -153,15 +233,15 @@ export function findPanel(view: EditorView): Panel {
               autocomplete="off"
               autocorrect="off"
               autocapitalize="off"
-              onInput={(e) => commit({ search: e.currentTarget.value })}
+              onInput={(e) => commit({ searchString: e.currentTarget.value })}
             />
-            <Toggle on={query().caseSensitive} title={t('editor.find.matchCase')} onClick={() => commit({ caseSensitive: !current.caseSensitive })}>
+            <Toggle on={now().caseSensitive} title={t('editor.find.matchCase')} onClick={() => commit({ matchCase: !state.matchCase })}>
               Aa
             </Toggle>
-            <Toggle on={query().wholeWord} title={t('editor.find.wholeWord')} onClick={() => commit({ wholeWord: !current.wholeWord })}>
+            <Toggle on={now().wholeWord} title={t('editor.find.wholeWord')} onClick={() => commit({ wholeWord: !state.wholeWord })}>
               <u>ab</u>
             </Toggle>
-            <Toggle on={query().regexp} title={t('editor.find.regexp')} onClick={() => commit({ regexp: !current.regexp })}>
+            <Toggle on={now().regexp} title={t('editor.find.regexp')} onClick={() => commit({ isRegex: !state.isRegex })}>
               .*
             </Toggle>
           </span>
@@ -169,17 +249,17 @@ export function findPanel(view: EditorView): Panel {
             {status()}
           </span>
           <span class="sp" />
-          <Action name="arrow-up" title={t('editor.find.previous')} off={off()} onClick={() => findPrevious(view)} />
-          <Action name="arrow-down" title={t('editor.find.next')} off={off()} onClick={() => findNext(view)} />
-          <Action name="x" title={t('editor.find.close')} onClick={() => closeSearchPanel(view)} />
+          <Action name="arrow-up" title={t('editor.find.previous')} off={none()} onClick={() => model.moveToPrevMatch()} />
+          <Action name="arrow-down" title={t('editor.find.next')} off={none()} onClick={() => model.moveToNextMatch()} />
+          <Action name="x" title={t('editor.find.close')} onClick={() => close()} />
         </div>
-        <Show when={replacing() && !readOnly()}>
+        <Show when={replacing() && !now().readOnly}>
           <div class="rw">
             <span class="in ovfield">
               <input
                 ref={(el) => {
                   replaceInput = el;
-                  bind(el, () => query().replace);
+                  bind(el, () => now().replace);
                 }}
                 type="text"
                 placeholder={t('editor.find.replace')}
@@ -188,11 +268,11 @@ export function findPanel(view: EditorView): Panel {
                 autocomplete="off"
                 autocorrect="off"
                 autocapitalize="off"
-                onInput={(e) => commit({ replace: e.currentTarget.value })}
+                onInput={(e) => commit({ replaceString: e.currentTarget.value })}
               />
             </span>
-            <Action name="replace" title={t('editor.find.replace')} off={off()} onClick={() => replaceNext(view)} />
-            <Action name="replace-all" title={t('editor.find.replaceAll')} off={off()} onClick={() => replaceAll(view)} />
+            <Action name="replace" title={t('editor.find.replace')} off={none()} onClick={() => model.replace()} />
+            <Action name="replace-all" title={t('editor.find.replaceAll')} off={none()} onClick={replaceAll} />
           </div>
         </Show>
       </>
@@ -200,27 +280,57 @@ export function findPanel(view: EditorView): Panel {
     dom,
   );
 
+  place.append(dom);
+
   return {
     dom,
-    top: true,
-    mount() {
-      count();
+    focus: () => {
+      findInput.focus();
       findInput.select();
     },
-    update(update: ViewUpdate) {
-      const next = getSearchQuery(update.state);
-      const stale = update.docChanged || !sameSearch(next, current);
-      current = next;
-      batch(() => {
-        setQuery(next);
-        setSelection(update.state.selection.main);
-        setReadOnly(update.state.readOnly);
-        if (stale) count();
-      });
-    },
-    destroy() {
-      clearTimeout(timer);
+    dispose() {
+      off.forEach((o) => o.dispose());
+      model.dispose();
       dispose();
+      dom.remove();
     },
   };
+}
+
+/** 줄 이동 창. 줄 번호를 넣고 Enter를 누르면 그 줄로 간다. */
+function linePanel(editor: Editor, place: HTMLElement, close: () => void): () => void {
+  const dom = document.createElement('div');
+  dom.className = 'ov fnd line';
+  dom.setAttribute('data-probe', 'tab.editor.line');
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.inputMode = 'numeric';
+  input.placeholder = t('editor.gotoLine');
+  input.setAttribute('aria-label', input.placeholder);
+  input.value = String(editor.getPosition()?.lineNumber ?? '');
+  const field = document.createElement('span');
+  field.className = 'in ovfield';
+  field.append(input);
+  dom.append(field);
+  input.addEventListener('keydown', (e) => {
+    if (matches('Enter', e)) {
+      const line = parseInt(input.value, 10);
+      if (line > 0) revealLine(editor, line);
+    } else if (!matches('Escape', e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+  });
+  input.addEventListener('blur', () => dom.isConnected && close());
+  place.append(dom);
+  input.focus();
+  input.select();
+  return () => dom.remove();
+}
+
+/** 그 줄 앞에 커서를 놓고 화면 가운데로 보인다. */
+export function revealLine(editor: Editor, line: number): void {
+  const lineNumber = Math.min(Math.max(1, Math.floor(line)), editor.getModel()!.getLineCount());
+  editor.setPosition({ lineNumber, column: 1 });
+  editor.revealLineInCenter(lineNumber, 1 /* ScrollType.Immediate */);
 }

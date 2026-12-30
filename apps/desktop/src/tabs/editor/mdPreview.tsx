@@ -6,11 +6,14 @@
 // (core/mediaSrc, spec/03 14절).
 import DOMPurify from 'dompurify';
 import MarkdownIt from 'markdown-it';
-import { createMemo, createRenderEffect, onCleanup } from 'solid-js';
+import { createMemo, createRenderEffect, onCleanup, Show } from 'solid-js';
 import { mediaSrc } from '../../core/mediaSrc';
 import { refOf, splitRef } from '../../core/ref';
 import { onFsChanges } from '../../panels/files/api';
 import { openLinkInSystemBrowser } from '../../ui/external';
+import { Measured, Virtual } from '../../ui/virtual';
+import { definitionsIn, splitMarkdown } from './mdChunks';
+import { joined, lengthOf, type Text } from './text';
 
 /** md 파일인가(미리보기를 기본으로 연다). */
 export function isMarkdownFile(path: string): boolean {
@@ -19,8 +22,9 @@ export function isMarkdownFile(path: string): boolean {
 
 const md = new MarkdownIt({ html: true, linkify: true });
 
-export function renderPreview(source: string): string {
-  return DOMPurify.sanitize(md.render(source), { FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select'] });
+/** `env`: 다른 토막에 적힌 링크의 뜻(markdown-it의 references). */
+export function renderPreview(source: string, env: object = {}): string {
+  return DOMPurify.sanitize(md.render(source, env), { FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select'] });
 }
 
 /** 문서 안 그림 주소를 디스크 경로로 푼다. 웹·data 주소는 null(그대로 둔다). 쿼리·조각은 떼고 %xx를 푼다. */
@@ -43,8 +47,40 @@ export function localImagePath(src: string, docPath: string): string | null {
   return refOf(doc.device, `/${base.filter(Boolean).join('/')}`);
 }
 
-export function MdPreview(props: { source: string; path: string; onScroll: (top: number) => void; ref?: (el: HTMLDivElement) => void }) {
-  const html = createMemo(() => renderPreview(props.source));
+/** 이보다 긴 글은 토막으로 나눠 보이는 것만 그린다. */
+const WHOLE = 1_000_000;
+
+export function MdPreview(props: { source: Text; path: string; onScroll: (top: number) => void; ref?: (el: HTMLDivElement) => void }) {
+  let el!: HTMLDivElement;
+  const chunks = createMemo(() => (lengthOf(props.source) <= WHOLE ? [joined(props.source)] : splitMarkdown(props.source)));
+  const env = createMemo(() => {
+    const out = {};
+    if (chunks().length > 1) md.parse(chunks().map(definitionsIn).filter(Boolean).join('\n'), out);
+    return out;
+  });
+  const layout = createMemo(() => new Measured(chunks().length, (i) => Math.max(40, chunks()[i].length / 4)));
+  return (
+    <div
+      class="md-preview"
+      data-probe="tab.editor.preview"
+      ref={(e) => {
+        el = e;
+        props.ref?.(e);
+      }}
+      onClick={openLinkInSystemBrowser}
+      onScroll={(e) => props.onScroll(e.currentTarget.scrollTop)}
+    >
+      <Show when={chunks().length > 1} fallback={<Chunk source={chunks()[0]} env={{}} path={props.path} />}>
+        <Virtual scroller={el} layout={layout()} whole={false} measure={(i, height) => layout().set(i, height)}>
+          {(i) => <Chunk source={chunks()[i] ?? ''} env={env()} path={props.path} />}
+        </Virtual>
+      </Show>
+    </div>
+  );
+}
+
+/** 렌더한 글 한 토막. */
+function Chunk(props: { source: string; env: object; path: string }) {
   /** 디스크에서 읽는 그림과 그 경로. 그림 파일이 바뀌면 그 그림만 다시 받는다. */
   let images: [HTMLImageElement, string][] = [];
   onCleanup(
@@ -59,7 +95,9 @@ export function MdPreview(props: { source: string; path: string; onScroll: (top:
   // 글을 넣는 일과 그림 주소를 바꾸는 일을 한 걸음에 한다(넣은 뒤 따로 도는 효과는 처음 그릴 때 순서가 어긋날 수 있다).
   const fill = (el: HTMLDivElement) =>
     createRenderEffect(() => {
-      el.innerHTML = html(); // DOMPurify로 거른 HTML이다.
+      // 넘긴 뜻을 토막이 고치지 못하게 겹쳐 준다.
+      const env = props.env as { references?: object };
+      el.innerHTML = renderPreview(props.source, { references: { ...env.references } }); // DOMPurify로 거른 HTML이다.
       images = [];
       for (const img of el.querySelectorAll<HTMLImageElement>('img[src]')) {
         const file = localImagePath(img.getAttribute('src')!, props.path);
@@ -69,16 +107,5 @@ export function MdPreview(props: { source: string; path: string; onScroll: (top:
         img.setAttribute('src', mediaSrc(file));
       }
     });
-  return (
-    <div
-      class="md-preview"
-      data-probe="tab.editor.preview"
-      ref={(e) => {
-        fill(e);
-        props.ref?.(e);
-      }}
-      onClick={openLinkInSystemBrowser}
-      onScroll={(e) => props.onScroll(e.currentTarget.scrollTop)}
-    />
-  );
+  return <div class="md-chunk" ref={fill} />;
 }

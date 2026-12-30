@@ -58,7 +58,7 @@ export function unpackTexts(answer: unknown): unknown {
 }
 
 /** 답에 파일 내용이 실리는 명령. */
-const TEXT_RESULT: ReadonlySet<string> = new Set(['fs_read', 'git_file_versions', 'github_pr_file_versions']);
+const TEXT_RESULT: ReadonlySet<string> = new Set(['fs_read', 'fs_read_more', 'git_diff_open', 'github_pr_diff_open', 'fs_compare']);
 
 const ROUTED = /^(fs|git|github|kernel|mobile)_/;
 /** 답이 글자(또는 글자 목록)인 명령의 뜻. */
@@ -86,6 +86,22 @@ async function routed<T>(command: string, args: Record<string, unknown>, at: Dev
 export async function call<T>(command: string, args?: Record<string, unknown>, device?: Device): Promise<T> {
   try {
     return ROUTED.test(command) ? await routed<T>(command, args ?? {}, device) : await invoke<T>(command, args);
+  } catch (e) {
+    throw toAppError(e);
+  }
+}
+
+/**
+ * 글 하나(`content` 인자)를 싣는 명령을 부른다. 글은 JSON 글자가 아니라 몸에 바이트로, 나머지 인자는 머리에 ASCII로만 적은 JSON으로 보낸다
+ * (받는 쪽은 `src-tauri/src/service/mod.rs`의 `read_params`).
+ */
+export async function sendText<T>(command: string, args: Record<string, unknown>, content: string, device: Device): Promise<T> {
+  const head = JSON.stringify(device === LOCAL ? args : { ...args, device }).replace(
+    /[^\x20-\x7e]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
+  try {
+    return await invoke<T>(command, new TextEncoder().encode(content), { headers: { 'ergane-args': head } });
   } catch (e) {
     throw toAppError(e);
   }

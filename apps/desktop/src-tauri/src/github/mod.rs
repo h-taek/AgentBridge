@@ -16,12 +16,14 @@ mod tests;
 use serde_json::Value;
 use tauri::{AppHandle, Runtime};
 
+use crate::compare::Follow;
 use crate::error::AppResult;
+use crate::git::Git;
 use crate::service::{Args, out, unknown};
 
 use gh::Gh;
 use lists::{GroupItems, IssueDetail, Limits, Overview};
-use pr::{PrDetail, PrFile, Versions};
+use pr::{PrDetail, PrFile};
 use repo::Context;
 
 /// 앱을 만들 때 한 번 부른다. 관리 상태·백그라운드 작업이 없다.
@@ -76,23 +78,20 @@ async fn github_pr_detail(cwd: String, repo: Option<String>, number: u64) -> App
     pr::detail(&Gh::system(), &cwd, repo.as_deref(), number).await
 }
 
-/// diff 탭이 받는 두 쪽(`git_file_versions`와 같은 모양): 합치는 브랜치와의 공통 조상 시점 ↔ PR 머리.
-async fn github_pr_file_versions(
-    cwd: String,
-    repo: Option<String>,
-    number: u64,
-    path: String,
-    force: Option<bool>,
-) -> AppResult<Versions> {
-    pr::file_versions(
+/// diff 탭이 여는 비교(`git_diff_open`과 같은 답): 합치는 브랜치와의 공통 조상 시점 ↔ PR 머리.
+async fn github_pr_diff_open(git: &Git, a: &Args) -> AppResult<Value> {
+    let v = pr::file_versions(
         &Gh::system(),
-        &cwd,
-        repo.as_deref(),
-        number,
-        &path,
-        force.unwrap_or(false),
+        &a.get::<String>("cwd")?,
+        a.get::<Option<String>>("repo")?.as_deref(),
+        a.get("number")?,
+        &a.get::<String>("path")?,
+        a.get::<Option<String>>("known")?.as_deref(),
     )
-    .await
+    .await?;
+    git.compared()
+        .answer(v, a.get::<Option<Follow>>("follow")?)
+        .await
 }
 
 async fn github_pr_checkout(cwd: String, repo: Option<String>, number: u64) -> AppResult<()> {
@@ -143,7 +142,8 @@ async fn github_pr_merge(
 }
 
 /// 명령 하나를 돌린다(`service::run`이 부른다).
-pub async fn run(command: &str, a: Args) -> AppResult<Value> {
+/// `git`: 열린 비교를 두는 곳.
+pub async fn run(git: &Git, command: &str, a: Args) -> AppResult<Value> {
     match command {
         "github_context" => out(github_context(a.get("cwd")?, a.get("repo")?).await),
         "github_overview" => {
@@ -164,14 +164,7 @@ pub async fn run(command: &str, a: Args) -> AppResult<Value> {
         "github_pr_detail" => {
             out(github_pr_detail(a.get("cwd")?, a.get("repo")?, a.get("number")?).await)
         }
-        "github_pr_file_versions" => out(github_pr_file_versions(
-            a.get("cwd")?,
-            a.get("repo")?,
-            a.get("number")?,
-            a.get("path")?,
-            a.get("force")?,
-        )
-        .await),
+        "github_pr_diff_open" => github_pr_diff_open(git, &a).await,
         "github_pr_checkout" => {
             out(github_pr_checkout(a.get("cwd")?, a.get("repo")?, a.get("number")?).await)
         }

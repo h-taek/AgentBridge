@@ -1,17 +1,17 @@
 // 첨부 보기(spec/02 6.5절, 목업 11 '첨부 보기 — 그림' · '첨부 보기 — 글 파일'). 창 전체를 덮고, 내용은 창 가로 · 세로 80% 상자 안
-// 가운데에 보인다(원본이 작으면 원본 크기). 그림 · 영상 · PDF는 그대로, 글 파일은 편집기 탭과 같은 모양의 읽기 전용 CodeMirror,
+// 가운데에 보인다(원본이 작으면 원본 크기). 그림 · 영상 · PDF는 그대로, 글 파일은 편집기 탭과 같은 모양의 읽기 전용 편집기,
 // UTF-8이 아니면 편집기 탭의 이진 파일 안내. 닫기는 X · Esc · 내용 바깥 바탕 누르기. ⌥⌘R · ⌘⌫는 보고 있는 첨부에 동작한다.
 // 공통 틀(OverlayHost)은 건드리지 않고 업데이트 안내처럼 body에 스스로 붙으며, 떠 있는 동안 holdOverlay로 잡는다.
 import { Match, Show, Switch, createSignal, onCleanup, onMount } from 'solid-js';
 import { render } from 'solid-js/web';
-import { EditorState } from '@codemirror/state';
-import { EditorView } from '@codemirror/view';
 import { mediaSrc } from '../../core/mediaSrc';
 import { t } from '../../i18n';
-import { fsRead } from '../../panels/files/api';
+import { fsReadText } from '../../panels/files/api';
 import { basename } from '../../state/actions';
-import { lineWrapFor, loadLanguage, look } from '../../tabs/editor/cm';
 import { mediaKind } from '../../tabs/editor/media';
+import { loadMonaco } from '../../tabs/editor/monaco/load';
+import { wrapsLines } from '../../tabs/editor/monaco/wrap';
+import { decode } from '../../tabs/editor/text';
 import { Icon } from '../../ui/icons';
 import { holdOverlay } from '..';
 import './viewer.css';
@@ -90,32 +90,32 @@ function Sheet(props: { path: string; actions: AttachmentActions }) {
 }
 
 function TextView(props: { path: string }) {
-  const [binary, setBinary] = createSignal(false);
+  const [notice, setNotice] = createSignal<'binary' | 'noMemory' | null>(null);
   let el!: HTMLDivElement;
-  let view: EditorView | null = null;
-  onMount(() => {
-    void Promise.all([fsRead(props.path), loadLanguage(props.path)])
-      .then(([read, lang]) => {
-        if (read.content === null) {
-          setBinary(true);
-          return;
-        }
-        view = new EditorView({
-          parent: el,
-          state: EditorState.create({
-            doc: read.content,
-            extensions: [look(), lineWrapFor(props.path), lang ?? [], EditorState.readOnly.of(true), EditorView.editable.of(false)],
-          }),
-        });
-      })
-      .catch(() => setBinary(true));
+  let dispose: (() => void) | null = null;
+  let closed = false;
+  const open = async () => {
+    const [read, s] = await Promise.all([fsReadText(props.path, { force: true }), loadMonaco()]);
+    if (closed) return;
+    if (read.content === null) return void setNotice(read.noMemory ? 'noMemory' : 'binary');
+    const model = s.createModel(decode(read.content).text);
+    const editor = s.createEditor(el, { model, wrap: wrapsLines(props.path), readOnly: true });
+    s.onKeys(editor, s.createFind(editor, el).keys);
+    dispose = () => {
+      editor.dispose();
+      model.dispose();
+    };
+    await s.applyLanguage(s.monaco, model, props.path);
+  };
+  onMount(() => void open().catch(() => setNotice('binary')));
+  onCleanup(() => {
+    closed = true;
+    dispose?.();
   });
-  onCleanup(() => view?.destroy());
   return (
-    <div ref={el} class="fvt" data-probe="overlay.attachment.text">
-      <Show when={binary()}>
-        <div class="fvb">{t('editor.binary')}</div>
-      </Show>
+    <div class="fvt" data-probe="overlay.attachment.text">
+      <div ref={el} class="fve" hidden={!!notice()} />
+      <Show when={notice()}>{(kind) => <div class="fvb">{t(`editor.${kind()}`)}</div>}</Show>
     </div>
   );
 }

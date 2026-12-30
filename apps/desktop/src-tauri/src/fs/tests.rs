@@ -54,14 +54,14 @@ fn fixture(settings: Option<&str>) -> Fixture {
 fn files_outside_the_workspace_are_read_and_written_but_dot_dot_is_refused() {
     let f = fixture(None);
     write(&f.out.join("x.txt"), "out");
-    let read = f.fs.read(f.out.join("x.txt")).unwrap();
+    let read = f.fs.read(f.out.join("x.txt"), false, None).unwrap();
     assert_eq!(read.content.as_deref(), Some("out"));
     f.fs.write(f.out.join("x.txt"), "y", Some(&read.version))
         .unwrap();
     assert_eq!(std::fs::read_to_string(f.out.join("x.txt")).unwrap(), "y");
     assert_eq!(f.fs.list(f.out.clone()).unwrap().len(), 1);
     let dotdot = PathBuf::from(format!("{}/../out/x.txt", f.ws.display()));
-    assert_eq!(kind(f.fs.read(dotdot)), INVALID);
+    assert_eq!(kind(f.fs.read(dotdot, false, None)), INVALID);
 }
 
 // 잡는 결함: 마지막으로 읽은 뒤 바깥에서 바뀐 파일을 저장이 덮어쓴다. 저장이 돌려준 버전이 다시 읽은 버전과 달라 편집기가
@@ -71,15 +71,15 @@ fn conditional_write_refuses_a_stale_version_without_writing() {
     let f = fixture(None);
     let p = f.ws.join("a.txt");
     write(&p, "one");
-    let first = f.fs.read(p.clone()).unwrap().version;
+    let first = f.fs.read(p.clone(), false, None).unwrap().version;
 
     let saved = f.fs.write(p.clone(), "two", Some(&first)).unwrap();
-    assert_eq!(f.fs.read(p.clone()).unwrap().version, saved);
+    assert_eq!(f.fs.read(p.clone(), false, None).unwrap().version, saved);
 
     write(&p, "outside");
     let err = f.fs.write(p.clone(), "mine", Some(&saved)).unwrap_err();
     assert_eq!(err.kind, CONFLICT);
-    let disk = f.fs.read(p.clone()).unwrap().version;
+    let disk = f.fs.read(p.clone(), false, None).unwrap().version;
     assert_eq!(err.data, Some(json!({ "diskVersion": disk })));
     assert_eq!(std::fs::read_to_string(&p).unwrap(), "outside");
 }
@@ -373,7 +373,10 @@ fn saving_through_a_link_keeps_the_link_and_the_file_mode() {
     std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o640)).unwrap();
     symlink(&real, f.ws.join("link.txt")).unwrap();
 
-    let v = f.fs.read(f.ws.join("link.txt")).unwrap().version;
+    let v =
+        f.fs.read(f.ws.join("link.txt"), false, None)
+            .unwrap()
+            .version;
     f.fs.write(f.ws.join("link.txt"), "two", Some(&v)).unwrap();
 
     assert!(
@@ -404,7 +407,7 @@ fn a_write_without_a_version_only_creates() {
     write(&p, "outside");
     let err = f.fs.write(p.clone(), "mine", None).unwrap_err();
     assert_eq!(err.kind, CONFLICT);
-    let disk = f.fs.read(p.clone()).unwrap().version;
+    let disk = f.fs.read(p.clone(), false, None).unwrap().version;
     assert_eq!(err.data, Some(json!({ "diskVersion": disk })));
     assert_eq!(std::fs::read_to_string(&p).unwrap(), "outside");
 }
@@ -658,7 +661,7 @@ fn saving_works_for_long_names_and_leaves_lookalike_files_alone() {
         .unwrap();
     f.fs.write(f.ws.join("b.txt"), "y", None).unwrap();
     assert_eq!(std::fs::read_to_string(&mine).unwrap(), "user data");
-    let v = f.fs.read(mine.clone()).unwrap().version;
+    let v = f.fs.read(mine.clone(), false, None).unwrap().version;
     f.fs.write(mine.clone(), "edited", Some(&v)).unwrap();
     assert_eq!(std::fs::read_to_string(&mine).unwrap(), "edited");
 }
@@ -670,14 +673,14 @@ fn saving_refuses_a_read_only_file_and_keeps_extended_attributes() {
     let ro = f.ws.join("ro.txt");
     write(&ro, "keep");
     std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o444)).unwrap();
-    let v = f.fs.read(ro.clone()).unwrap().version;
+    let v = f.fs.read(ro.clone(), false, None).unwrap().version;
     assert!(f.fs.write(ro.clone(), "mine", Some(&v)).is_err());
     assert_eq!(std::fs::read_to_string(&ro).unwrap(), "keep");
 
     let tagged = f.ws.join("tagged.txt");
     write(&tagged, "one");
     set_xattr(&tagged, "com.ergane.test", b"tag");
-    let v = f.fs.read(tagged.clone()).unwrap().version;
+    let v = f.fs.read(tagged.clone(), false, None).unwrap().version;
     let ino = std::fs::metadata(&tagged).unwrap().ino();
     f.fs.write(tagged.clone(), "two", Some(&v)).unwrap();
     assert_eq!(
@@ -703,7 +706,7 @@ fn saving_writes_in_place_when_the_metadata_cannot_be_copied() {
         .unwrap();
     assert!(ok.success());
     let ino = std::fs::metadata(&p).unwrap().ino();
-    let v = f.fs.read(p.clone()).unwrap().version;
+    let v = f.fs.read(p.clone(), false, None).unwrap().version;
     f.fs.write(p.clone(), "two", Some(&v)).unwrap();
     assert_eq!(std::fs::read_to_string(&p).unwrap(), "two");
     assert_eq!(std::fs::metadata(&p).unwrap().ino(), ino);
@@ -957,14 +960,11 @@ fn a_missing_memory_folder_reveals_the_nearest_existing_parent_inside_the_core_h
 }
 
 // 잡는 결함: 큰 파일 확인 기준이 500MB가 아니어서(예전 10MB) 보통 크기의 큰 글 파일이 편집기에 안 열리거나, 기준을 넘는 파일을
-// 확인 없이 메모리에 다 올린다(spec/02 6.3절). 편집기가 다루지 못하는 크기(1GB)를 열겠냐고 묻거나 보내 화면이 멈추고, 열어도 볼 수 없는
-// 이진 파일(나눈 압축 파일 등)을 열겠냐고 묻는다.
+// 확인 없이 메모리에 다 올린다. 확인한 파일을 크기 때문에 거절한다(spec/02 6.3절). 열어도 볼 수 없는 이진 파일(나눈 압축 파일 등)을
+// 열겠냐고 묻는다.
 #[test]
-fn text_up_to_500mb_opens_and_beyond_it_waits_for_confirmation() {
+fn text_beyond_500mb_waits_for_confirmation_and_then_opens_whatever_its_size() {
     let f = fixture(None);
-    std::fs::write(f.ws.join("mid.txt"), vec![b'a'; 10 * 1024 * 1024 + 1]).unwrap();
-    let mid = f.fs.read(f.ws.join("mid.txt")).unwrap();
-    assert!(!mid.too_large && mid.content.is_some());
     // 뒤가 빈(디스크를 쓰지 않는) 파일이다.
     let sized = |name: &str, head: &[u8], len: u64| {
         std::fs::write(f.ws.join(name), head).unwrap();
@@ -975,15 +975,65 @@ fn text_up_to_500mb_opens_and_beyond_it_waits_for_confirmation() {
         file.set_len(len).unwrap();
         f.ws.join(name)
     };
-    let big = sized("big.txt", &[b'a'; 8000], ops::MAX_READ_BYTES + 1);
-    let r = f.fs.read(big).unwrap();
-    assert!(r.too_large && !r.too_large_to_open && r.content.is_none());
-    let huge = sized("huge.txt", &[b'a'; 8000], ops::MAX_TEXT_BYTES + 1);
-    for force in [false, true] {
-        let r = f.fs.read_sized(huge.clone(), force).unwrap();
-        assert!(r.too_large_to_open && r.content.is_none());
-    }
+    let text = vec![b'a'; pieces::PIECE];
+    let mid = sized("mid.txt", &text, ops::MAX_READ_BYTES);
+    let r = f.fs.read(mid, false, None).unwrap();
+    assert!(!r.too_large && r.content.is_some());
+    let huge = sized("huge.txt", &text, 5_000_000_000);
+    let r = f.fs.read(huge.clone(), false, None).unwrap();
+    assert!(r.too_large && r.content.is_none());
+    let r = f.fs.read(huge, true, None).unwrap();
+    assert!(!r.too_large && r.content.is_some() && r.reading.is_some());
     let binary = sized("split.z01", b"PK\x07\x08\0", ops::MAX_READ_BYTES + 1);
-    let r = f.fs.read(binary).unwrap();
+    let r = f.fs.read(binary, false, None).unwrap();
     assert!(r.binary && !r.too_large);
+}
+
+// 잡는 결함: 조각 경계에 걸린 한글이 깨져 큰 파일이 이진 파일로 보이거나 다른 글이 저장된다. 조각으로 읽은 버전이 디스크와 어긋나 큰
+// 파일은 저장할 때마다 충돌로 멈춘다. 도중에 그만둔 저장이나 충돌한 저장이 원래 파일을 건드리거나, 저장이 파일 권한을 바꾼다.
+#[test]
+fn a_file_read_and_saved_in_pieces_stays_whole() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture(None);
+    let p = f.ws.join("big.txt");
+    // 세 바이트 글자라 8MiB 경계가 글자 가운데에 걸린다.
+    let old = "가".repeat(pieces::PIECE / 3 + 1000);
+    write(&p, &old);
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o640)).unwrap();
+
+    let first = f.fs.read_start(p.clone(), false, None).unwrap();
+    let last = f.fs.read_more(first["more"].as_u64().unwrap()).unwrap();
+    let text = |v: &Value| v["content"].as_str().unwrap().to_owned();
+    assert!(text(&first) + &text(&last) == old);
+    let version = last["version"].as_str().unwrap();
+    let again = f.fs.read_start(p.clone(), false, Some(version)).unwrap();
+    assert_eq!(
+        (&again["unchanged"], &again["content"]),
+        (&json!(true), &Value::Null)
+    );
+
+    let send = |parts: &[&str]| {
+        let id = f.fs.write_start().unwrap();
+        for part in parts {
+            f.fs.write_more(id, part).unwrap();
+        }
+        id
+    };
+    f.fs.drop_pieces(send(&["half"]));
+    assert!(std::fs::read_to_string(&p).unwrap() == old);
+
+    let id = send(&[&old, "끝"]);
+    let saved = f.fs.write_end(id, p.clone(), Some(version)).unwrap();
+    assert!(std::fs::read_to_string(&p).unwrap() == format!("{old}끝"));
+    assert_eq!(
+        std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+
+    let e = f.fs.write_end(send(&["mine"]), p.clone(), Some(version));
+    assert_eq!(e.unwrap_err().kind, CONFLICT);
+    f.fs.write_end(send(&["next"]), p.clone(), Some(&saved))
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "next");
+    assert_eq!(std::fs::read_dir(&f.ws).unwrap().count(), 1);
 }

@@ -1,9 +1,10 @@
 // 노트북 셀 출력(spec/02 6.3절 노트북 탭). VS Code 기본 렌더러(notebook-renderers)와 같은 형식을 그린다: 스트림 · 오류 추적(색
 // 코드 포함), 그림(png · jpeg · gif · svg), 마크다운, JSON, 글. HTML · JS는 격리된 틀(frames.ts)에서 그린다. 대화형 위젯(ipywidgets)은
 // 그리지 않고 같은 출력의 글 대체 출력을 보인다.
-import { createRenderEffect, createSignal, For, Match, onCleanup, Show, Switch, untrack } from 'solid-js';
+import { createRenderEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch, untrack } from 'solid-js';
 import { openLinkInSystemBrowser } from '../../../ui/external';
 import { renderPreview } from '../mdPreview';
+import { loadMonaco } from '../monaco/load';
 import { parseAnsi } from './ansi';
 import type { FrameHost } from './frames';
 import { joinText, type Json } from './model';
@@ -58,6 +59,40 @@ export function SanitizedHtml(props: { html: string; class: string; probe?: stri
   );
 }
 
+/** 이보다 긴 글 출력은 편집기로 그린다. 글을 통째로 문서에 넣으면 화면이 멈춘다. */
+const LONG = 1_000_000;
+
+/** 긴 글 출력: 보이는 줄만 그리는 읽기 전용 편집기. 끝까지 스크롤하고 찾을 수 있다. 색 코드는 뗀다. */
+function LongText(props: { text: string }) {
+  let host!: HTMLDivElement;
+  let closed = false;
+  let dispose: (() => void) | undefined;
+  onMount(async () => {
+    const s = await loadMonaco();
+    if (closed) return;
+    const model = s.createModel([untrack(() => props.text).replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').replace(/\r\n?/g, '\n')]);
+    const editor = s.createEditor(host, { model, wrap: true, readOnly: true });
+    s.onKeys(editor, s.createFind(editor, host).keys);
+    dispose = () => {
+      editor.dispose();
+      model.dispose();
+    };
+  });
+  onCleanup(() => {
+    closed = true;
+    dispose?.();
+  });
+  return <div class="nb-long" ref={host} data-probe="notebook.longText" />;
+}
+
+function PlainText(props: { text: string; error?: boolean }) {
+  return (
+    <Show when={props.text.length > LONG} fallback={<AnsiText text={props.text} error={props.error} />}>
+      <LongText text={props.text} />
+    </Show>
+  );
+}
+
 function AnsiText(props: { text: string; error?: boolean }) {
   return (
     <pre class="nb-text" classList={{ err: props.error }}>
@@ -92,7 +127,7 @@ function Frame(props: { html: string; fallback: string; frames: FrameHost }) {
   window.addEventListener('message', onMessage);
   onCleanup(() => window.removeEventListener('message', onMessage));
   return (
-    <Show when={!failed()} fallback={<AnsiText text={props.fallback} />}>
+    <Show when={!failed()} fallback={<PlainText text={props.fallback} />}>
       <Show when={src()}>
         {(u) => <iframe ref={el} class="nb-frame" src={u()} style={{ height: `${height()}px` }} title="" data-probe="notebook.frame" />}
       </Show>
@@ -109,10 +144,10 @@ export function Outputs(props: { outputs: Json[]; frames: FrameHost }) {
         return (
           <div class="nb-out" data-probe="notebook.output">
             <Switch>
-              <Match when={p.kind === 'text' && p}>{(x) => <AnsiText text={x().text} error={x().error} />}</Match>
+              <Match when={p.kind === 'text' && p}>{(x) => <PlainText text={x().text} error={x().error} />}</Match>
               <Match when={p.kind === 'image' && p}>{(x) => <img class="nb-img" src={x().src} alt="" />}</Match>
               <Match when={p.kind === 'markdown' && p}>{(x) => <SanitizedHtml class="md-preview nb-md" html={x().html} />}</Match>
-              <Match when={p.kind === 'json' && p}>{(x) => <pre class="nb-text">{x().text}</pre>}</Match>
+              <Match when={p.kind === 'json' && p}>{(x) => <PlainText text={x().text} />}</Match>
               <Match when={p.kind === 'frame' && p}>{(x) => <Frame html={x().html} fallback={x().fallback} frames={props.frames} />}</Match>
             </Switch>
           </div>

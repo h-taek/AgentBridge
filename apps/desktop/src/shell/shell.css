@@ -36,8 +36,8 @@
   outline: 1px solid rgba(255, 255, 255, 0.55);
   outline-offset: -1px;
 }
-/* 글을 쓰는 자리(편집기 본문)는 초점 테두리를 그리지 않는다(VS Code). WebKit은 마우스로 눌러도 contenteditable에 그린다. */
-.shell .cm-content:focus-visible {
+/* 글을 쓰는 자리(편집기 본문)는 초점 테두리를 그리지 않는다(VS Code). WebKit은 마우스로 눌러도 글 칸에 그린다. */
+.shell .monaco-editor :focus-visible {
   outline: none;
 }
 .ib {

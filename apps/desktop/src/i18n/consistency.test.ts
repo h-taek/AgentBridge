@@ -76,6 +76,9 @@ const T_SITES: { file: string; prefix: string; values: readonly string[] | 'open
   { file: 'screens/settings/pages/Context.tsx', prefix: 'settings.detail.', values: DETAILS },
   { file: 'screens/settings/pages/Appearance.tsx', prefix: 'settings.graphStyle.', values: GRAPH_STYLES },
   { file: 'screens/memory/MemoryScreen.tsx', prefix: 'memory.group.', values: ['pinned', ...TYPE_ORDER] }, // 고정 묶음 + memory/model.ts TYPE_ORDER
+  { file: 'tabs/editor/Body.tsx', prefix: 'editor.', values: ['binary', 'tooLarge', 'noMemory'] }, // editor/doc.ts DocStatus
+  { file: 'tabs/editor/notebook/Notebook.tsx', prefix: 'editor.', values: ['binary', 'tooLarge', 'noMemory'] }, // editor/doc.ts DocStatus
+  { file: 'overlays/attachment/Viewer.tsx', prefix: 'editor.', values: ['binary', 'tooLarge', 'noMemory'] }, // editor/doc.ts DocStatus
   { file: 'tabs/editor/notebook/Notebook.tsx', prefix: 'notebook.status.', values: ['off', 'starting', 'idle', 'busy', 'dead'] }, // notebook/kernel.ts KernelStatus
   { file: 'tabs/browser/MoreMenu.tsx', prefix: 'browser.viewport.', values: VIEWPORT_GROUPS.map((g) => g.id).filter((id) => !id.includes(':')) },
   { file: 'tabs/browser/WebPage.tsx', prefix: 'browser.fail.', values: ['1001', '1003', '1004', '1005', '1009', '1200', '1202'] }, // WebPage.tsx KNOWN_FAILURES(부호를 뗀 값)

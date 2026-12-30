@@ -1,9 +1,9 @@
-// 백엔드 github 모듈(src-tauri/src/github)의 형 있는 감싸기. diff 탭(D6.2)도 `githubPrFileVersions`를 쓴다.
+// 백엔드 github 모듈(src-tauri/src/github)의 형 있는 감싸기. diff 탭(D6.2)도 `githubPrDiffOpen`을 쓴다.
 // `cwd`는 패널이 보는 폴더(워크스페이스 폴더나 격리 서브의 worktree)다. 읽기는 모두 사용자의 `gh` 로그인으로 나간다.
 // `repo`(`소유자/레포`)는 화면이 연 저장소다. 넘기면 백엔드가 지금 폴더의 원격과 비교해 다르면 거절한다(`repo-changed`) —
 // 그 사이 origin이 바뀐 폴더에서 다른 저장소의 같은 번호 PR에 쓰지 않게 한다.
 import { call } from '../../invoke';
-import type { FileVersions } from '../git/api';
+import type { DiffOpened, DiffOptions } from '../git/api';
 
 export interface RepoRef {
   host: string;
@@ -134,9 +134,9 @@ export const githubPrFiles = (cwd: string, number: number, repo?: string) =>
   call<PrFile[]>('github_pr_files', { cwd, repo: repo ?? null, number });
 export const githubPrDetail = (cwd: string, number: number, repo?: string) =>
   call<PrDetail>('github_pr_detail', { cwd, repo: repo ?? null, number });
-/** diff 탭이 받는 두 쪽(`git_file_versions`와 같은 모양). 옛 쪽은 합치는 브랜치와의 공통 조상 시점이다. */
-export const githubPrFileVersions = (cwd: string, number: number, path: string, repo?: string, force = false) =>
-  call<FileVersions>('github_pr_file_versions', { cwd, repo: repo ?? null, number, path, force });
+/** diff 탭이 여는 비교(`git_diff_open`과 같은 답). 옛 쪽은 합치는 브랜치와의 공통 조상 시점이다. 크기 확인은 없다(GitHub이 100MB까지만 준다). */
+export const githubPrDiffOpen = (cwd: string, number: number, path: string, repo: string | undefined, { known, follow }: DiffOptions) =>
+  call<DiffOpened>('github_pr_diff_open', { cwd, repo: repo ?? null, number, path, known, follow });
 export const githubPrCheckout = (cwd: string, number: number, repo?: string) =>
   call<void>('github_pr_checkout', { cwd, repo: repo ?? null, number });
 export const githubPrReview = (cwd: string, number: number, kind: ReviewKind, body: string, repo?: string) =>

@@ -2,6 +2,7 @@
 // expectedVersion null은 '없을 때만 만든다(있으면 conflict)'다(D4.1).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FileDoc, SAVE_DELAY_MS, SETTLE_LIMIT_MS, type DocFs } from './doc';
+import { joined } from './text';
 
 const PATH = '/ws/a/x.ts';
 const versionOf = (text: string) => `v:${text}`;
@@ -16,13 +17,14 @@ function fakeFs(initial: string) {
   /** 이 길이를 넘는 내용은 force 없이 읽으면 큰 파일이다(백엔드의 큰 파일 확인 기준을 줄인 것). */
   let largeAt = Infinity;
   const fs: DocFs = {
-    async read(path, force) {
+    async read(path, { force } = {}) {
       const text = files.get(path);
       if (text === undefined) throw { kind: 'not-found', message: 'gone' };
       if (text.length > largeAt && !force) return { content: null, version: `size:${text.length}`, binary: false, tooLarge: true };
-      return { content: text, version: versionOf(text), binary: false, tooLarge: false };
+      return { content: [text], version: versionOf(text), binary: false, tooLarge: false };
     },
-    async write(path, content, expected) {
+    async write(path, pieces, expected) {
+      const content = [...pieces].join('');
       const before = beforeWrite;
       beforeWrite = null;
       before?.();
@@ -63,10 +65,8 @@ async function openDoc(initial: string | null = 'a') {
   if (initial === null) disk.files.delete(PATH);
   const doc = new FileDoc(disk.fs, PATH);
   await doc.open();
-  // CodeMirror는 줄 끝을 모두 LF로 나눠 들고 있다(화면의 글은 늘 LF).
-  const lf = (t: string) => t.replace(/\r\n?/g, '\n');
-  let text = lf(doc.text);
-  doc.attach({ getText: () => text, setText: (t) => (text = lf(t)) });
+  let text = joined(doc.text);
+  doc.attach({ getText: () => [text], setText: (t) => (text = joined(t)) });
   const type = (t: string) => {
     text = t;
     doc.edited();
@@ -195,7 +195,7 @@ describe('saving', () => {
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
     expect(disk.files.get(PATH)).toBe('outside');
     expect(doc.band()).toBe(true);
-    expect(doc.theirs()).toBe('outside');
+    expect(joined(doc.theirs() as string[])).toBe('outside');
   });
 
   // 잡는 결함: 앱을 다시 켤 때 지워진 파일의 탭이 '열 수 없음'으로 막혀, 고쳐서 다시 만들 수 없다.
@@ -203,7 +203,7 @@ describe('saving', () => {
     const { doc, disk, type } = await openDoc(null);
     expect(doc.status().kind).toBe('ready');
     expect(doc.deleted()).toBe(true);
-    expect(doc.text).toBe('');
+    expect(joined(doc.text)).toBe('');
     type('new');
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
     expect(disk.files.get(PATH)).toBe('new');
@@ -280,7 +280,7 @@ describe('outside changes', () => {
     disk.files.set(PATH, 'outside');
     await doc.externalChange();
     expect(doc.band()).toBe(true);
-    expect(doc.theirs()).toBe('outside');
+    expect(joined(doc.theirs() as string[])).toBe('outside');
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS * 3);
     type('mine2');
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS * 3);

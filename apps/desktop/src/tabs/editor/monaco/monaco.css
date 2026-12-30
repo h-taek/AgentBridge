@@ -1,0 +1,48 @@
+/* Monaco를 앱 모양에 맞춘다(목업 10 편집기 .eb · .cl). 색은 setup.ts의 테마다. */
+.monaco-editor,
+.monaco-diff-editor {
+  outline: none !important;
+}
+/* 줄 번호 칸의 바탕과 오른쪽 구분선. 그 뒤 12px은 글 앞 틈이라 칠하지 않는다. */
+.monaco-editor .margin {
+  background:
+    linear-gradient(rgba(255, 255, 255, 0.1) 0 0) right 12px top / 1px 100% no-repeat,
+    linear-gradient(rgba(22, 22, 22, 0.95) 0 0) left / calc(100% - 12px) 100% no-repeat;
+}
+/* 현재 줄: 줄 번호는 숫자 자리만 제 색으로(뒤로 틈 18px · 구분선 · 틈 12px), 글 앞 틈은 글 쪽(setup.ts의 lineHighlightBackground)과 같게 칠한다. */
+.monaco-editor .margin .margin-view-overlays .current-line.current-line-margin {
+  border: none;
+  background:
+    linear-gradient(rgba(31, 31, 31, 0.96) 0 0) left / calc(100% - 31px) 100% no-repeat,
+    linear-gradient(rgba(255, 255, 255, 0.04) 0 0) right / 12px 100% no-repeat;
+}
+.nb-editor .monaco-editor .margin {
+  background: none;
+}
+/* 숫자 칸이 34px보다 좁으면 그만큼 밀어 오른쪽 끝을 맞춘다(setup.ts fitGutter). */
+.monaco-editor .margin-view-overlays .line-numbers {
+  transform: translateX(var(--gutter-shift, 0));
+}
+/* 고른 글은 현재 줄의 칠 아래에 둔다. */
+.monaco-editor .view-overlays {
+  isolation: isolate;
+}
+.monaco-editor .view-overlays .cslr {
+  z-index: -1;
+}
+/* 고른 글의 첫 줄 위와 끝 줄 아래는 글자 높이까지만 칠한다. 화면의 맨 끝 줄은 그 아래로 이어질 수 있어 둔다. */
+.monaco-editor .view-overlays > div:not(:has(> .cslr)) + div > .cslr {
+  top: calc((100% - var(--editor-font-size) * 1.17) / 2) !important;
+}
+.monaco-editor .view-overlays > div:not(:has(+ div > .cslr), :last-child) > .cslr {
+  bottom: calc((100% - var(--editor-font-size) * 1.17) / 2) !important;
+}
+/* 찾은 글과 고른 글과 같은 글은 줄 높이가 아니라 글자 높이만큼 칠한다. */
+.monaco-editor .view-overlays .cdr:is(.findMatch, .currentFindMatch, .selectionHighlight) {
+  box-sizing: border-box;
+  height: calc(var(--editor-font-size) * 1.17);
+  top: calc((100% - var(--editor-font-size) * 1.17) / 2);
+}
+.on-match .monaco-editor .view-overlays .selectionHighlight {
+  background: none;
+}

@@ -66,7 +66,7 @@ function Sheet(props: { path: string; source: string }) {
         <button type="button" class="x" title={t('shell.whatsNew.close')} onClick={close}>
           <Icon name="x" />
         </button>
-        <MdPreview source={props.source} path={props.path} onScroll={() => undefined} />
+        <MdPreview source={[props.source]} path={props.path} onScroll={() => undefined} />
       </div>
     </>
   )

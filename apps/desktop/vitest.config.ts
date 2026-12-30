@@ -7,5 +7,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     include: ['src/**/*.test.{ts,tsx}'],
+    setupFiles: ['./vitest.setup.ts'],
+    // Monaco는 CSS를 함께 불러오는 ESM이라 노드가 바로 읽지 못한다.
+    server: { deps: { inline: [/monaco-editor/] } },
   },
 });

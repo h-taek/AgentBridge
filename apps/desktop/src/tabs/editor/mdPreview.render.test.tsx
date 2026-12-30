@@ -21,7 +21,7 @@ describe('md preview images', () => {
     const dispose = render(
       () => (
         <MdPreview
-          source={'<img src="packages/hero.png" width="960">\n\n![b](https://img.shields.io/x.svg)'}
+          source={['<img src="packages/hero.png" width="960">\n\n![b](https://img.shields.io/x.svg)']}
           path="/ws/README.md"
           onScroll={() => undefined}
         />
@@ -37,6 +37,16 @@ describe('md preview images', () => {
     expect(local.getAttribute('src')).toBe(first);
     changed({ changes: [{ path: '/ws/packages/hero.png' }] });
     expect(local.getAttribute('src')).not.toBe(first);
+    dispose();
+  });
+
+  // 잡는 결함: 큰 md의 미리보기를 켤 수 없거나 전체를 그려 화면이 멈춘다. 다른 토막에 적힌 링크의 뜻을 몰라 링크가 글자로 보인다.
+  it('draws only what is in view of a large document, with links defined far below', () => {
+    const el = document.createElement('div');
+    const source = [`# Top\n\n[here][far]\n\n`, ...Array.from({ length: 40 }, (_, i) => `## Part ${i}\n\n${'word '.repeat(12_000)}\n\n`), '[far]: https://example.com/far\n'];
+    const dispose = render(() => <MdPreview source={source} path="/ws/big.md" onScroll={() => undefined} />, el);
+    expect(el.querySelector('a')!.getAttribute('href')).toBe('https://example.com/far');
+    expect(el.textContent!.length).toBeLessThan(1_000_000);
     dispose();
   });
 });

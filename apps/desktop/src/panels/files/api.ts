@@ -5,9 +5,10 @@
 // 알리기보다 먼저 닿아 '모르는 워크스페이스'로 거절되지 않게. 알리기에는 이 문서의 세대(`fs_generation`)를 싣는다 —
 // 다시 불러온 문서 앞의 문서가 늦게 보낸 알리기를 백엔드가 버린다.
 import { Channel } from '@tauri-apps/api/core';
-import { AppError, call } from '../../invoke';
+import { AppError, call, sendText } from '../../invoke';
 import { onHostReady, onlineHosts } from '../../core/devices';
 import { deviceOf, LOCAL, unwrapOut, wrapIn, type Device } from '../../core/ref';
+import { joined, sized, type Text } from '../../tabs/editor/text';
 
 export interface FsEntry {
   name: string;
@@ -17,15 +18,22 @@ export interface FsEntry {
   isSymlink: boolean;
 }
 
-export interface FsReadResult {
+interface Read<T> {
   /** 바이너리이거나 큰 파일 확인 기준(500MiB)을 넘으면(force 없이) null. */
-  content: string | null;
+  content: T | null;
   /** 내용이 같으면 같은 버전이다(자기 저장의 감시 메아리를 이것으로 거른다). */
   version: string;
   binary: boolean;
   tooLarge: boolean;
-  /** `tooLarge`이고 확인해도 열 수 없는 크기다. */
-  tooLargeToOpen?: boolean;
+  /** `known`으로 준 버전 그대로다(내용은 null이다). */
+  unchanged?: boolean;
+}
+
+export type FsReadResult = Read<string>;
+
+export interface FsText extends Read<Text> {
+  /** 이 기기의 남은 메모리로는 열 수 없다(내용은 null이다). */
+  noMemory?: boolean;
 }
 
 export interface FsFound {
@@ -109,12 +117,91 @@ export const fsWatchSet = async (workspacePath: string, roots: string[], itemPat
   call<void>('fs_watch_set', { generation: await docGeneration(deviceOf(workspacePath)), workspacePath, roots, itemPaths, layoutPath });
 
 export const fsList = (dir: string) => fsCall<FsEntry[]>('fs_list', { dir });
-/** `force`면 큰 파일 확인 기준을 넘어도 내용을 읽는다(사용자가 확인했다). */
-export const fsRead = (path: string, force = false) => fsCall<FsReadResult>('fs_read', { path, force });
+/**
+ * 파일의 글을 조각으로 읽는다. 큰 파일도 한 조각씩 받아 메모리를 두 벌 쓰지 않는다. `force`면 큰 파일 확인 기준을 넘어도 읽는다(사용자가
+ * 확인했다). `known`은 이미 아는 버전이고, 그대로면 내용 없이 `unchanged`다.
+ */
+export async function fsReadText(path: string, { force = false, known }: { force?: boolean; known?: string } = {}): Promise<FsText> {
+  type First = FsReadResult & { size: number; more?: number };
+  const { size, more, ...first } = await fsCall<First>('fs_read', { path, force, known });
+  if (more === undefined) return { ...first, content: first.content === null ? null : [first.content] };
+  const device = deviceOf(path);
+  // 글은 이 기기의 화면이 다 들고 있다. 메모리가 모자란 채 열면 웹 엔진이 화면을 죽인다.
+  if (!(await call<boolean>('fs_fits', { size }))) {
+    await call<void>('fs_pieces_drop', { id: more }, device);
+    return { ...first, content: null, noMemory: true };
+  }
+  const content = [first.content!];
+  for (;;) {
+    const piece = await call<{ content: string | null; version: string | null }>('fs_read_more', { id: more }, device);
+    if (piece.content === null) return { ...first, content: null, binary: true };
+    content.push(piece.content);
+    if (piece.version !== null) return { ...first, content, version: piece.version };
+  }
+}
+
+/** 작은 파일(설정 등)의 글. */
+export async function fsRead(path: string): Promise<FsReadResult> {
+  const r = await fsReadText(path);
+  return { ...r, content: r.content && joined(r.content) };
+}
+
+/** 이보다 긴 글은 조각으로 나눠 보낸다. */
+const WRITE_PIECE = 4 * 1024 * 1024;
+
 /**
  * `expectedVersion`이 디스크 버전과 다르면 `conflict`(`data.diskVersion`)로 거절하고 쓰지 않는다. null이면 파일이 없을 때만
- * 만든다(있으면 `conflict`). 같은 폴더의 임시 파일에 써서 바꿔 넣는다(링크는 대상에 쓰고, 하드 링크는 끊어진다).
+ * 만든다(있으면 `conflict`). 같은 폴더의 임시 파일에 써서 바꿔 넣는다(링크는 대상에 쓰고, 하드 링크는 끊어진다). 조각을 보내는 동안에는
+ * 원래 파일을 건드리지 않는다.
  */
+export async function fsWriteText(path: string, content: Iterable<string>, expectedVersion: string | null): Promise<{ version: string }> {
+  const pieces = sized(content, WRITE_PIECE);
+  const first = pieces.next().value ?? '';
+  const second = pieces.next();
+  if (second.done) return fsWrite(path, first, expectedVersion);
+  const device = deviceOf(path);
+  await settled(device);
+  const all = (function* () {
+    yield first;
+    yield second.value;
+    yield* pieces;
+  })();
+  const id = await sendPieces(all, device);
+  return fsCall('fs_write_end', { id, path, expectedVersion });
+}
+
+/** 글을 조각으로 보내 두고 번호를 받는다. 실패하면 보낸 것을 버린다. */
+async function sendPieces(pieces: Iterable<string>, device: Device, stopped: () => boolean = () => false): Promise<number> {
+  const id = await call<number>('fs_write_start', {}, device);
+  try {
+    for (const piece of pieces) {
+      if (stopped()) throw new Error('그만뒀다');
+      await sendText('fs_write_more', { id }, piece, device);
+    }
+    return id;
+  } catch (e) {
+    void call('fs_pieces_drop', { id }, device).catch(() => undefined);
+    throw e;
+  }
+}
+
+/**
+ * 두 글을 이 기기의 백엔드에서 줄로 견준다. 바뀐 자리(tabs/diff/rows.ts의 `parseChanges`)를 돌려준다. 그만뒀거나 메모리가 모자라면
+ * null이다.
+ */
+export async function fsCompare(a: Iterable<string>, b: Iterable<string>, stopped: () => boolean): Promise<string | null> {
+  const ids: number[] = [];
+  try {
+    for (const text of [a, b]) ids.push(await sendPieces(sized(text, WRITE_PIECE), LOCAL, stopped));
+    return (await call<{ changes: string | null }>('fs_compare', { old: ids[0], new: ids[1] })).changes;
+  } catch (e) {
+    for (const id of ids) void call('fs_pieces_drop', { id }).catch(() => undefined);
+    if (stopped()) return null;
+    throw e;
+  }
+}
+
+/** 글자 하나를 쓴다. 규칙은 `fsWriteText`와 같다. */
 export const fsWrite = (path: string, content: string, expectedVersion: string | null) =>
   fsCall<{ version: string }>('fs_write', { path, content, expectedVersion });
 /** 이미 있으면 `invalid`(`data.reason: 'exists'`). */

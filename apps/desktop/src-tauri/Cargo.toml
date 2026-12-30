@@ -37,6 +37,9 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 zeromq = { version = "0.7.0", default-features = false, features = ["tokio-runtime", "tcp-transport"] }
 tauri-plugin-updater = "2"
+imara-diff = "0.2.0"
+memmap2 = "0.9.12"
+memchr = "2.8.4"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

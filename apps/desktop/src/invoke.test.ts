@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { AppError, toAppError, unpackTexts } from './invoke';
+import { describe, expect, it, vi } from 'vitest';
+import { AppError, sendText, toAppError, unpackTexts } from './invoke';
+
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
 describe('toAppError', () => {
   // 잡는 결함: 백엔드 오류의 종류(kind)가 사라져 화면이 '도구 없음'·'충돌' 같은 분기를 못 한다.
@@ -31,5 +34,16 @@ describe('unpackTexts', () => {
     const head = new TextEncoder().encode('{"value":{"root":"/r","old":null,"new":null},"texts":[["old",9],["new",2]]}');
     const bytes = new Uint8Array([head.length, 0, 0, 0, ...head, 0xef, 0xbb, 0xbf, 0xea, 0xb0, 0x80, 0x22, 0x5c, 0x0a, 0x78, 0x0a]);
     expect(unpackTexts(bytes.buffer)).toEqual({ root: '/r', old: '\ufeff가"\\\n', new: 'x\n' });
+  });
+});
+
+describe('sendText', () => {
+  // 잡는 결함: 한글이 든 인자를 머리에 그대로 실어 보내기가 실패한다(머리에는 ASCII만 실을 수 있다). 형식은 백엔드의
+  // `read_params`(service/mod.rs)와 같아야 한다.
+  it('sends the text as bytes and the other arguments as an ASCII header', async () => {
+    await sendText('fs_write_more', { id: 7 }, '가', '맥');
+    const [command, bytes, { headers }] = invoke.mock.calls[0];
+    expect([command, [...bytes]]).toEqual(['fs_write_more', [0xea, 0xb0, 0x80]]);
+    expect(headers['ergane-args']).toBe('{"id":7,"device":"\\ub9e5"}');
   });
 });

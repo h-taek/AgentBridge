@@ -6,40 +6,101 @@
 //! - 응답의 `root`는 저장소 맨 위 절대 경로(`rev-parse --show-toplevel`)다.
 //! - 서브모듈(gitlink)은 `git diff`처럼 `Subproject commit <해시>` 한 줄이고, 작업 트리 쪽이 더러우면 `-dirty`가 붙는다.
 //! - 작업 파일은 실제 경로(중간 링크 포함)가 저장소 안일 때만 읽는다. 파일 자체가 링크면 가리키는 글이 내용이다.
-//! - 이진(앞 8000바이트에 NUL)이면 `binary: true`, 한쪽이 큰 파일 확인 기준(500MiB)을 넘으면 `tooLarge: true`(`force`면 크기를
-//!   보지 않는다)이고 둘 다 `old`·`new`는 `null`이다. 확인해도 싣지 않는 크기(`MAX_TEXT_BYTES`)는 파일 읽기와 같다.
+//! - 이진(앞 8000바이트에 NUL)이면 `binary`, 한쪽이 큰 파일 확인 기준(500MiB)을 넘으면 `too_large`다(`force`면 크기를 보지 않는다).
+//!   그 밖에는 크기로 거절하지 않는다. 큰 내용은 메모리가 아니라 임시 파일에 꺼내고 줄 비교는 `compare`가 한다.
 
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
-use serde::Serialize;
-
+use crate::compare::{Content, IN_MEMORY, Versions, is_binary};
 use crate::error::{AppError, AppResult, OUTSIDE_ROOT};
-use crate::fs::MAX_TEXT_BYTES;
+use crate::fs::MAX_READ_BYTES as MAX_BYTES;
 
 use super::history;
 use super::repo::Repo;
 use super::run;
 
-/// 큰 파일 확인 기준(spec/02 6.3절). 넘으면 사용자가 확인할 때까지 내용을 싣지 않는다.
-pub const MAX_BYTES: u64 = 500 * 1024 * 1024;
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Versions {
-    /// 저장소 맨 위 폴더(절대 경로). diff 메모가 워크스페이스 기준 경로를 셈할 때 쓴다.
-    pub root: String,
-    pub old: Option<String>,
-    pub new: Option<String>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub binary: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub too_large: bool,
-}
-
+/// 한쪽이 있는 곳. 내용은 아직 읽지 않았다.
 enum Side {
     Missing,
-    Big,
-    Data(Vec<u8>),
+    /// 서브모듈 줄 · 링크가 가리키는 글.
+    Text(Vec<u8>),
+    /// git 객체.
+    Blob {
+        sha: String,
+        size: u64,
+    },
+    /// 작업 트리의 파일.
+    File {
+        path: PathBuf,
+        meta: std::fs::Metadata,
+    },
+}
+
+impl Side {
+    fn size(&self) -> u64 {
+        match self {
+            Side::Missing => 0,
+            Side::Text(b) => b.len() as u64,
+            Side::Blob { size, .. } => *size,
+            Side::File { meta, .. } => meta.len(),
+        }
+    }
+
+    /// 같으면 내용도 같은 글.
+    fn stamp(&self) -> String {
+        use std::os::unix::fs::MetadataExt;
+        match self {
+            Side::Missing => "-".into(),
+            Side::Text(b) => String::from_utf8_lossy(b).into_owned(),
+            Side::Blob { sha, .. } => sha.clone(),
+            Side::File { meta: m, .. } => format!(
+                "{:x}.{:x}.{:x}.{:x}.{:x}",
+                m.ino(),
+                m.len(),
+                m.mtime(),
+                m.mtime_nsec(),
+                m.ctime_nsec()
+            ),
+        }
+    }
+
+    /// 이진 파일인지 볼 앞부분. 큰 객체도 앞만 읽고 그만둔다.
+    async fn head(&self, repo: &Repo) -> AppResult<Vec<u8>> {
+        Ok(match self {
+            Side::Missing => Vec::new(),
+            Side::Text(b) => b.clone(),
+            Side::Blob { sha, .. } => run::blob_head(&repo.top, sha, 8000).await?,
+            Side::File { path, .. } => {
+                use std::io::Read;
+                let mut head = Vec::new();
+                std::fs::File::open(path)?
+                    .take(8000)
+                    .read_to_end(&mut head)?;
+                head
+            }
+        })
+    }
+
+    async fn content(self, repo: &Repo) -> AppResult<Option<Content>> {
+        Ok(Some(match self {
+            Side::Missing => return Ok(None),
+            Side::Text(b) => Content::Memory(b),
+            Side::Blob { sha, size } if size <= IN_MEMORY => {
+                let args = ["cat-file", "blob", &sha];
+                Content::Memory(run::run_ok(&repo.top, &args).await?.stdout)
+            }
+            Side::Blob { sha, size } => {
+                let (path, file) = Content::temp()?;
+                let done = run::blob_to(&repo.top, &sha, file, size).await;
+                Content::spooled(&path, done)?
+            }
+            Side::File { path, meta } => {
+                tauri::async_runtime::spawn_blocking(move || Content::of_file(&path, meta.len()))
+                    .await
+                    .map_err(|e| AppError::external(crate::error::IO, e.to_string()))??
+            }
+        }))
+    }
 }
 
 fn check_path(path: &str) -> AppResult<()> {
@@ -54,7 +115,7 @@ fn check_path(path: &str) -> AppResult<()> {
 
 /// 서브모듈(gitlink)의 한 줄 내용. `git diff`가 보이는 것과 같다.
 fn subproject(sha: &str, dirty: bool) -> Side {
-    Side::Data(
+    Side::Text(
         format!(
             "Subproject commit {sha}{}\n",
             if dirty { "-dirty" } else { "" }
@@ -109,7 +170,7 @@ async fn entry(repo: &Repo, rev: Option<&str>, path: &str) -> AppResult<Option<E
 }
 
 /// git 객체 한쪽을 읽는다: 인덱스(`rev` 없음)나 `rev` 트리의 `path`. 없으면 `Missing`, 서브모듈이면 `Subproject commit` 줄.
-async fn blob(repo: &Repo, rev: Option<&str>, path: &str, limit: u64) -> AppResult<Side> {
+async fn blob(repo: &Repo, rev: Option<&str>, path: &str) -> AppResult<Side> {
     let Some(e) = entry(repo, rev, path).await? else {
         return Ok(Side::Missing);
     };
@@ -122,20 +183,15 @@ async fn blob(repo: &Repo, rev: Option<&str>, path: &str, limit: u64) -> AppResu
     if !size.success() {
         return Ok(Side::Missing);
     }
-    if size.text().trim().parse::<u64>().unwrap_or(0) > limit {
-        return Ok(Side::Big);
-    }
-    let out = run::run(&repo.top, &["cat-file", "blob", &e.sha]).await?;
-    Ok(if out.success() {
-        Side::Data(out.stdout)
-    } else {
-        Side::Missing
+    Ok(Side::Blob {
+        size: size.text().trim().parse().unwrap_or(0),
+        sha: e.sha,
     })
 }
 
 /// 작업 트리의 파일 하나를 읽는다. 링크는 가리키는 글을 내용으로 본다(git이 그렇게 저장한다). 경로의 중간 폴더가 링크라
 /// 실제 위치가 저장소 밖이면 `outside-root`다. 서브모듈 폴더는 `Subproject commit` 줄(고친 것이 있으면 `-dirty`)이다.
-async fn work_file(repo: &Repo, path: &str, limit: u64) -> AppResult<Side> {
+async fn work_file(repo: &Repo, path: &str) -> AppResult<Side> {
     let full = repo.top.join(path);
     let (Some(parent), Some(name)) = (full.parent(), full.file_name()) else {
         return Ok(Side::Missing);
@@ -156,7 +212,7 @@ async fn work_file(repo: &Repo, path: &str, limit: u64) -> AppResult<Side> {
     };
     if meta.file_type().is_symlink() {
         let target = std::fs::read_link(&real)?;
-        return Ok(Side::Data(
+        return Ok(Side::Text(
             target.to_string_lossy().into_owned().into_bytes(),
         ));
     }
@@ -180,10 +236,7 @@ async fn work_file(repo: &Repo, path: &str, limit: u64) -> AppResult<Side> {
     if !meta.is_file() {
         return Ok(Side::Missing);
     }
-    if meta.len() > limit {
-        return Ok(Side::Big);
-    }
-    Ok(Side::Data(std::fs::read(&real)?))
+    Ok(Side::File { path: real, meta })
 }
 
 /// 이름 바뀜을 찾는다: `diff-tree`·`diff --cached`의 이름 바뀜 목록에서 새 경로가 `path`인 항목의 옛 경로.
@@ -204,14 +257,11 @@ pub async fn file_versions(
     source: &str,
     sha: Option<&str>,
     force: bool,
+    known: Option<&str>,
 ) -> AppResult<Versions> {
     check_path(path)?;
-    let limit = if force { MAX_TEXT_BYTES } else { MAX_BYTES };
     let (old, new) = match source {
-        "worktree" => (
-            blob(repo, None, path, limit).await?,
-            work_file(repo, path, limit).await?,
-        ),
+        "worktree" => (blob(repo, None, path).await?, work_file(repo, path).await?),
         "staged" => {
             let old_path = renamed_from(
                 repo,
@@ -222,8 +272,8 @@ pub async fn file_versions(
             .unwrap_or_else(|| path.to_string());
             check_path(&old_path)?;
             (
-                blob(repo, Some("HEAD"), &old_path, limit).await?,
-                blob(repo, None, path, limit).await?,
+                blob(repo, Some("HEAD"), &old_path).await?,
+                blob(repo, None, path).await?,
             )
         }
         "commit" => {
@@ -250,10 +300,10 @@ pub async fn file_versions(
                     .await?
                     .unwrap_or_else(|| path.to_string());
                     check_path(&old_path)?;
-                    blob(repo, Some(&p), &old_path, limit).await?
+                    blob(repo, Some(&p), &old_path).await?
                 }
             };
-            (old, blob(repo, Some(sha), path, limit).await?)
+            (old, blob(repo, Some(sha), path).await?)
         }
         _ => {
             return Err(AppError::invalid(
@@ -261,32 +311,20 @@ pub async fn file_versions(
             ));
         }
     };
-    let mut v = finish(old, new);
-    v.root = repo.top.to_string_lossy().into_owned();
-    Ok(v)
-}
-
-fn finish(old: Side, new: Side) -> Versions {
-    if matches!(old, Side::Big) || matches!(new, Side::Big) {
-        return Versions {
-            too_large: true,
-            ..Versions::default()
-        };
-    }
-    let binary = |s: &Side| matches!(s, Side::Data(b) if b.iter().take(8000).any(|x| *x == 0));
-    if binary(&old) || binary(&new) {
-        return Versions {
-            binary: true,
-            ..Versions::default()
-        };
-    }
-    let text = |s: Side| match s {
-        Side::Data(b) => Some(String::from_utf8_lossy(&b).into_owned()),
-        _ => None,
-    };
-    Versions {
-        old: text(old),
-        new: text(new),
+    let mut v = Versions {
+        root: repo.top.to_string_lossy().into_owned(),
+        stamp: format!("{}|{}", old.stamp(), new.stamp()),
         ..Versions::default()
+    };
+    if known == Some(v.stamp.as_str()) {
+        v.unchanged = true;
+    } else if is_binary(&old.head(repo).await?) || is_binary(&new.head(repo).await?) {
+        v.binary = true;
+    } else if old.size().max(new.size()) > MAX_BYTES && !force {
+        v.too_large = true;
+    } else {
+        v.old = old.content(repo).await?;
+        v.new = new.content(repo).await?;
     }
+    Ok(v)
 }

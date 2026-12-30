@@ -50,6 +50,12 @@ impl Client {
 /// 명령 인자(camelCase 이름의 JSON 객체). 없는 칸은 `null`로 읽는다.
 pub struct Args(Value);
 
+impl From<Value> for Args {
+    fn from(v: Value) -> Self {
+        Args(v)
+    }
+}
+
 impl Args {
     pub fn get<T: DeserializeOwned>(&self, name: &str) -> AppResult<T> {
         let v = self.0.get(name).cloned().unwrap_or(Value::Null);
@@ -75,7 +81,11 @@ pub fn handles(command: &str) -> bool {
 
 /// 다른 기기의 앱이 부를 수 있는 명령인가. 이 기기의 화면에만 뜻이 있는 것은 뺀다.
 pub fn exposed(command: &str) -> bool {
-    handles(command) && !matches!(command, "fs_reveal" | "fs_system_mono_font")
+    handles(command)
+        && !matches!(
+            command,
+            "fs_reveal" | "fs_system_mono_font" | "fs_fits" | "fs_compare"
+        )
 }
 
 /// 채널을 받는 명령의 채널 인자 이름.
@@ -98,19 +108,41 @@ pub async fn run(
     match command.split('_').next() {
         Some("fs") => fs::run(&client.fs, command, a, sink).await,
         Some("git") => git::run(&client.git, command, a, sink).await,
-        Some("github") => github::run(command, a).await,
+        Some("github") => github::run(&client.git, command, a).await,
         Some("kernel") => kernel::run(&client.kernels, command, a, sink).await,
         Some("mobile") => mobile::run(&client.mobile, command, a, sink).await,
         _ => Err(unknown(command)),
     }
 }
 
+/// 몸이 글의 바이트일 때 나머지 인자를 싣는 머리(ASCII로만 적은 JSON). 글은 `content` 인자가 된다.
+const ARGS_HEADER: &str = "ergane-args";
+
+/// 명령의 인자. 큰 글은 JSON 글자로 싣지 않고 몸에 바이트로 싣는다(보내는 쪽은 `src/invoke.ts`의 `sendText`) — 웹 엔진이 JSON 글자로
+/// 바꾸는 데 글 크기의 몇 배 메모리를 쓴다.
+fn read_params(body: &InvokeBody, headers: &tauri::http::HeaderMap) -> Value {
+    let args = headers
+        .get(ARGS_HEADER)
+        .and_then(|h| serde_json::from_slice::<Value>(h.as_bytes()).ok());
+    let text = match (body, &args) {
+        (InvokeBody::Raw(bytes), Some(_)) => bytes.clone(),
+        // 앱 프로토콜이 막혀 Tauri가 다른 길로 보내면 바이트가 숫자 배열로 온다.
+        (InvokeBody::Json(v @ Value::Array(_)), Some(_)) => {
+            serde_json::from_value(v.clone()).unwrap_or_default()
+        }
+        (InvokeBody::Json(v), _) => return v.clone(),
+        (InvokeBody::Raw(_), None) => return Value::Null,
+    };
+    let mut args = args.unwrap_or_default();
+    if let (Some(args), Ok(text)) = (args.as_object_mut(), String::from_utf8(text)) {
+        args.insert("content".into(), Value::String(text));
+    }
+    args
+}
+
 /// 이 창이 부른 명령을 푼다: 채널 인자는 웹뷰 채널로 바꾸고 나머지는 JSON 그대로 둔다.
 pub fn take_params<R: Runtime>(invoke: &Invoke<R>) -> (Value, Option<Sink>) {
-    let mut params = match invoke.message.payload() {
-        InvokeBody::Json(v) => v.clone(),
-        InvokeBody::Raw(_) => Value::Null,
-    };
+    let mut params = read_params(invoke.message.payload(), invoke.message.headers());
     let sink = channel_arg(invoke.message.command())
         .and_then(|k| params.as_object_mut()?.remove(k))
         .and_then(|v| JavaScriptChannelId::from_str(v.as_str()?).ok())
@@ -134,8 +166,8 @@ const BIG_ANSWER: usize = 32 * 1024 * 1024;
 /// 파일 내용(글)을 통째로 싣는 답의 칸.
 fn text_fields(command: &str) -> &'static [&'static str] {
     match command {
-        "fs_read" => &["content"],
-        "git_file_versions" | "github_pr_file_versions" => &["old", "new"],
+        "fs_read" | "fs_read_more" => &["content"],
+        "git_diff_open" | "github_pr_diff_open" | "fs_compare" => &["changes"],
         _ => &[],
     }
 }
@@ -254,8 +286,8 @@ mod tests {
     #[test]
     fn file_texts_follow_the_head_as_raw_bytes() {
         let answer = answer(
-            "git_file_versions",
-            json!({ "root": "/r", "old": "\u{feff}가\"\\\n", "new": null }),
+            "fs_read",
+            json!({ "version": "v", "content": "\u{feff}가\"\\\n" }),
         )
         .unwrap();
         let InvokeResponseBody::Raw(bytes) = answer else {
@@ -264,9 +296,21 @@ mod tests {
         let end = 4 + u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
         assert_eq!(
             serde_json::from_slice::<Value>(&bytes[4..end]).unwrap(),
-            json!({ "value": { "root": "/r", "old": null, "new": null }, "texts": [["old", 9]] })
+            json!({ "value": { "version": "v", "content": null }, "texts": [["content", 9]] })
         );
         assert_eq!(&bytes[end..], b"\xef\xbb\xbf\xea\xb0\x80\"\\\n");
+    }
+
+    // 잡는 결함: 바이트로 보낸 글이 다른 인자와 어긋나 저장이 실패하거나 글이 바뀐다. 형식은 화면의 `sendText`(src/invoke.ts)와 같아야 한다.
+    #[test]
+    fn a_text_sent_as_raw_bytes_becomes_the_content_argument() {
+        let mut headers = tauri::http::HeaderMap::new();
+        let args = r#"{"id":7,"device":"\ub9e5"}"#;
+        headers.insert(ARGS_HEADER, args.parse().unwrap());
+        let want = json!({ "id": 7, "device": "맥", "content": "가\n" });
+        let bytes = "가\n".as_bytes().to_vec();
+        assert_eq!(read_params(&InvokeBody::Raw(bytes.clone()), &headers), want);
+        assert_eq!(read_params(&InvokeBody::Json(json!(bytes)), &headers), want);
     }
 
     fn git(dir: &std::path::Path, args: &[&str]) {

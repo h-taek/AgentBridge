@@ -15,15 +15,11 @@
   "dependencies": {
     "@ergane/assets": "workspace:*",
     "@ergane/ui": "workspace:*",
-    "@codemirror/commands": "^6.11.2",
-    "@codemirror/language": "^6.13.1",
-    "@codemirror/language-data": "^6.5.2",
-    "@codemirror/merge": "^6.13.0",
-    "@codemirror/search": "^6.7.3",
-    "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.44.3",
-    "@lezer/highlight": "^1.2.5",
     "@lezer/javascript": "1.5.8",
+    "@shikijs/engine-javascript": "4.8.3",
+    "@shikijs/langs": "4.8.3",
+    "@shikijs/primitive": "4.8.3",
+    "@shikijs/themes": "4.8.3",
     "@tauri-apps/api": "~2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@xterm/addon-fit": "0.12.0-beta.336",
@@ -32,6 +28,7 @@
     "@xterm/xterm": "6.1.0-beta.340",
     "dompurify": "^3.5.1",
     "markdown-it": "^14.3.4",
+    "monaco-editor": "0.58.0",
     "solid-js": "~1.9.21"
   },
   "devDependencies": {
