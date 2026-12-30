@@ -299,9 +299,11 @@ export function MediaView(props: { path: string; kind: MediaKind; zoom?: ZoomCon
     if (c.changes.some((x) => affects(x.path, props.path))) setRound((n) => n + 1);
   });
   onCleanup(off);
+  // 탭이 옮겨지면 같은 경로가 다시 온다. 주소를 새로 만들면 처음부터 다시 불러온다.
+  const path = createMemo(() => props.path);
   const src = createMemo(() => {
     round();
-    return mediaSrc(props.path);
+    return mediaSrc(path());
   });
   const zoom = untrack(() => props.zoom) ?? createZoomControl();
   return (
