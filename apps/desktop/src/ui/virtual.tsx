@@ -79,6 +79,9 @@ const AROUND = 600;
 export interface VirtualHandle {
   /** `i`번째 항목이 맨 위에 오게 한다. */
   reveal(i: number): void;
+  /** 맨 위에 보이는 자리와, 그 자리를 옮기는 일(`layout`의 px). */
+  top(): number;
+  go(y: number): void;
 }
 
 /**
@@ -180,10 +183,25 @@ export function Virtual(props: {
         if (props.whole) host.querySelector(`[data-row="${i}"]`)?.scrollIntoView({ block: 'start' });
         else go(props.layout.topOf(i));
       },
+      top,
+      go,
     });
   });
   // 목록이 바뀌면 보던 자리를 새 길이 안으로 맞춘다.
-  createEffect(on(() => props.layout, () => !props.whole && go(top()), { defer: true }));
+  createEffect(
+    on(
+      () => props.layout,
+      () => {
+        if (props.whole) return;
+        go(top());
+        if (!props.measure) return;
+        // 새 목록은 높이를 어림값으로 시작한다. 이미 그린 항목은 크기가 그대로라 알림이 오지 않으므로 다시 재게 한다.
+        sizes.disconnect();
+        for (const el of rows.keys()) sizes.observe(el);
+      },
+      { defer: true },
+    ),
+  );
 
   return (
     <div ref={host} style={props.whole ? {} : { position: 'relative', height: `${scaled().height}px` }}>

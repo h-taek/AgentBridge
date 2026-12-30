@@ -91,6 +91,8 @@ export interface AppState {
    * folded: 세션 목록을 접어 둔 프로젝트(워크스페이스 경로).
    */
   left: { open: boolean; width: number; listOpen: boolean; recentOpen: boolean; folded: string[] };
+  /** 표로 여는 파일 가운데 마지막에 원문으로 본 파일의 경로. */
+  sourceFiles: string[];
   /** 워크스페이스 경로 → session.list 결과(메모리에만). */
   sessions: Record<string, SessionListItem[]>;
 }
@@ -126,6 +128,7 @@ export function initialState(): AppState {
     newSessionFolder: null,
     rightPanel: { open: true, side: 'files', width: RIGHT_WIDTH },
     left: { open: true, width: LEFT_WIDTH, listOpen: true, recentOpen: false, folded: [] },
+    sourceFiles: [],
     sessions: {},
   };
 }

@@ -1,0 +1,247 @@
+/* 표(목업 17 .dt · .side · .tree). 값은 목업 CSS를 옮겼다. 글자 크기와 줄 높이는 편집기 설정을 따른다. */
+.tb {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  font-family: var(--mono-font);
+  font-size: var(--editor-font-size);
+  line-height: calc(var(--tb-row) - 1px);
+}
+.tb-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+}
+.tb .tb-scroll:focus {
+  outline: none;
+}
+.tb-head,
+.tb-row {
+  display: flex;
+  height: var(--tb-row);
+}
+/* 스크롤하는 행 위에 겹쳐 남는다. 목록은 그 높이만큼 비우고 시작한다(Table.tsx의 layout). */
+.tb-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  margin-bottom: calc(-1 * var(--tb-row));
+  background: #1a1a1a;
+}
+.tb-row {
+  position: relative;
+}
+.tb-cell,
+.tb-num {
+  position: relative;
+  flex-shrink: 0;
+  height: var(--tb-row);
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tb-cell {
+  padding: 0 10px;
+}
+.tb-num {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: var(--tb-num);
+  padding: 0 18px 0 0;
+  border-right-color: #2a2a2a;
+  background: #121212;
+  color: var(--dim2);
+  text-align: right;
+  cursor: pointer;
+}
+.tb-head .tb-cell {
+  color: var(--ink);
+  font-weight: 600;
+}
+.tb-cell.num {
+  text-align: right;
+}
+.tb-row:hover .tb-cell {
+  background: #232323;
+}
+.tb-row.on .tb-cell,
+.tb-row.on .tb-num {
+  background: #2f2f2f;
+}
+.tb-row.on .tb-num {
+  color: var(--ink);
+}
+.tb-row:hover .tb-num {
+  background: #171717;
+}
+.tb-row .tb-cell.cell {
+  box-shadow: inset 0 0 0 1px var(--acc);
+}
+.tb-row.bad .tb-cell,
+.tb-row.bad .tb-num {
+  color: var(--wait);
+}
+/* 열 경계를 끄는 자리. */
+.tb-grip {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 7px;
+  height: 100%;
+  cursor: col-resize;
+}
+/* 고치는 칸. 줄을 바꾸면 아래 행 위로 늘어난다. */
+.tb-edit {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+  min-height: var(--tb-row);
+  margin: 0;
+  padding: 0 9px;
+  border: 0;
+  outline: 0;
+  border-radius: 0;
+  resize: none;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  white-space: pre;
+  background: #141414;
+  box-shadow: inset 0 0 0 1px #fff;
+  color: var(--ink);
+  font: inherit;
+}
+.tb .tb-edit:focus {
+  outline: none;
+}
+.tb-edit::-webkit-scrollbar {
+  display: none;
+}
+/* 긴 셀은 Monaco가 그린다. */
+.tb-edit.long {
+  padding: 1px;
+  overflow: hidden;
+}
+.tb-edit.long .monaco-editor .margin {
+  background: none;
+}
+.tb-edit.wrong {
+  box-shadow: inset 0 0 0 1px var(--wait);
+}
+.tb .n {
+  color: #b5cea8;
+}
+.tb .b {
+  color: #569cd6;
+}
+.tb .s {
+  color: #ce9178;
+}
+.tb .k {
+  color: #9cdcfe;
+}
+.tb .o {
+  color: var(--dim);
+}
+.tb .hit {
+  background: rgba(234, 92, 0, 0.33);
+}
+.tb .hit.now {
+  background: #9e6a03;
+}
+
+/* 행 상세 */
+.tb-side {
+  width: 380px;
+  max-width: 70%;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--line);
+}
+.tb-side-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--line);
+  font: 12px var(--font);
+  color: var(--dim);
+}
+.tb-side-head .sp {
+  flex: 1;
+}
+.tb-side-head .ib {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.tb-side-head .ib:hover {
+  background: var(--hover);
+}
+.tb-tree {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 0 12px;
+  line-height: calc(var(--tb-line) + 4px);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.tb-node {
+  display: flex;
+  min-height: calc(var(--tb-line) + 4px);
+  padding-left: calc(12px + var(--d) * 14px);
+  padding-right: 12px;
+}
+.tb-node:hover {
+  background: var(--hover);
+}
+/* 꺾쇠: 평소에는 자리도 없고, 마우스를 올린 줄에만 나와 글을 뒤로 민다(편집기의 JSON 접기와 같다). */
+.tb-fold {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 0;
+  height: calc(var(--tb-line) + 4px);
+  overflow: hidden;
+  color: var(--dim);
+  cursor: pointer;
+}
+.tb-node:hover .tb-fold {
+  width: 16px;
+}
+.tb-fold:hover {
+  color: var(--ink);
+}
+.tb-node .v {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tb-node .v.bad {
+  color: var(--wait);
+}
+.tb-node .k,
+.tb-node .place {
+  flex-shrink: 0;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tb-node .k::after {
+  content: ':';
+  margin-right: 7px;
+  color: var(--dim);
+}
+.tb-node .place {
+  margin-right: 2ch;
+}

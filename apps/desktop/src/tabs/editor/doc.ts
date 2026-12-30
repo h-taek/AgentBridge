@@ -20,6 +20,8 @@ export interface DocFs {
 export interface DocSurface {
   getText(): Text;
   setText(text: Text): void;
+  /** 화면이 늦춰 둔 수정(표의 아주 긴 셀)을 지금 글에 넣는다. */
+  settle?(): void;
 }
 
 /** 사용자가 고친 일. */
@@ -186,6 +188,7 @@ export class FileDoc {
 
   /** 닫기·끝내기 전: 걸린 저장을 바로 한다. 띠가 뜬 탭은 쓰지 않는다(닫기 확인이 '내 수정 버림'을 묻는다). */
   flush(): Promise<void> {
+    this.surface?.settle?.();
     const pending = this.timer !== undefined;
     this.cancelTimer();
     if (this.band() || (!pending && !this.dirty())) return this.queue;
@@ -385,6 +388,7 @@ export class FileDoc {
   }
 
   private async check(): Promise<void> {
+    this.surface?.settle?.();
     if (this.disposed) return;
     if (this.status().kind !== 'ready') return this.load();
     let r: FsText;

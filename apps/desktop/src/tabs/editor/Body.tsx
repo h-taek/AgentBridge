@@ -2,7 +2,7 @@
 // - 감시(onFsChanges): 이 파일이나 그 위 폴더의 변경이면 다시 확인한다. core 설정 파일은 workspacePath가 null로 오므로 경로로만 거른다.
 // - 탭 경로가 바뀌면(파일 패널의 이름 바꾸기 → renameFileTabs) 새 경로로 다시 붙는다.
 // - 닫힐 때(onCleanup)와 앱이 끝나기 전(beforeQuit) 걸린 저장을 바로 한다. 끝나기 전에는 입력을 잠근다.
-import { createEffect, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { homeOf } from '../../core/home';
 import { deviceOf, pathOf } from '../../core/ref';
 import { t } from '../../i18n';
@@ -12,7 +12,7 @@ import { rootsOf } from '../../panels/files/roots';
 import { beforeQuit } from '../../shell/quit';
 import { basename, findTab } from '../../state/actions';
 import type { Tab } from '../../state/model';
-import { state } from '../../state/store';
+import { setSourceView, state } from '../../state/store';
 import { Icon } from '../../ui/icons';
 import '../../ui/ui.css';
 import { MdPreview, isMarkdownFile } from './mdPreview';
@@ -22,6 +22,8 @@ import { ViewerSwitch } from '../browser/ViewerSwitch';
 import { docs, setDocs } from './docs';
 import { loadMonaco } from './monaco/load';
 import { wrapsLines } from './monaco/wrap';
+import { formatOf } from './table/scan';
+import type { Spot, TableHandle } from './table/Table';
 import type { Text } from './text';
 import { createZoomControl, MediaView, mediaKind, ZoomStatus } from './media';
 import { NotebookBody } from './notebook/Notebook';
@@ -91,8 +93,8 @@ export function EditorBody(props: BodyProps) {
   let external = false;
   let disposed = false;
   let locked = false;
-  // md 파일은 렌더한 미리보기가 기본이다. 머리 줄 단추로 원문 편집기로 바꾼다.
-  const [source, setSource] = createSignal(false);
+  // md 파일은 렌더한 미리보기가 기본이다. 머리 줄 단추로 원문 편집기로 바꾼다. CSV · JSONL 등은 표가 기본이고 마지막에 본 방식을 기억한다.
+  const [source, setSource] = createSignal(untrack(() => state.sourceFiles.includes(props.tab.data.path)));
   const previewOn = () => isMarkdownFile(props.tab.data.path) && !source();
   /** 미리보기가 그리는 글. 미리보기가 켜져 있는 동안 편집기 문서를 따라간다(바깥 변경으로 다시 읽은 것 포함). */
   const [mdText, setMdText] = createSignal<Text>([]);
@@ -104,6 +106,38 @@ export function EditorBody(props: BodyProps) {
     const on = () => setScrolled(editor.getScrollTop() > 0);
     editor.onDidScrollChange(on);
     on();
+  };
+  const format = createMemo(() => formatOf(props.tab.data.path));
+  const tableOn = () => format() !== null && !source();
+  /** 표가 보는 문서. 처음 표로 볼 때 만들고, 원문으로 바꿔 보는 동안에도 색인을 이어 간다. */
+  const [table, setTable] = createSignal<InstanceType<Setup['Source']> | null>(null);
+  const [ready, setReady] = createSignal(false);
+  let tableView: TableHandle | null = null;
+  /** 원문과 표를 오갈 때 이어서 볼 자리. */
+  let spot: Spot = { top: 1, at: null };
+  createEffect(() => {
+    const [f, old] = [format(), untrack(table)];
+    if (!ready()) return;
+    if (old && old.format !== f) {
+      setTable(null);
+      old.dispose();
+    }
+    if (tableOn() && !untrack(table)) setTable(new setup!.Source(model!, f!));
+  });
+  const switchTable = () => {
+    if (!view) return;
+    if (tableOn()) {
+      spot = tableView?.spot() ?? spot;
+      setSource(true);
+      if (spot.at) view.setPosition({ lineNumber: spot.at.line, column: spot.at.column });
+      setup!.showTop(view, spot.top);
+      view.focus();
+    } else {
+      const at = view.getPosition();
+      spot = { top: view.getVisibleRanges()[0]?.startLineNumber ?? 1, at: at && { line: at.lineNumber, column: at.column } };
+      setSource(false);
+    }
+    setSourceView(props.tab.data.path, source());
   };
   const showMd = (text: Text) => {
     if (untrack(previewOn)) setMdText(text);
@@ -128,8 +162,11 @@ export function EditorBody(props: BodyProps) {
   };
 
   const goToLine = (line: number | undefined) => {
-    if (view && line !== undefined) setup!.revealLine(view, line);
+    if (!view || line === undefined) return;
+    setup!.revealLine(view, line);
+    tableView?.goToLine(line);
   };
+  const focusBody = () => (compare?.diff.getModifiedEditor() ?? (tableOn() ? tableView : view))?.focus();
 
   const createView = async () => {
     setup = await loadMonaco();
@@ -152,6 +189,7 @@ export function EditorBody(props: BodyProps) {
     if (isMarkdownFile(doc.path)) showMd(doc.text);
     doc.attach({
       getText: () => s.textOf(model!),
+      settle: () => tableView?.settle(),
       setText: (text) => {
         external = true;
         try {
@@ -163,13 +201,18 @@ export function EditorBody(props: BodyProps) {
       },
     });
     applyLanguage(doc.path);
+    setReady(true);
     goToLine(untrack(() => props.tab.data.line));
-    if (untrack(() => props.focused)) view.focus();
+    if (untrack(() => props.focused)) focusBody();
   };
 
   const destroyView = () => {
     endCompare();
     doc.attach(null);
+    setReady(false);
+    const old = table();
+    setTable(null);
+    old?.dispose();
     view?.dispose();
     model?.dispose();
     view = null;
@@ -211,6 +254,8 @@ export function EditorBody(props: BodyProps) {
     if (comparing()) endCompare();
     else if (doc.theirs() === 'noMemory') void toast({ kind: 'warn', message: t('editor.noMemory') });
     else if (model) {
+      // 비교를 마치면 표가 보던 자리로 돌아온다.
+      spot = tableView?.spot() ?? spot;
       setComparing(true);
       beginCompare();
     }
@@ -252,7 +297,7 @@ export function EditorBody(props: BodyProps) {
     on(
       () => props.focused,
       (focused) => {
-        if (focused) (compare?.diff.getModifiedEditor() ?? view)?.focus();
+        if (focused) focusBody();
       },
       { defer: true },
     ),
@@ -274,6 +319,7 @@ export function EditorBody(props: BodyProps) {
   // 종료 확인을 통과한 순간 입력을 잠그고 그때 내용으로 마지막 저장을 한다(기다리는 동안의 입력이 빠지지 않게).
   const offQuit = beforeQuit(() => {
     locked = true;
+    setLockedView(true);
     if (view) setup!.lock(view);
     if (compare) setup!.lock(compare.diff.getModifiedEditor()); // 비교 화면의 오른쪽(내 것)도 잠근다 — 기다리는 동안 친 글이 어디에도 안 남는다.
     return doc.quitFlush();
@@ -288,6 +334,18 @@ export function EditorBody(props: BodyProps) {
     doc.dispose();
     setDocs(props.tab.id, undefined);
   });
+
+  const [lockedView, setLockedView] = createSignal(false);
+  const [tablePlace, setTablePlace] = createSignal<HTMLElement>();
+  /** 지금 보이는 표. */
+  const shownTable = () => (tableOn() && doc.status().kind === 'ready' && !comparing() ? table() : null);
+  const countText = () => {
+    const s = shownTable()!;
+    s.version();
+    const { columns, bad } = s.columns();
+    const text = t('editor.table.count', [s.count.toLocaleString(), columns.length.toLocaleString()]);
+    return bad ? `${text} · ${t('editor.table.bad', [bad.toLocaleString()])}` : text;
+  };
 
   /** 편집기를 만들지 못한 까닭. */
   const [broken, setBroken] = createSignal<string | null>(null);
@@ -305,6 +363,16 @@ export function EditorBody(props: BodyProps) {
           {shownPath()}
         </span>
         <span class="sp" />
+        <Show when={shownTable()}>
+          <span class="ed-count" data-probe="tab.editor.table.count">
+            {countText()}
+          </span>
+        </Show>
+        <Show when={format()}>
+          <span class="ib" role="button" title={source() ? t('editor.showTable') : t('editor.showRaw')} data-probe="tab.editor.tablemode" onClick={switchTable}>
+            <Icon name={source() ? 'table' : 'file'} size={15} />
+          </span>
+        </Show>
         <Show when={isMarkdownFile(props.tab.data.path)}>
           <span
             class="ib"
@@ -349,10 +417,36 @@ export function EditorBody(props: BodyProps) {
           </button>
         </div>
       </Show>
-      <div class="eb" ref={host} hidden={doc.status().kind !== 'ready' || comparing() || previewOn()} />
+      <div class="eb" ref={host} hidden={doc.status().kind !== 'ready' || comparing() || previewOn() || tableOn()} />
       <Show when={previewOn() && doc.status().kind === 'ready' && !comparing()}>
         <MdPreview source={mdText()} path={props.tab.data.path} ref={(el) => (previewEl = el)} onScroll={(top) => setScrolled(top > 0)} />
       </Show>
+      <div class="eb" ref={setTablePlace} hidden={!shownTable()}>
+        <Show when={shownTable()} keyed>
+          {(source) => (
+            <Show when={tablePlace()}>
+              {(place) => {
+                const View = setup!.TableView;
+                onCleanup(() => (tableView = null));
+                return (
+                  <View
+                    source={source}
+                    place={place()}
+                    start={spot}
+                    readOnly={lockedView()}
+                    onScrolled={setScrolled}
+                    onSave={() => void doc.saveNow()}
+                    ref={(h) => {
+                      tableView = h;
+                      if (untrack(() => props.focused)) queueMicrotask(() => h.focus());
+                    }}
+                  />
+                );
+              }}
+            </Show>
+          )}
+        </Show>
+      </div>
       <div class="eb compare" ref={compareHost} hidden={!comparing()} />
       <Show when={statusText()}>
         <div class="emsg">

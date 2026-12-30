@@ -314,3 +314,67 @@ describe('editor tab and the file watcher', () => {
     expect(files.get('/ws/a/m.txt')).toBe('top\r\na\r\nb\nc\r\nd\r\n');
   });
 });
+
+describe('table view', () => {
+  // 잡는 결함: 표에서 고친 글이 문서에 이어지지 않아 저장되지 않거나, 원문으로 바꾸면 고친 글이 사라지거나, 다시 열 때 마지막에 본 방식을 잊는다.
+  it('saves a cell typed in the table, shows it in the raw text and reopens the way it was viewed', async () => {
+    files.set('/ws/a/t.csv', 'k,v\r\none,"1, 2"\r\ntwo,2\r\n');
+    const tab = { id: 'e7', kind: 'editor' as const, title: 't.csv', data: { path: '/ws/a/t.csv' } };
+    const open = async () => {
+      const el = document.createElement('div');
+      document.body.append(el);
+      const dispose = render(() => <EditorBody tab={tab} visible={true} focused={false} />, el);
+      await settle();
+      return { el, dispose };
+    };
+    const first = await open();
+    const cell = [...first.el.querySelectorAll<HTMLElement>('.tb-row .tb-cell')].find((c) => c.textContent === '1, 2')!;
+    cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    cell.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, button: 0 }));
+    await settle();
+    const input = first.el.querySelector<HTMLTextAreaElement>('textarea.tb-edit')!;
+    input.value = '1, 3';
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
+    first.el.querySelector<HTMLElement>('[data-probe="tab.editor.tablemode"]')!.click();
+    await settle();
+    expect(textIn(first.el)).toBe('k,v\none,"1, 3"\ntwo,2\n');
+    first.dispose();
+    await settle();
+    expect(files.get('/ws/a/t.csv')).toBe('k,v\r\none,"1, 3"\r\ntwo,2\r\n');
+
+    const second = await open();
+    expect(second.el.querySelector('.tb')).toBeNull();
+    second.el.querySelector<HTMLElement>('[data-probe="tab.editor.tablemode"]')!.click();
+    await settle();
+    second.dispose();
+    const third = await open();
+    expect(third.el.querySelector('.tb')).not.toBeNull();
+    third.dispose();
+  });
+
+  // 잡는 결함: 아주 긴 셀은 친 글을 늦춰 넣는데, 넣기 전에 탭을 닫으면 마지막에 친 글이 저장되지 않는다.
+  it('saves the last words typed in a very long cell when the tab closes at once', async () => {
+    const long = '긴 글 '.repeat(20_000);
+    files.set('/ws/a/l.csv', `k,v\none,${long}\n`);
+    const tab = { id: 'e8', kind: 'editor' as const, title: 'l.csv', data: { path: '/ws/a/l.csv' } };
+    const el = document.createElement('div');
+    document.body.append(el);
+    const dispose = render(() => <EditorBody tab={tab} visible={true} focused={false} />, el);
+    await settle();
+    const cell = [...el.querySelectorAll<HTMLElement>('.tb-row .tb-cell')].find((c) => c.textContent!.startsWith('긴 글'))!;
+    cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    cell.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, button: 0 }));
+    await settle();
+    const box = monaco.editor.getEditors().find((e) => el.querySelector('.tb-edit')!.contains(e.getContainerDomNode()))!;
+    // 넣는 데 오래 걸린 것으로 보이게 한다.
+    let now = performance.now();
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 400));
+    typeOver(box, `가${long}`);
+    typeOver(box, `가나${long}`);
+    clock.mockRestore();
+    dispose();
+    await settle();
+    expect(files.get('/ws/a/l.csv')).toBe(`k,v\none,가나${long}\n`);
+  });
+});

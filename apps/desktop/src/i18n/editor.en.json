@@ -27,5 +27,12 @@
   "find.toggleReplace": "Toggle Replace",
   "find.replaceAll": "Replace All",
   "find.count": "{0} of {1}",
-  "find.none": "No results"
+  "find.none": "No results",
+  "showTable": "Show table",
+  "showRaw": "Show source",
+  "table.count": "Rows {0} · Columns {1}",
+  "table.bad": "Unreadable lines {0}",
+  "table.line": "Line {0}",
+  "table.previous": "Previous line",
+  "table.next": "Next line"
 }

@@ -931,7 +931,17 @@ export function renameFileTabs(s: AppState, from: string, to: string): AppState 
       });
     }
   }
+  if (s.sourceFiles.some((p) => moved(p) !== null)) {
+    n ??= draft(s);
+    n.sourceFiles = [...new Set(s.sourceFiles.map((p) => moved(p) ?? p))];
+  }
   return n ?? s;
+}
+
+/** 표로 여는 파일을 마지막에 원문으로 봤는지 기억한다(spec/02 6.3절). */
+export function setSourceView(s: AppState, path: string, on: boolean): AppState {
+  if (s.sourceFiles.includes(path) === on) return s;
+  return { ...s, sourceFiles: on ? [...s.sourceFiles, path] : s.sourceFiles.filter((p) => p !== path) };
 }
 
 export function openDiffTab(s: AppState, src: DiffSource, opts: { beside?: boolean } = {}): AppState {
@@ -1015,6 +1025,7 @@ export function serialize(s: AppState): Record<string, unknown> {
     splitSizes: s.splitSizes,
     rightPanel: s.rightPanel,
     left: s.left,
+    sourceFiles: s.sourceFiles,
     // 탭 화면을 보다가 끝냈는가. 다음에 열 때 그 탭 화면으로 연다(VS Code). 그 밖의 화면은 새 세션 화면으로 연다.
     onTabs: s.center === 'tabs',
   };
@@ -1114,6 +1125,7 @@ export function restore(json: unknown): AppState {
     if (typeof l.recentOpen === 'boolean') n.left.recentOpen = l.recentOpen;
     if (Array.isArray(l.folded)) n.left.folded = l.folded.filter((p): p is string => typeof p === 'string');
   }
+  if (Array.isArray(json.sourceFiles)) n.sourceFiles = json.sourceFiles.filter((p): p is string => typeof p === 'string');
   // 탭 화면에서 끝냈고 되살린 워크스페이스가 있으면 그 탭 화면, 아니면 새 세션 화면이다(spec/02 6.1절).
   n.center = json.onTabs === true && n.focusPath !== null ? 'tabs' : 'new-session';
   return n;

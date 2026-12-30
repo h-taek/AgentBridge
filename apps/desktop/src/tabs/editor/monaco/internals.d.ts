@@ -101,6 +101,30 @@ declare module 'monaco-editor/editor/common/model/editStack.js' {
 declare module 'monaco-editor/editor/common/model/textModelSearch.js' {
   /** 정규식이 줄바꿈에 걸칠 수 있는가. */
   export function isMultilineRegexSource(source: string): boolean;
+  /** 찾을 글을 정규식으로 바꾼다. 틀린 정규식이거나 빈 글이면 null이다. */
+  export class SearchParams {
+    constructor(search: string, isRegex: boolean, matchCase: boolean, wordSeparators: string | null);
+    parseSearchRequest(): { regex: RegExp; wordSeparators: object | null } | null;
+  }
+  /** 글 하나에서 차례로 찾는다. */
+  export class Searcher {
+    constructor(wordSeparators: object | null, regex: RegExp);
+    reset(at: number): void;
+    next(text: string): RegExpExecArray | null;
+  }
+}
+
+declare module 'monaco-editor/editor/common/core/wordHelper.js' {
+  export const USUAL_WORD_SEPARATORS: string;
+}
+
+declare module 'monaco-editor/editor/contrib/find/browser/replacePattern.js' {
+  /** 바꿀 글을 만드는 규칙(`$1` 같은 자리 포함). */
+  export class ReplacePattern {
+    static fromStaticValue(value: string): ReplacePattern;
+    buildReplaceString(matches: string[] | null, preserveCase: boolean): string;
+  }
+  export function parseReplaceString(replace: string): ReplacePattern;
 }
 
 declare module 'monaco-editor/editor/common/core/ranges/lineRange.js' {

@@ -28,9 +28,11 @@ import { compareLargeInBackend, handleLargeRanges, keepLargeChangesAsText, wrapL
 import './monaco.css';
 
 export { monaco };
-export { createFind, revealLine, type Find } from '../FindPanel';
+export { createFind, revealLine, showTop, type Find } from '../FindPanel';
 export { applyLanguage, foldsJson } from './languages';
 export { linesChanged } from './changes';
+export { Source } from '../table/source';
+export { TableView } from '../table/Table';
 export type Editor = monaco.editor.IStandaloneCodeEditor;
 export type Model = monaco.editor.ITextModel;
 
@@ -273,6 +275,16 @@ export function createCell(host: HTMLElement, model: Model): Editor {
     // 편집기를 걷은 자리가 높이를 그대로 차지하지 않게 한다.
     host.style.height = '';
   });
+  return editor;
+}
+
+/** 표의 긴 셀을 고치는 칸. 웹 엔진의 입력 칸은 아주 긴 글(2억 자)을 배치하다 화면째 죽는다. 크기는 `host`가 정한다. */
+export function createBox(host: HTMLElement, model: Model): Editor {
+  const scrollbar = { ...LOOK.scrollbar, horizontal: 'hidden' as const, verticalScrollbarSize: 6, verticalSliderSize: 4 };
+  const options = { ...LOOK, lineNumbers: 'off' as const, lineDecorationsWidth: 9, renderLineHighlight: 'none' as const, stopRenderingLineAfter: LINE_LIMIT, scrollbar };
+  const editor = monaco.editor.create(host, { ...options, ...typography(), theme: 'ergane', model, dimension: { width: host.clientWidth, height: host.clientHeight } });
+  const off = followSize(host, (size) => editor.layout(size));
+  editor.onDidDispose(off);
   return editor;
 }
 

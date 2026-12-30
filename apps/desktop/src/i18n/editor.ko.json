@@ -27,5 +27,12 @@
   "find.toggleReplace": "바꾸기 설정/해제",
   "find.replaceAll": "모두 바꾸기",
   "find.count": "{1}개 중 {0}",
-  "find.none": "결과 없음"
+  "find.none": "결과 없음",
+  "showTable": "표로 보기",
+  "showRaw": "원문 보기",
+  "table.count": "{0}행 · {1}열",
+  "table.bad": "읽을 수 없는 줄 {0}",
+  "table.line": "{0}번째 줄",
+  "table.previous": "앞 줄",
+  "table.next": "다음 줄"
 }

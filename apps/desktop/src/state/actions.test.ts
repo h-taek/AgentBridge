@@ -503,6 +503,7 @@ describe('serialize / restore', () => {
     s = A.openTab(s, '/ws/c', tab('only'));
     s = A.splitGroup(s, A.findTab(s, 'only')!.groupId, 'row', 'only');
     s = A.focusWorkspace(s, '/ws/a');
+    s = A.setSourceView(s, '/ws/a/rows.csv', true);
     // 탭 화면이 아닌 곳에서 끝내면 새 세션 화면으로 연다.
     s = A.openNewSession(s);
     expect(Object.keys(w.groups)).toHaveLength(2);
@@ -598,6 +599,13 @@ describe('file rename follows open editor tabs', () => {
     ]);
     s = A.renameFileTabs(s, '/ws/a/src/x.ts', '/ws/a/src/z.ts');
     expect(A.findWorkspace(s, '/ws/a')!.groups[A.findWorkspace(s, '/ws/a')!.focusGroupId].tabs[0].title).toBe('z.ts');
+  });
+
+  // 잡는 결함: 원문으로 보던 CSV의 이름이나 폴더 이름을 바꾸면 본 방식을 잊고 표로 열린다.
+  it('keeps the way a renamed file was last viewed', () => {
+    let s = A.setSourceView(initialState(), '/ws/a/lib/x.csv', true);
+    s = A.setSourceView(s, '/ws/a/lib2/y.csv', true);
+    expect(A.renameFileTabs(s, '/ws/a/lib', '/ws/a/src').sourceFiles).toEqual(['/ws/a/src/x.csv', '/ws/a/lib2/y.csv']);
   });
 });
 
