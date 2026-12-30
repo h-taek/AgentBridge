@@ -4,8 +4,9 @@
 // - 되살린 탭의 세션이 이미 돌고 있으면(창을 다시 불러왔다) 보이지 않아도 붙는다. 붙지 않으면 앞 문서의 연결이 떠날 때 core가 그 세션을 끝낸다.
 // - 앱이 끝나기 전에 뗀다(beforeQuit, spec/03 7.4절). 몸체가 사라질 때(탭 닫기) 뗀다.
 import { isSfMono, loadSfMono, monoFamily } from '../../ui/monoFont';
+import { onResize, useWindow } from '../../ui/windows';
 import { listen } from '@tauri-apps/api/event';
-import { createEffect, on as track, onCleanup, onMount, untrack } from 'solid-js';
+import { createEffect, on as track, onCleanup, onMount, untrack, createSignal } from 'solid-js';
 import { onAppSettings, readAppSettings } from '../../app_store/api';
 import { DEFAULT_APP_SETTINGS } from '../../app_store/files';
 import { insertion } from '@ergane/ui/mention';
@@ -78,6 +79,25 @@ export function SessionBody(props: {
     const id = ctl?.sessionId;
     return path && id ? state.sessions[path]?.find((i) => i.sessionId === id) : undefined;
   };
+
+  const win = useWindow();
+  /** 터미널을 다 만들었다. 이때부터 자리의 크기를 따라간다. */
+  const [built, setBuilt] = createSignal(false);
+  onResize(
+    () => (built() ? el : undefined),
+    () => relayout(),
+  );
+  // 다른 창으로 옮겨졌다. 세션과의 연결은 그대로 두고 그리기만 새 창에 다시 건다.
+  createEffect(
+    track(
+      win,
+      () => {
+        view?.moved();
+        relayout();
+      },
+      { defer: true },
+    ),
+  );
 
   /** 설정 읽기·xterm 로딩이 끝나기 전에 사용자가 이 탭을 골랐다. 초기화가 끝나면 한 번 보낸다. */
   let selectPending = false;
@@ -271,9 +291,7 @@ export function SessionBody(props: {
         relayout();
       });
       offs.push(() => void display.then((f) => f()).catch(() => undefined));
-      const ro = new ResizeObserver(() => relayout());
-      ro.observe(el);
-      offs.push(() => ro.disconnect());
+      setBuilt(true);
       if ((c.sessionId && attachNow.delete(c.sessionId)) || pinned() || running()) c.start();
       relayout();
       if (props.focused) view.focus();

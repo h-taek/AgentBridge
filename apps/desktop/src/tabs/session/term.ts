@@ -58,6 +58,8 @@ export interface TermView extends Screen {
   setWebgl(on: boolean): void;
   /** 가려졌다. 다시 볼 때 빨리 그리게 WebGL을 남겨 두되, 가려진 터미널이 많으면 오래된 것부터 뗀다(webglPool.ts). */
   parkWebgl(): void;
+  /** 자리(el)가 다른 창으로 옮겨졌다. */
+  moved(): void;
   focus(): void;
   /** 터미널의 내용 전체를 고른다. */
   selectAll(): void;
@@ -147,6 +149,8 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
     allowProposedApi: true,
     drawBoldTextInBrightColors: true,
     scrollbar: { showScrollbar: false },
+    // 새 창에서 처음 만들어도 요소는 메인 문서의 것이다. 새 창의 문서가 만든 요소는 메인 창으로 옮기면 `instanceof`로 알아보지 못한다.
+    documentOverride: document,
   });
   const unicode11 = new Unicode11Addon();
   term.loadAddon(unicode11);
@@ -348,6 +352,10 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
           // 반쯤 붙은 애드온의 해제 실패는 무시한다.
         }
       }
+    },
+    moved() {
+      // xterm이 새 창의 타이머 · 화면 갱신 · 보임 감시로 바꿔 건다. 내용과 WebGL은 그대로다(새로 만들면 글자 굵기가 달라진다).
+      term.open(el);
     },
     focus() {
       term.focus();
