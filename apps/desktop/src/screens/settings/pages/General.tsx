@@ -31,7 +31,7 @@ export function General() {
   const checkNow = async () => {
     setChecking(true);
     try {
-      // 새 버전을 설치했으면 재시작 토스트가 따로 뜬다(shell/updater.ts).
+      // 새 버전을 내려받았으면 재시작 토스트가 따로 뜬다(shell/updater.ts).
       if (!(await checkUpdate())) void toast({ kind: 'info', message: t('settings.update.latest') });
     } catch (e) {
       void toast({ kind: 'error', message: t('settings.update.failed', { error: messageOf(e) }) });

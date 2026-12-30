@@ -184,6 +184,11 @@ impl LinkHost for RealHost {
     }
 }
 
+/// 이 앱이 붙는 core의 저장 루트. 연결을 만들기 전에도 안다.
+pub fn root_of<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    locate(app).ok().map(|loc| loc.root)
+}
+
 fn locate<R: Runtime>(app: &AppHandle<R>) -> AppResult<Location> {
     let no_home = || AppError::new(crate::error::IO, "HOME 폴더를 알 수 없다");
     if cfg!(debug_assertions) {

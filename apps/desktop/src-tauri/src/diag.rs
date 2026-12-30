@@ -88,16 +88,24 @@ fn logs_dir(link: &CoreLink) -> PathBuf {
     link.root().join("logs")
 }
 
-/// 저장 루트를 아는 core 연결이 선 뒤에 로그 파일을 연다. 못 열면 표준 오류에만 남는다.
-pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
-    let path = logs_dir(&app.state::<CoreLink>()).join("desktop.log");
-    match RotatingLog::open(path, MAX_LOG_BYTES) {
+/// core 저장 루트 아래의 로그 파일을 연다(한 번). 못 열면 표준 오류에만 남는다. core 연결보다 먼저 남길 것(켤 때 업데이트 바꾸기)이
+/// 있으면 이것을 먼저 부른다.
+pub fn open_log(root: &Path) {
+    if LOG.get().is_some() {
+        return;
+    }
+    match RotatingLog::open(root.join("logs").join("desktop.log"), MAX_LOG_BYTES) {
         Ok(log) => {
             let _ = LOG.set(Mutex::new(log));
-            tracing::info!("앱 {} ({})을 켰다", app.package_info().version, commit());
         }
         Err(e) => tracing::warn!("로그 파일을 열지 못했다: {e}"),
     }
+}
+
+/// 저장 루트를 아는 core 연결이 선 뒤에 로그 파일을 열고 켠 것을 적는다.
+pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
+    open_log(app.state::<CoreLink>().root());
+    tracing::info!("앱 {} ({})을 켰다", app.package_info().version, commit());
     Ok(())
 }
 

@@ -261,6 +261,8 @@ pub fn run() {
         .on_web_content_process_terminate(recover::on_web_content_process_terminate)
         .on_menu_event(quit::on_menu_event)
         .setup(|app| {
+            // 받아 둔 업데이트는 core에 붙기 · 창 띄우기 · 창 상태 쓰기보다 먼저 바꿔 넣는다.
+            updater::apply_on_launch(app.handle());
             setup_app(app.handle(), create_main_window)?;
             // 편집 메뉴(⌘C·⌘V·⌘X·⌘A·⌘Z)가 있어야 WKWebView가 그 단축키를 처리한다. 기본 메뉴에서 Quit만 확인 흐름으로 바꾼다.
             app.set_menu(quit::app_menu(app.handle())?)?;

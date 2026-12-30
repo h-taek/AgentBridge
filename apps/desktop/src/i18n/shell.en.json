@@ -77,7 +77,7 @@
   "conn.replace": "Switch to new version",
   "conn.oldWindows": "AgentBridge is still running. Update or uninstall the AgentBridge extension, then reload every open IDE window. Your data will be moved automatically.",
   "conn.updateNeeded": "A newer version of Ergane core is running. Update this app.",
-  "updater.ready": "Version {0} is installed. Restart to apply it.",
+  "updater.ready": "Restart to update to {0}.",
   "updater.restart": "Restart",
   "conn.failed": "Couldn’t connect to Ergane core: {0}",
   "conn.retry": "Retry",
