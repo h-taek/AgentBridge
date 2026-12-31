@@ -64,7 +64,8 @@ pub fn move_root(home: &HomeEnv) -> Result<MoveOutcome, CoreError> {
 }
 
 /// 옮긴 뒤 남은 단계. `core.lock`을 쥔 채 부른다. 표시가 없으면 아무것도 하지 않는다.
-/// 워크스페이스 하나나 설정 파일 하나의 실패는 `logs/core.log`에 남기고 이어 간다.
+/// 워크스페이스 하나나 설정 파일 하나의 실패는 `logs/core.log`에 남기고 이어 간다. 실패가 있으면 표시를 남겨 다음
+/// `self-install`이 다시 한다.
 pub fn finish_move(home: &HomeEnv) -> Result<(), CoreError> {
     let root = home.installed_root();
     let mark = root.join(MARK);
@@ -80,11 +81,11 @@ pub fn finish_move(home: &HomeEnv) -> Result<(), CoreError> {
             failures.push(format!("{}의 worktree: {e}", ws.display()));
         }
     }
-    if let Err(e) = crate::install::uninstall(home) {
-        failures.push(format!("하니스 전역 설정: {e}"));
+    failures.extend(crate::install::remove_old_names(home));
+    if failures.is_empty() {
+        std::fs::remove_file(&mark)?;
     }
     log_failures(&root, &failures);
-    std::fs::remove_file(&mark)?;
     Ok(())
 }
 

@@ -169,26 +169,40 @@ fn read_or_backup_json_object(
     }
 }
 
+/// 우리 항목 가운데 걷을 것.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Which {
+    /// 지금 이름과 옛 이름 모두.
+    All,
+    /// 옛 이름(AgentBridge)만.
+    Old,
+}
+
 // ─── claude ───
 
 /// claude 훅 항목의 커맨드가 우리 것(`ergane hook` 또는 옛 이름의 훅)인가.
 pub fn is_our_claude_hook_command(cmd: &str) -> bool {
-    cmd.contains("ergane hook")
-        || cmd.contains("ergane' hook")
-        || names::HOOK_COMMAND_PARTS.iter().any(|p| cmd.contains(p))
+    cmd.contains("ergane hook") || cmd.contains("ergane' hook") || is_old_claude_hook_command(cmd)
 }
 
-fn is_our_claude_hook_entry(hook: &Value) -> bool {
+fn is_old_claude_hook_command(cmd: &str) -> bool {
+    names::HOOK_COMMAND_PARTS.iter().any(|p| cmd.contains(p))
+}
+
+fn is_our_claude_hook_entry(hook: &Value, which: Which) -> bool {
     hook.as_object()
         .and_then(|ho| ho.get("command"))
         .and_then(Value::as_str)
-        .is_some_and(is_our_claude_hook_command)
+        .is_some_and(|cmd| match which {
+            Which::All => is_our_claude_hook_command(cmd),
+            Which::Old => is_old_claude_hook_command(cmd),
+        })
 }
 
 /// 매처 항목에서 우리 훅만 걸러 낸다. 남은 훅과 매처 속성(`matcher` 등)은 그대로 둔다.
 /// 우리 훅이 없으면 항목을 그대로 돌려주고, 우리 훅만 있었으면 `None`(항목 삭제)을 돌려준다.
 /// 둘째 값은 항목이 바뀌었는지다.
-fn strip_our_claude_hooks_from_matcher(entry: &Value) -> (Option<Value>, bool) {
+fn strip_our_claude_hooks_from_matcher(entry: &Value, which: Which) -> (Option<Value>, bool) {
     let Some(hooks) = entry
         .as_object()
         .and_then(|o| o.get("hooks"))
@@ -198,7 +212,7 @@ fn strip_our_claude_hooks_from_matcher(entry: &Value) -> (Option<Value>, bool) {
     };
     let kept: Vec<Value> = hooks
         .iter()
-        .filter(|h| !is_our_claude_hook_entry(h))
+        .filter(|h| !is_our_claude_hook_entry(h, which))
         .cloned()
         .collect();
     if kept.len() == hooks.len() {
@@ -214,18 +228,21 @@ fn strip_our_claude_hooks_from_matcher(entry: &Value) -> (Option<Value>, bool) {
     (Some(next), true)
 }
 
+/// 허용 규칙 `Bash(<명령> *)`의 명령(닫는 따옴표를 뗀 것).
+fn allow_rule_command(entry: &str) -> Option<&str> {
+    let inner = entry.strip_prefix("Bash(")?.strip_suffix(" *)")?;
+    Some(inner.strip_suffix('\'').unwrap_or(inner))
+}
+
 fn is_our_claude_allow_rule(entry: &str, current_rule: &str) -> bool {
-    if entry == current_rule {
-        return true;
-    }
-    let Some(inner) = entry
-        .strip_prefix("Bash(")
-        .and_then(|r| r.strip_suffix(" *)"))
-    else {
-        return false;
-    };
-    let path = inner.strip_suffix('\'').unwrap_or(inner);
-    path.ends_with("/ergane/bin/ergane") || names::CLI_PATH_ENDS.iter().any(|e| path.ends_with(e))
+    entry == current_rule
+        || allow_rule_command(entry).is_some_and(|c| c.ends_with("/ergane/bin/ergane"))
+        || is_old_claude_allow_rule(entry)
+}
+
+fn is_old_claude_allow_rule(entry: &str) -> bool {
+    allow_rule_command(entry)
+        .is_some_and(|c| names::CLI_PATH_ENDS.iter().any(|end| c.ends_with(end)))
 }
 
 fn claude_matcher_value(home: &HomeEnv, event: &str) -> Value {
@@ -255,7 +272,7 @@ fn merge_claude_settings(home: &HomeEnv, existing: &Map<String, Value>) -> Map<S
             .as_array()
             .map(|arr| {
                 arr.iter()
-                    .filter_map(|m| strip_our_claude_hooks_from_matcher(m).0)
+                    .filter_map(|m| strip_our_claude_hooks_from_matcher(m, Which::All).0)
                     .collect()
             })
             .unwrap_or_default();
@@ -330,11 +347,11 @@ fn install_claude_with_clock(
 // ─── codex ───
 
 fn is_managed_entry(v: &Value) -> bool {
-    v.as_object().is_some_and(|o| {
-        [MANAGED_FLAG, names::MANAGED_FLAG]
-            .iter()
-            .any(|k| o.get(*k).and_then(Value::as_bool) == Some(true))
-    })
+    has_flag(v, MANAGED_FLAG) || has_flag(v, names::MANAGED_FLAG)
+}
+
+fn has_flag(v: &Value, flag: &str) -> bool {
+    v.get(flag).and_then(Value::as_bool) == Some(true)
 }
 
 fn codex_entry_value(home: &HomeEnv, event: &str) -> Value {
@@ -563,7 +580,7 @@ fn features_table_count(text: &str) -> usize {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MarkerEdit {
     Install,
-    Uninstall,
+    Uninstall(Which),
 }
 
 /// 새 BEGIN이 보이면 앞의 짝 없는 BEGIN을 남긴다. 원본에서 짝을 찾아 한 번에 걷는다.
@@ -583,7 +600,7 @@ fn strip_codex_markers(text: &str, path: &Path, edit: MarkerEdit) -> Option<Stri
 
     for (end, line) in lines.iter().enumerate().filter(|(_, line)| line.code_start) {
         let body = line.text.trim();
-        if body == TOML_MARKER_START {
+        if body == TOML_MARKER_START && edit != MarkerEdit::Uninstall(Which::Old) {
             begin = Some((end, TOML_MARKER_END));
         } else if let Some((_, close)) = names::TOML_MARKERS.iter().find(|(s, _)| body == *s) {
             begin = Some((end, close));
@@ -619,7 +636,7 @@ fn strip_codex_markers(text: &str, path: &Path, edit: MarkerEdit) -> Option<Stri
 
             // 설치에서 사용자 표로 넘길 때는 이미 활성화된 훅도 함께 남긴다.
             if let Some(hook) = owned_hook
-                && (!keep_table || edit == MarkerEdit::Uninstall)
+                && (!keep_table || edit != MarkerEdit::Install)
             {
                 skip[hook] = true;
             }
@@ -679,13 +696,13 @@ fn merge_codex_config_toml(path: &Path) -> Result<bool, CoreError> {
     write_if_changed(path, &new_content)
 }
 
-fn remove_toml_marker_block(path: &Path) -> Result<bool, CoreError> {
+fn remove_toml_marker_block(path: &Path, which: Which) -> Result<bool, CoreError> {
     let raw = match std::fs::read_to_string(path) {
         Ok(s) => s,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(CoreError::from(e)),
     };
-    match strip_codex_markers(&raw, path, MarkerEdit::Uninstall) {
+    match strip_codex_markers(&raw, path, MarkerEdit::Uninstall(which)) {
         Some(cleaned) => write_if_changed(path, &cleaned),
         None => Ok(false),
     }
@@ -1025,16 +1042,17 @@ fn remove_if_blank_file(path: &Path) {
     }
 }
 
-/// agy 훅 설정에서 우리 그룹(옛 이름 포함)을 걷는다.
-fn remove_agy_groups(root: &mut Map<String, Value>) -> bool {
-    let ours = root.shift_remove(AGY_GROUP).is_some();
+/// agy 훅 설정에서 우리 그룹을 걷는다.
+fn remove_agy_groups(root: &mut Map<String, Value>, which: Which) -> bool {
+    let ours = which == Which::All && root.shift_remove(AGY_GROUP).is_some();
     root.shift_remove(names::AGY_GROUP).is_some() || ours
 }
 
 /// 전역 `~/.agents/hooks.json`에 남은 옛 `ergane-memory` 그룹만 걷는다.
 pub fn cleanup_global_legacy_hooks(home: &HomeEnv) -> Result<Option<PathBuf>, CoreError> {
     let global_agents = home.agents_dir().join("hooks.json");
-    let changed = modify_json_if_changed(&global_agents, remove_agy_groups)?;
+    let changed =
+        modify_json_if_changed(&global_agents, |root| remove_agy_groups(root, Which::All))?;
     Ok(changed.then_some(global_agents))
 }
 
@@ -1096,7 +1114,9 @@ pub fn cleanup_legacy_hooks(home: &HomeEnv, cwd: &Path) -> Result<Vec<PathBuf>, 
     let project_agents_hooks = agents_dir.join("hooks.json");
     if agents_dir_ok
         && is_real_file(&project_agents_hooks)
-        && modify_json_if_changed(&project_agents_hooks, remove_agy_groups)?
+        && modify_json_if_changed(&project_agents_hooks, |root| {
+            remove_agy_groups(root, Which::All)
+        })?
     {
         cleaned.push(project_agents_hooks.clone());
     }
@@ -1108,7 +1128,7 @@ pub fn cleanup_legacy_hooks(home: &HomeEnv, cwd: &Path) -> Result<Vec<PathBuf>, 
     let project_codex_toml = codex_dir.join("config.toml");
     if codex_dir_ok
         && is_real_file(&project_codex_toml)
-        && remove_toml_marker_block(&project_codex_toml)?
+        && remove_toml_marker_block(&project_codex_toml, Which::All)?
     {
         cleaned.push(project_codex_toml.clone());
     }
@@ -1272,7 +1292,7 @@ pub fn inspect_allow_rules(home: &HomeEnv) -> Vec<InstallItem> {
 
 // ─── 제거 (uninstall) ───
 
-fn strip_claude_settings(home: &HomeEnv, root: &mut Map<String, Value>) -> bool {
+fn strip_claude_settings(home: &HomeEnv, root: &mut Map<String, Value>, which: Which) -> bool {
     let mut changed = false;
 
     if let Some(prev_hooks) = root.get("hooks").and_then(Value::as_object).cloned() {
@@ -1282,7 +1302,7 @@ fn strip_claude_settings(home: &HomeEnv, root: &mut Map<String, Value>) -> bool 
             if let Some(arr) = val.as_array() {
                 let mut kept: Vec<Value> = Vec::with_capacity(arr.len());
                 for m in arr {
-                    let (next, entry_changed) = strip_our_claude_hooks_from_matcher(m);
+                    let (next, entry_changed) = strip_our_claude_hooks_from_matcher(m, which);
                     hooks_changed |= entry_changed;
                     kept.extend(next);
                 }
@@ -1310,8 +1330,10 @@ fn strip_claude_settings(home: &HomeEnv, root: &mut Map<String, Value>) -> bool 
         let kept: Vec<Value> = arr
             .iter()
             .filter(|v| {
-                v.as_str()
-                    .is_none_or(|s| !is_our_claude_allow_rule(s, &current_rule))
+                v.as_str().is_none_or(|s| match which {
+                    Which::All => !is_our_claude_allow_rule(s, &current_rule),
+                    Which::Old => !is_old_claude_allow_rule(s),
+                })
             })
             .cloned()
             .collect();
@@ -1333,7 +1355,7 @@ fn strip_claude_settings(home: &HomeEnv, root: &mut Map<String, Value>) -> bool 
     changed
 }
 
-fn strip_codex_hooks_json(root: &mut Map<String, Value>) -> bool {
+fn strip_codex_hooks_json(root: &mut Map<String, Value>, which: Which) -> bool {
     let Some(prev_hooks) = root.get("hooks").and_then(Value::as_object).cloned() else {
         return false;
     };
@@ -1343,7 +1365,10 @@ fn strip_codex_hooks_json(root: &mut Map<String, Value>) -> bool {
         if let Some(arr) = val.as_array() {
             let kept: Vec<Value> = arr
                 .iter()
-                .filter(|e| !is_managed_entry(e))
+                .filter(|e| match which {
+                    Which::All => !is_managed_entry(e),
+                    Which::Old => !has_flag(e, names::MANAGED_FLAG),
+                })
                 .cloned()
                 .collect();
             if kept.len() != arr.len() {
@@ -1367,52 +1392,82 @@ fn strip_codex_hooks_json(root: &mut Map<String, Value>) -> bool {
 }
 
 /// 전역에 깔린 우리 훅·claude 허용 규칙·codex `config.toml` 마커 블록·codex 규칙 파일을 모두 걷는다.
-/// 돌려주는 목록은 실제로 고치거나 지운 파일 경로다.
+/// 돌려주는 목록은 실제로 고치거나 지운 파일 경로다. 하나를 고치지 못해도 나머지를 걷고, 끝나면 못 고친 것을 `Err`로 알린다.
 pub fn uninstall_hooks_and_rules(home: &HomeEnv) -> Result<Vec<PathBuf>, CoreError> {
-    let mut touched = Vec::new();
-
-    let claude_path = hook_file_path(home, Harness::Claude);
-    if modify_json_if_changed(&claude_path, |root| strip_claude_settings(home, root))? {
-        touched.push(claude_path);
+    let (touched, failures) = remove_hooks_and_rules(home, Which::All);
+    if failures.is_empty() {
+        Ok(touched)
+    } else {
+        Err(CoreError::failed(format!(
+            "걷지 못한 것이 있다\n- {}",
+            failures.join("\n- ")
+        )))
     }
+}
+
+/// 고치거나 지운 파일과, 고치지 못한 파일(사유를 붙인 줄)을 돌려준다.
+pub(super) fn remove_hooks_and_rules(home: &HomeEnv, which: Which) -> (Vec<PathBuf>, Vec<String>) {
+    let mut touched = Vec::new();
+    let mut failures = Vec::new();
+    let mut note = |path: PathBuf, done: Result<bool, CoreError>| match done {
+        Ok(true) => touched.push(path),
+        Ok(false) => {}
+        Err(e) => failures.push(format!("{}: {e}", path.display())),
+    };
+
+    let claude = hook_file_path(home, Harness::Claude);
+    let done = modify_json_if_changed(&claude, |root| strip_claude_settings(home, root, which));
+    note(claude, done);
 
     let codex_hooks = hook_file_path(home, Harness::Codex);
-    if modify_json_if_changed(&codex_hooks, strip_codex_hooks_json)? {
-        touched.push(codex_hooks);
-    }
+    let done = modify_json_if_changed(&codex_hooks, |root| strip_codex_hooks_json(root, which));
+    note(codex_hooks, done);
 
     let codex_toml = codex_config_toml_path(home);
-    if remove_toml_marker_block(&codex_toml)? {
-        touched.push(codex_toml);
-    }
+    let done = remove_toml_marker_block(&codex_toml, which);
+    note(codex_toml, done);
 
-    let codex_rules = codex_rules_path(home);
-    let old_rules = codex_rules.with_file_name(names::CODEX_RULES_FILE);
-    for rules in [codex_rules, old_rules] {
-        if let Ok(meta) = std::fs::symlink_metadata(&rules)
-            && !meta.is_dir()
-        {
-            std::fs::remove_file(&rules)?;
-            if let Some(rules_dir) = rules.parent() {
-                let _ = std::fs::remove_dir(rules_dir);
+    let rules = codex_rules_path(home);
+    let old_rules = rules.with_file_name(names::CODEX_RULES_FILE);
+    if which == Which::All {
+        let done = remove_rules_file(&rules);
+        note(rules, done);
+    }
+    let done = remove_rules_file(&old_rules);
+    note(old_rules, done);
+
+    let agy = hook_file_path(home, Harness::Agy);
+    let done = modify_json_if_changed(&agy, |root| remove_agy_groups(root, which));
+    note(agy, done);
+
+    // 옛 이름의 판은 opencode와 hermes에 설치한 적이 없다.
+    if which == Which::All {
+        for removed in [opencode::uninstall(home), hermes::uninstall(home)] {
+            match removed {
+                Ok(paths) => touched.extend(paths),
+                Err(e) => failures.push(e.to_string()),
             }
-            touched.push(rules);
         }
     }
 
-    let agy_hooks = hook_file_path(home, Harness::Agy);
-    if modify_json_if_changed(&agy_hooks, remove_agy_groups)? {
-        touched.push(agy_hooks);
+    match cleanup_global_legacy_hooks(home) {
+        Ok(cleaned) => touched.extend(cleaned),
+        Err(e) => failures.push(format!("{}: {e}", home.agents_dir().display())),
     }
 
-    touched.extend(opencode::uninstall(home)?);
-    touched.extend(hermes::uninstall(home)?);
+    (touched, failures)
+}
 
-    if let Some(legacy_global) = cleanup_global_legacy_hooks(home)? {
-        touched.push(legacy_global);
+/// codex 규칙 파일을 지운다. 비게 된 `rules/`도 지운다.
+fn remove_rules_file(path: &Path) -> Result<bool, CoreError> {
+    if !std::fs::symlink_metadata(path).is_ok_and(|m| !m.is_dir()) {
+        return Ok(false);
     }
-
-    Ok(touched)
+    std::fs::remove_file(path)?;
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::remove_dir(dir);
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -1482,7 +1537,7 @@ mod tests {
 
             // Uninstall a still-managed table to verify it only strips the owned hook.
             std::fs::write(&path, input).unwrap();
-            assert!(remove_toml_marker_block(&path).unwrap());
+            assert!(remove_toml_marker_block(&path, Which::All).unwrap());
             assert_eq!(
                 std::fs::read_to_string(&path).unwrap(),
                 format!("[features]\n{user}{tui}")
@@ -1499,7 +1554,7 @@ mod tests {
 
         assert!(!merge_codex_config_toml(&path).unwrap());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), input);
-        assert!(!remove_toml_marker_block(&path).unwrap());
+        assert!(!remove_toml_marker_block(&path, Which::All).unwrap());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), input);
     }
 
@@ -1518,7 +1573,7 @@ mod tests {
         merge_codex_config_toml(&path).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), first);
 
-        remove_toml_marker_block(&path).unwrap();
+        remove_toml_marker_block(&path, Which::All).unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             format!("{orphan_and_user}{tui}")

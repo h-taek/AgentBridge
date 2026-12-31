@@ -197,19 +197,37 @@ pub fn inspect_skills(home: &HomeEnv) -> Vec<InstallItem> {
         .collect()
 }
 
+fn has_our_skill(home: &HomeEnv, dir: &Path, dir_name: &str) -> bool {
+    let file = dir.join("SKILL.md");
+    is_real_dir(dir)
+        && is_real_file(&file)
+        && std::fs::read_to_string(&file).is_ok_and(|c| {
+            is_our_skill_content(home, dir_name, &c) || is_unmarked_old_skill(dir_name, &c)
+        })
+}
+
+/// 옛 이름의 스킬만 걷는다. 지우지 못한 `SKILL.md`를 돌려준다.
+pub(super) fn remove_old_skills(home: &HomeEnv) -> Vec<PathBuf> {
+    let mut left = Vec::new();
+    for root in Harness::ALL.map(|h| skill_root_dir(home, h)) {
+        for dir_name in names::SKILL_DIRS {
+            let dir = root.join(dir_name);
+            remove_our_skill(home, &dir, dir_name);
+            if has_our_skill(home, &dir, dir_name) {
+                left.push(dir.join("SKILL.md"));
+            }
+        }
+    }
+    left
+}
+
 /// 스킬 폴더 하나에서 우리 파일을 걷는다. 비게 된 폴더도 지운다. 스킬 폴더와 SKILL.md를 symlink_metadata로 확인해, 심링크면
 /// 따라가지 않고 링크 자체도 지우지 않는다(바깥 위치의 스킬을 건드리지 않는다).
 fn remove_our_skill(home: &HomeEnv, dir: &Path, dir_name: &str) -> Vec<PathBuf> {
     let file = dir.join("SKILL.md");
     let mut removed = remove_our_references(dir, &[]);
     // 우리 소유로 확인된 파일만 지운다. 같은 이름의 사용자 스킬은 둔다.
-    if is_real_dir(dir)
-        && is_real_file(&file)
-        && std::fs::read_to_string(&file).is_ok_and(|c| {
-            is_our_skill_content(home, dir_name, &c) || is_unmarked_old_skill(dir_name, &c)
-        })
-        && std::fs::remove_file(&file).is_ok()
-    {
+    if has_our_skill(home, dir, dir_name) && std::fs::remove_file(&file).is_ok() {
         let _ = std::fs::remove_dir(dir);
         removed.push(file);
     }

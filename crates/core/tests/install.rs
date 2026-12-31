@@ -12,8 +12,9 @@ use std::time::{Duration, SystemTime};
 use ergane_core::harness::Harness;
 use ergane_core::install::{
     SelfInstallOutcome, cleanup_legacy_hooks, codex_config_toml_path, codex_rules_path,
-    hook_command, hook_file_path, install_harness, install_hooks_with_clock, prepare_for_session,
-    self_install, server_plugin_path, skill_file_path, skill_root_dir, tui_plugin_path, uninstall,
+    hook_command, hook_file_path, install_harness, install_hooks, install_hooks_with_clock,
+    prepare_for_session, self_install, server_plugin_path, skill_file_path, skill_root_dir,
+    tui_plugin_path, uninstall,
 };
 use ergane_core::launch_args::filter_launch_args;
 use ergane_core::paths::HomeEnv;
@@ -1711,4 +1712,52 @@ fn self_install_moves_a_linked_agentbridge_root_and_stops_when_its_target_is_mis
             .exists()
     );
     assert!(elsewhere.join("bin/ergane").exists());
+}
+
+// 잡는 결함: 하니스 설정 파일 하나를 고치지 못하면 나머지 하니스의 옛 훅이 남고 다시 시도하지 않는다. 다시 할 때 그사이
+// 설치한 새 훅까지 걷는다.
+#[test]
+fn self_install_cleans_the_other_harnesses_when_one_fails_and_retries_only_old_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = HomeEnv::isolated(tmp.path());
+    agentbridge_fixture(&home, tmp.path());
+    let claude = hook_file_path(&home, Harness::Claude);
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    std::fs::write(
+        &claude,
+        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"node /h/agentbridge/bin/agentbridge-memory.js inject"}]}]}}"#,
+    )
+    .unwrap();
+    let agy = hook_file_path(&home, Harness::Agy);
+    std::fs::create_dir_all(agy.parent().unwrap()).unwrap();
+    std::fs::write(&agy, r#"{"agentbridge-memory":{}}"#).unwrap();
+    let exe = tmp.path().join("bundle/ergane");
+    write_fake_exe(&exe, "0.13.0", 0, "new");
+
+    let lock = |mode| {
+        std::fs::set_permissions(
+            claude.parent().unwrap(),
+            std::fs::Permissions::from_mode(mode),
+        )
+        .unwrap();
+    };
+    lock(0o555);
+    assert_eq!(
+        self_install(&home, &exe).unwrap(),
+        SelfInstallOutcome::Installed
+    );
+    lock(0o755);
+    assert_eq!(std::fs::read_to_string(&agy).unwrap(), "{}");
+    let log = std::fs::read_to_string(home.installed_root().join("logs/core.log")).unwrap();
+    assert!(log.contains(&*claude.to_string_lossy()), "{log}");
+
+    install_hooks(&home, Harness::Agy).unwrap();
+    let installed = std::fs::read_to_string(&agy).unwrap();
+    assert_eq!(
+        self_install(&home, &exe).unwrap(),
+        SelfInstallOutcome::Unchanged
+    );
+    assert_eq!(std::fs::read_to_string(&claude).unwrap(), "{}");
+    assert_eq!(std::fs::read_to_string(&agy).unwrap(), installed);
+    assert!(!home.installed_root().join("migrate.json").exists());
 }
