@@ -1679,3 +1679,36 @@ fn self_install_waits_for_live_agentbridge_windows_and_keeps_existing_root() {
     assert!(old.join("global/profiles/default/index.md").exists());
     assert!(!home.installed_root().join("workspaces").exists());
 }
+
+// 잡는 결함: `~/agentbridge`를 다른 자리에 두고 링크로 쓰던 사람이 알림 없이 빈 상태로 시작한다. 링크가 가리키는 디스크가 빠져
+// 있을 때 새로 시작해, 디스크를 다시 꽂아도 옮기지 않는다.
+#[test]
+fn self_install_moves_a_linked_agentbridge_root_and_stops_when_its_target_is_missing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = HomeEnv::isolated(tmp.path());
+    let old = agentbridge_fixture(&home, tmp.path());
+    let elsewhere = tmp.path().join("disk/data");
+    let unplugged = tmp.path().join("unplugged");
+    std::fs::create_dir(tmp.path().join("disk")).unwrap();
+    std::fs::rename(&old, &elsewhere).unwrap();
+    std::os::unix::fs::symlink("disk/data", &old).unwrap();
+    let exe = tmp.path().join("bundle/ergane");
+    write_fake_exe(&exe, "0.13.0", 0, "new");
+
+    std::fs::rename(tmp.path().join("disk"), &unplugged).unwrap();
+    assert!(self_install(&home, &exe).is_err());
+    assert!(old.is_symlink() && !home.installed_root().exists());
+
+    std::fs::rename(&unplugged, tmp.path().join("disk")).unwrap();
+    assert_eq!(
+        self_install(&home, &exe).unwrap(),
+        SelfInstallOutcome::Installed
+    );
+    assert!(!old.is_symlink());
+    assert!(
+        home.installed_root()
+            .join("global/profiles/default/index.md")
+            .exists()
+    );
+    assert!(elsewhere.join("bin/ergane").exists());
+}

@@ -24,13 +24,24 @@ pub enum MoveOutcome {
     OldWindows,
 }
 
-/// 옛 저장 루트를 새 이름으로 바꾼다. 새 루트가 이미 있으면 옮기지 않는다.
+/// 옛 저장 루트를 새 이름으로 바꾼다. 새 루트가 이미 있으면 옮기지 않는다. 옛 루트가 다른 자리를 가리키는 링크면 링크의
+/// 이름만 바꾼다(데이터는 사용자가 둔 자리에 남는다).
 pub fn move_root(home: &HomeEnv) -> Result<MoveOutcome, CoreError> {
     let new = home.installed_root();
     let old = new.with_file_name(names::ROOT);
-    let is_dir = std::fs::symlink_metadata(&old).is_ok_and(|m| m.is_dir());
-    if !is_dir || std::fs::symlink_metadata(&new).is_ok() {
+    if std::fs::symlink_metadata(&new).is_ok() {
         return Ok(MoveOutcome::Done);
+    }
+    match std::fs::metadata(&old) {
+        Ok(m) if m.is_dir() => {}
+        // 링크는 있는데 가리키는 폴더가 없다(빠진 디스크 등). 여기서 새로 시작하면 그 데이터는 다시 옮겨지지 않는다.
+        Err(e) if old.is_symlink() => {
+            return Err(CoreError::failed(format!(
+                "{}가 가리키는 폴더를 열지 못했다: {e}. 디스크를 연결하거나, 옛 데이터를 쓰지 않으려면 이 링크를 지운다",
+                old.display()
+            )));
+        }
+        _ => return Ok(MoveOutcome::Done),
     }
     if has_live_old_window(&old) {
         return Ok(MoveOutcome::OldWindows);
