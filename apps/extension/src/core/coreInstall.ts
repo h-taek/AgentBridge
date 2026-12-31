@@ -1,6 +1,7 @@
 // core 실행 파일 다루기(spec/03 2.1·2.2·12.1절): 경로 계산, 버전 읽기·비교, self-install, serve 띄우기.
 // vscode에 의존하지 않는다(시험이 가짜 core로 연결 흐름을 돌린다).
 import { execFile, spawn } from 'child_process';
+import { existsSync } from 'fs';
 import { join } from 'path';
 
 export type SelfInstallOutcome = 'installed' | 'unchanged' | 'core-running' | 'newer-installed' | 'old-windows';
@@ -107,6 +108,18 @@ export async function selfInstall(exe: string, env: NodeJS.ProcessEnv = process.
   const word = r.stdout.trim().split('\n').pop()?.trim();
   if (word === 'installed' || word === 'unchanged' || word === 'core-running' || word === 'newer-installed' || word === 'old-windows') return word;
   throw new Error(`self-install 실패(종료 코드 ${r.code}): ${r.stderr.trim() || r.stdout.trim()}`);
+}
+
+/** 이 익스텐션의 옛 이름. */
+export const OLD_EXTENSION_ID = 'h-taek.agentbridge';
+
+/**
+ * 이 창에 옛 익스텐션(기능이 있는 판)이 깔려 있고 그 데이터를 아직 옮기지 않았는가. 켜지는 중이면 창 표시를 아직 쓰지 않아 core가
+ * 알아보지 못하고, 그때 옮기면 옛 익스텐션이 빈 저장소를 새로 만든다. `oldMain`은 옛 익스텐션 매니페스트의 `main`이다(마지막 판에는
+ * 없다).
+ */
+export function oldExtensionHoldsData(oldMain: unknown, home: string): boolean {
+  return oldMain !== undefined && existsSync(join(home, 'agentbridge')) && !existsSync(join(home, 'ergane'));
 }
 
 export interface ServeHandle {
