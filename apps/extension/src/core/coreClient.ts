@@ -96,8 +96,11 @@ export interface CoreClientOptions {
   confirmReplace(runningSessions: number): Promise<boolean>;
   /** 이 화면이 core보다 옛 버전이다(화면 업데이트 안내). core 버전을 모르면 null. */
   updateNeeded(coreVersion: string | null): void;
-  /** 옛 이름(AgentBridge)의 창이 남아 데이터를 옮기지 못했다. 한 번만 부르고, 창이 없어질 때까지 계속 다시 해 본다(spec/03 12.3절). */
-  oldWindows(): void;
+  /**
+   * 옛 이름(AgentBridge)의 창이 남아 데이터를 옮기지 못했다. 한 번만 부르고, 창이 없어질 때까지 계속 다시 해 본다(spec/03 12.3절).
+   * `gone`은 옛 창이 없어져 기다림이 끝나면 풀린다.
+   */
+  oldWindows(gone: Promise<void>): void;
   /** 띄우기·붙기가 실패했다. 다음 요청이 다시 붙기를 시작한다. */
   failed(error: Error): void;
   log?(line: string): void;
@@ -498,6 +501,7 @@ export class CoreClient {
   /** 연결·붙는 중인 소켓·재시도 타이머를 모두 닫는다. 그 뒤로는 serve를 띄우지 않는다. */
   dispose(): void {
     this.stateValue = 'disposed';
+    this.oldWindowsGone?.();
     this.connecting?.destroy();
     this.connecting = null;
     this.conn?.close();
@@ -552,6 +556,7 @@ export class CoreClient {
   private fail(e: Error): void {
     if (this.disposed) return;
     this.log(`core 연결 실패: ${e.message}`);
+    this.oldWindowsGone?.();
     this.setState('failed');
     for (const w of this.waiters.splice(0)) w.fail(new CoreRequestError(e.message, 'unavailable', undefined, { code: 'core.start-failed', args: {} }));
     this.opts.failed(e);
@@ -618,6 +623,7 @@ export class CoreClient {
       }
       if (step === 'stop') return;
       if (step === 'retry') continue;
+      this.oldWindowsGone?.(); // 다른 창이 옮기고 core를 띄웠다
       step.serial = ++this.connectionCount;
       this.conn = step;
       const result = await this.handshake(step);
@@ -642,7 +648,8 @@ export class CoreClient {
     }
   }
 
-  private toldOldWindows = false;
+  /** 옛 창 안내를 끝낸다. 안내한 적이 없으면 null. */
+  private oldWindowsGone: (() => void) | null = null;
 
   // core가 없을 때: self-install → serve 띄우기 → 붙을 때까지(spec/03 2.1·12.1절).
   private async bringUp(): Promise<Step> {
@@ -655,10 +662,8 @@ export class CoreClient {
     }
     if (this.disposed) return 'stop';
     // 설치본이 더 새것이면 그것을 띄워 붙어 본다. 붙을지는 hello가 정한다(spec/03 12.1절).
-    if (outcome === 'old-windows' && !this.toldOldWindows) {
-      this.toldOldWindows = true;
-      this.opts.oldWindows();
-    }
+    if (outcome !== 'old-windows') this.oldWindowsGone?.();
+    else if (!this.oldWindowsGone) this.opts.oldWindows(new Promise((resolve) => (this.oldWindowsGone = resolve)));
     if (outcome === 'core-running' || outcome === 'old-windows') {
       await this.sleep(this.timing.coreRunningRetryMs);
       return 'retry';

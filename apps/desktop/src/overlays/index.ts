@@ -53,6 +53,8 @@ export interface ToastOptions {
   kind: 'info' | 'warn' | 'error';
   message: string;
   actions?: { id: string; label: string }[];
+  /** 풀리면 닫는다. 기다리는 일이 끝나면 쓸모없는 알림에 준다. */
+  until?: Promise<void>;
 }
 
 /** 뜬 창. */
@@ -158,6 +160,7 @@ export function toast(o: ToastOptions): Promise<string | null> {
       },
     };
     setToasts((list) => [...list, state]);
+    void o.until?.then(() => state.resolve(null));
   });
 }
 

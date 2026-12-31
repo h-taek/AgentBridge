@@ -203,7 +203,7 @@ describe('coreClient', () => {
   });
 
   function client(version: string, extra: Partial<CoreClientOptions> = {}) {
-    const calls = { confirm: [] as number[], updateNeeded: [] as (string | null)[], failed: [] as Error[], oldWindows: 0, install: 0, spawn: 0 };
+    const calls = { confirm: [] as number[], updateNeeded: [] as (string | null)[], failed: [] as Error[], install: 0, spawn: 0 };
     const m = machine.options(version);
     const c = new CoreClient({
       sockPath: sock,
@@ -222,7 +222,7 @@ describe('coreClient', () => {
         return true;
       },
       updateNeeded: (v) => calls.updateNeeded.push(v),
-      oldWindows: () => calls.oldWindows++,
+      oldWindows: () => undefined,
       failed: (e) => calls.failed.push(e),
       timing: TIMING,
       ...extra,
@@ -624,17 +624,25 @@ describe('coreClient', () => {
     assert.deepStrictEqual(log, ['snapshot#7', 's1#8']);
   });
 
-  // 잡는 결함: 옛 창이 남은 동안 core를 띄워 빈 저장소로 시작하거나, 안내를 되풀이하거나, 창이 없어져도 붙지 않는다.
-  it('옛 이름의 창이 남아 있으면 한 번만 알리고, 없어지면 이어서 붙는다', async () => {
+  // 잡는 결함: 옛 창이 남은 동안 core를 띄워 빈 저장소로 시작하거나, 안내를 되풀이하거나, 창이 없어져도 붙지 않거나 안내가 남는다.
+  it('옛 이름의 창이 남아 있으면 한 번만 알리고, 없어지면 안내를 닫고 이어서 붙는다', async () => {
     machine = new Machine(sock, NEW);
     let left = 3;
     const ready = machine.options(NEW).install;
-    const { c, calls } = client(NEW, { install: () => (left-- > 0 ? Promise.resolve('old-windows') : ready()) });
+    const told: string[] = [];
+    const { c, calls } = client(NEW, {
+      install: () => (left-- > 0 ? Promise.resolve('old-windows') : ready()),
+      oldWindows: (gone) => {
+        told.push('안내');
+        void gone.then(() => told.push('닫음'));
+      },
+    });
     c.start(NEW);
     await waitFor(() => left <= 0, '세 번 시도');
-    assert.strictEqual(calls.oldWindows, 1);
+    assert.deepStrictEqual(told, ['안내']);
     assert.strictEqual(calls.spawn, 0);
     await waitFor(() => c.state === 'ready', 'ready');
+    assert.deepStrictEqual(told, ['안내', '닫음']);
   });
 
   it('붙는 중 dispose하면 재시도 타이머를 남기지 않는다', async () => {

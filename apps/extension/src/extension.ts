@@ -47,10 +47,10 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.l10n.t('Ergane: A newer version of Ergane core is running. Update this extension.'),
       );
     },
-    oldWindows: () => {
-      void vscode.window.showWarningMessage(
-        vscode.l10n.t('Ergane: AgentBridge is still running. Update or uninstall the AgentBridge extension, then reload every open IDE window. Your data will be moved automatically.'),
-      );
+    // 알림은 익스텐션이 닫을 수 없다. 옮기고 나면 사라지게 진행 표시로 보인다.
+    oldWindows: (gone) => {
+      const title = vscode.l10n.t('Ergane: AgentBridge is still running. Update or uninstall the AgentBridge extension, then reload every open IDE window. Your data will be moved automatically.');
+      void vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title }, () => gone);
     },
     failed: (e) => {
       output.error(e.message);
