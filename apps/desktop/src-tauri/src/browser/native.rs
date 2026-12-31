@@ -36,6 +36,7 @@ pub type NavSink = Box<dyn Fn(usize, NavSignal) + Send + Sync>;
 
 #[cfg(target_os = "macos")]
 mod imp {
+    use std::cell::Cell;
     use std::ffi::{CStr, c_char, c_void};
     use std::ptr::null_mut;
     use std::sync::Mutex;
@@ -109,6 +110,26 @@ mod imp {
             let known: bool = msg_send![wv, respondsToSelector: set];
             if known {
                 let _: () = msg_send![wv, _setWindowOcclusionDetectionEnabled: !on];
+            }
+        }
+    }
+
+    /// 웹뷰가 다음 장을 그려 화면에 내면 `done`을 부른다. WebKit의 비공개 메서드라 없으면 바로 부른다.
+    pub fn after_paint(ptr: *mut c_void, done: impl FnOnce() + 'static) {
+        let done = Cell::new(Some(done));
+        let block = RcBlock::new(move || {
+            if let Some(done) = done.take() {
+                done();
+            }
+        });
+        unsafe {
+            let wv = view(ptr);
+            let known: bool =
+                msg_send![wv, respondsToSelector: sel!(_doAfterNextPresentationUpdate:)];
+            if known {
+                let _: () = msg_send![wv, _doAfterNextPresentationUpdate: &*block];
+            } else {
+                block.call(());
             }
         }
     }
@@ -396,6 +417,9 @@ mod imp {
 
     pub fn allow_magnification(_ptr: *mut c_void) {}
     pub fn draw_while_covered(_ptr: *mut c_void, _on: bool) {}
+    pub fn after_paint(_ptr: *mut c_void, done: impl FnOnce() + 'static) {
+        done();
+    }
 
     pub fn read_state(_ptr: *mut c_void) -> PageState {
         PageState::default()
@@ -424,7 +448,7 @@ mod imp {
 pub use imp::hook_navigation;
 
 pub use imp::{
-    allow_magnification, draw_while_covered, go, page_width, page_zoom, read_state,
+    after_paint, allow_magnification, draw_while_covered, go, page_width, page_zoom, read_state,
     round_bottom_corners, snapshot,
 };
 

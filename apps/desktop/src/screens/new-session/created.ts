@@ -1,14 +1,11 @@
 // 제출한 뒤 세션이 만들어졌는지 지켜본다. 첫 지시와 파일은 session.create가 성공한 뒤에만 비운다: 세션 탭이 { pending }인 동안은
 // 기다리고, 탭 데이터가 { sessionId }로 바뀌면 성공이고, 탭이 사라지면(만들기 실패로 닫힘) 비우지 않는다.
 import { createEffect, createRoot, createSignal } from 'solid-js';
-import type { Tab, WorkspaceView } from '../../state/model';
+import { allTabs } from '../../state/actions';
+import type { Tab } from '../../state/model';
 import { state } from '../../state/store';
 
 export type CreateState = 'pending' | 'created' | 'gone';
-
-export function allTabs(workspaces: readonly WorkspaceView[]): Tab[] {
-  return workspaces.flatMap((w) => Object.values(w.groups).flatMap((g) => g.tabs));
-}
 
 /** 새 세션을 담은 탭 하나의 상태. */
 export function createState(tabs: readonly Tab[], tabId: string): CreateState {
@@ -61,7 +58,7 @@ export function watchCreate(tabId: string, onCreated: () => void): void {
   createRoot((dispose) => {
     setWatching(true);
     createEffect(() => {
-      const now = createState(allTabs(state.workspaces), tabId);
+      const now = createState(allTabs(state), tabId);
       if (now === 'pending') return;
       setWatching(false);
       if (now === 'created') onCreated();

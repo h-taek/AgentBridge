@@ -1,21 +1,18 @@
-// 0.8.0 spec/02 §2 — 닫기를 취소한 탭을 닫히기 직전 자리로 되살린다.
-//
-// 판정이 틀리면 취소를 골라도 탭이 엉뚱한 그룹에 합쳐지거나 넓이가 사라진다(research/02 §3).
+// 탭 자리 판정 — 닫기 취소 뒤 되살리기(spec/02 2.2절)와 한 칸 모으기·잠금·해제(2.8절).
 import { strict as assert } from 'assert';
 import {
   locate,
-  pickTile,
-  gridColumns,
+  pickGroup,
   planRestore,
+  planUnlock,
   sameSpot,
-  PANE_MIN_COLS,
-  PANE_MIN_ROWS,
   type GroupSnapshot,
   type Place,
 } from '../src/views/panelPlace';
 
-const chat = (label: string) => ({ label, chat: true });
-const file = (label: string) => ({ label, chat: false });
+const chat = (label: string, active = false) => ({ label, chat: true, active });
+const file = (label: string, active = false) => ({ label, chat: false, active, fileUri: `file:///${label}` });
+const other = (label: string, active = false) => ({ label, chat: false, active });
 const layout = { orientation: 0, groups: [{ size: 326 }, { size: 446 }, { size: 398 }] };
 
 describe('panelPlace', () => {
@@ -79,79 +76,126 @@ describe('panelPlace', () => {
       assert.deepEqual(planRestore(place({ column: 9, groupCount: 9 }), 8), { kind: 'fallback' });
     });
   });
-});
 
-// 0.10.0 spec/04 §7 — 메인·서브 공통 바둑판 규칙. 빈 칸 → 오른쪽 세로줄(최소 폭까지) → 줄 수가
-// 가장 적은 세로줄 중 맨 오른쪽 아래(최소 높이까지) → 맨 왼쪽 위에 겹치기.
-describe('pickTile', () => {
-  it('칸 최소 크기는 50열 × 30행이다', () => {
-    assert.equal(PANE_MIN_COLS, 50);
-    assert.equal(PANE_MIN_ROWS, 30);
-  });
+  describe('pickGroup', () => {
+    it('Ergane 탭만 있는 칸이 섞인 활성 칸보다 먼저이고 기존 칸은 잠그지 않는다', () => {
+      const groups: GroupSnapshot[] = [
+        { column: 1, active: true, tabs: [file('a.ts'), chat('s1', true)] },
+        { column: 2, active: false, tabs: [chat('s2', true)] },
+      ];
+      assert.deepEqual(pickGroup(groups), { kind: 'join', column: 2, lock: false });
+    });
 
-  it('1. 빈 칸이 있으면 그 칸에 연다 — 탭이 하나도 없을 때도', () => {
-    assert.deepEqual(pickTile({ columns: [[1]], empty: [1] }), { kind: 'join', column: 1, empty: true });
-    assert.deepEqual(pickTile({ columns: [[1], [2, 3]], empty: [3, 2] }, { column: 1, cols: 200, rows: 60 }), {
-      kind: 'join', column: 2, empty: true,
+    it('같은 등급의 칸이 여럿이면 초점 칸이 먼저이고 아니면 번호가 가장 작은 칸이다', () => {
+      assert.deepEqual(
+        pickGroup([
+          { column: 2, active: false, tabs: [chat('s1')] },
+          { column: 3, active: true, tabs: [chat('s2')] },
+        ]),
+        { kind: 'join', column: 3, lock: false },
+      );
+      assert.deepEqual(
+        pickGroup([
+          { column: 1, active: true, tabs: [file('a.ts', true)] },
+          { column: 3, active: false, tabs: [chat('s2')] },
+          { column: 2, active: false, tabs: [chat('s1')] },
+        ]),
+        { kind: 'join', column: 2, lock: false },
+      );
+      assert.deepEqual(
+        pickGroup([
+          { column: 2, active: false, tabs: [file('a.ts'), chat('s1')] },
+          { column: 3, active: true, tabs: [file('b.ts'), chat('s2')] },
+        ]),
+        { kind: 'join', column: 3, lock: false },
+      );
+    });
+
+    it('Ergane 탭이 없고 빈 칸 하나뿐이면 그 칸에 열고 잠근다', () => {
+      assert.deepEqual(pickGroup([{ column: 1, active: true, tabs: [] }]), {
+        kind: 'join',
+        column: 1,
+        lock: true,
+      });
+    });
+
+    it('Ergane 탭이 없고 파일이 있거나 빈 칸이 여럿이면 새 칸을 만든다', () => {
+      assert.deepEqual(pickGroup([{ column: 1, active: true, tabs: [file('a.ts', true)] }]), {
+        kind: 'new',
+        direction: 'right',
+      });
+      assert.deepEqual(
+        pickGroup(
+          [
+            { column: 1, active: true, tabs: [] },
+            { column: 2, active: false, tabs: [] },
+          ],
+          'down',
+        ),
+        { kind: 'new', direction: 'down' },
+      );
     });
   });
 
-  it('2. 크기를 모르면(Ergane 탭 없음) 맨 오른쪽 세로줄 오른쪽에 붙인다', () => {
-    assert.deepEqual(pickTile({ columns: [[1]], empty: [] }), { kind: 'split', neighbor: 1, direction: 'right' });
-    assert.deepEqual(pickTile({ columns: [[1], [2, 3]], empty: [] }), { kind: 'split', neighbor: 2, direction: 'right' });
-  });
-
-  it('3. 붙인 뒤에도 칸 폭이 50열 이상이면 오른쪽에 붙인다', () => {
-    // 두 세로줄이 각 80열 → 전체 160 → 세 줄이면 53열
-    assert.deepEqual(pickTile({ columns: [[1], [2]], empty: [] }, { column: 2, cols: 80, rows: 70 }), {
-      kind: 'split', neighbor: 2, direction: 'right',
+  describe('planUnlock', () => {
+    it('마지막 탭까지 닫혀 빈 칸 하나만 남으면 활성 칸의 잠금을 푼다', () => {
+      assert.deepEqual(planUnlock([{ column: 1, active: true, tabs: [] }], 1), { kind: 'unlock-active' });
     });
-  });
 
-  it('4. 폭이 모자라면 줄 수가 가장 적은 세로줄 중 맨 오른쪽의 아래에 붙인다', () => {
-    // 세 세로줄 각 50열 → 전체 150 → 네 줄이면 37열. 높이 70행 → 두 줄이면 35행
-    const m = { column: 1, cols: 50, rows: 70 };
-    assert.deepEqual(pickTile({ columns: [[1], [2], [3]], empty: [] }, m), { kind: 'split', neighbor: 3, direction: 'down' });
-    // 오른쪽 세로줄이 이미 두 줄 → 그다음은 가운데 세로줄 아래(오른쪽에서 왼쪽으로)
-    assert.deepEqual(pickTile({ columns: [[1], [2], [3, 4]], empty: [] }, m), { kind: 'split', neighbor: 2, direction: 'down' });
-    assert.deepEqual(pickTile({ columns: [[1], [2, 3], [4, 5]], empty: [] }, m), { kind: 'split', neighbor: 1, direction: 'down' });
-  });
-
-  it('높이 판정은 잰 칸이 든 세로줄의 줄 수로 전체 높이를 어림한다', () => {
-    // 잰 칸(4)이 두 줄짜리 세로줄에 있고 35행 → 전체 70행
-    assert.deepEqual(
-      pickTile({ columns: [[1], [2], [3, 4]], empty: [] }, { column: 4, cols: 50, rows: 35 }),
-      { kind: 'split', neighbor: 2, direction: 'down' },
-    );
-  });
-
-  it('5. 놓을 자리가 없으면 맨 왼쪽 위 칸에 겹친다', () => {
-    // 모든 세로줄이 두 줄, 높이 70행 → 세 줄이면 23행
-    const full = { columns: [[1, 2], [3, 4], [5, 6]], empty: [] };
-    assert.deepEqual(pickTile(full, { column: 1, cols: 50, rows: 35 }), { kind: 'join', column: 1, empty: false });
-  });
-
-  it('칸이 8개면 더 나누지 않고 맨 왼쪽 위에 겹친다', () => {
-    const eight = { columns: [[1, 2], [3, 4], [5, 6], [7, 8]], empty: [] };
-    assert.deepEqual(pickTile(eight, { column: 1, cols: 200, rows: 200 }), { kind: 'join', column: 1, empty: false });
-  });
-
-  it('잰 칸을 바둑판에서 못 찾으면 크기를 모르는 것으로 본다', () => {
-    assert.deepEqual(pickTile({ columns: [[1]], empty: [] }, { column: 5, cols: 10, rows: 10 }), {
-      kind: 'split', neighbor: 1, direction: 'right',
+    it('닫힌 칸에 파일 탭만 남고 모든 칸의 앞 탭이 파일이면 남은 파일 URI로 잠금을 푼다', () => {
+      const groups: GroupSnapshot<string>[] = [
+        { column: 1, active: true, tabs: [chat('s1', false), file('a.ts', true)] },
+        { column: 2, active: false, tabs: [file('b.ts', false), file('c.ts', true)] },
+      ];
+      assert.deepEqual(planUnlock(groups, 2), { kind: 'unlock-uri', uri: 'file:///c.ts' });
     });
-  });
-});
 
-describe('gridColumns', () => {
-  it('가로 배치면 자식 하나가 세로줄 하나, 칸 번호는 깊이 우선 순서다', () => {
-    const layout = { orientation: 0, groups: [{}, { groups: [{}, {}] }, {}] };
-    assert.deepEqual(gridColumns(layout), [[1], [2, 3], [4]]);
-  });
-  it('세로 배치면 전체가 세로줄 하나다', () => {
-    assert.deepEqual(gridColumns({ orientation: 1, groups: [{}, {}] }), [[1, 2]]);
-  });
-  it('레이아웃이 없으면 칸 하나다', () => {
-    assert.deepEqual(gridColumns(undefined), [[1]]);
+    it('닫힌 칸에 Ergane 탭이나 파일이 아닌 탭이 남아 있거나 다른 칸이 파일을 보이지 않으면 풀지 않는다', () => {
+      // 닫힌 칸에 아직 다른 Ergane 탭이 남아 있다
+      assert.deepEqual(
+        planUnlock(
+          [
+            { column: 1, tabs: [file('a.ts', true)] },
+            { column: 2, tabs: [file('b.ts', true), chat('s2', false)] },
+          ],
+          2,
+        ),
+        { kind: 'none' },
+      );
+      // 닫힌 칸에 파일이 아닌 탭(웹뷰·터미널 등)이 섞여 있다
+      assert.deepEqual(
+        planUnlock(
+          [
+            { column: 1, tabs: [file('a.ts', true)] },
+            { column: 2, tabs: [file('b.ts', true), other('Settings', false)] },
+          ],
+          2,
+        ),
+        { kind: 'none' },
+      );
+      // 다른 칸의 앞 탭이 파일이 아니다(세션 탭이 앞이거나 빈 칸)
+      assert.deepEqual(
+        planUnlock(
+          [
+            { column: 1, tabs: [chat('s1', true)] },
+            { column: 2, tabs: [file('b.ts', true)] },
+          ],
+          2,
+        ),
+        { kind: 'none' },
+      );
+      assert.deepEqual(
+        planUnlock(
+          [
+            { column: 1, tabs: [] },
+            { column: 2, tabs: [file('b.ts', true)] },
+          ],
+          2,
+        ),
+        { kind: 'none' },
+      );
+      // 닫힌 칸 자체가 이미 사라졌다
+      assert.deepEqual(planUnlock([{ column: 1, tabs: [file('a.ts', true)] }], 2), { kind: 'none' });
+    });
   });
 });

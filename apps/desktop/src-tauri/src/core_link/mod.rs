@@ -15,7 +15,7 @@ mod link;
 mod tests;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -184,6 +184,21 @@ impl LinkHost for RealHost {
     }
 }
 
+/// 이 앱이 붙는 core의 저장 루트. 연결을 만들기 전에도 안다.
+pub fn root_of<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    locate(app).ok().map(|loc| loc.root)
+}
+
+const ROOT_POLL: Duration = Duration::from_millis(200);
+
+/// 저장 루트가 생기기를 기다린다. 루트는 core를 설치하는 쪽만 만든다. 앱이 먼저 만들면 core가 이미 옮긴 것으로 보고
+/// AgentBridge 데이터를 옮기지 않는다(spec/03 12.3절). 루트 아래에 쓰는 것은 모두 이 뒤에 한다.
+pub async fn root_made(root: &Path) {
+    while !root.is_dir() {
+        tokio::time::sleep(ROOT_POLL).await;
+    }
+}
+
 fn locate<R: Runtime>(app: &AppHandle<R>) -> AppResult<Location> {
     let no_home = || AppError::new(crate::error::IO, "HOME 폴더를 알 수 없다");
     if cfg!(debug_assertions) {
@@ -258,8 +273,9 @@ async fn core_link_set_workspaces<R: Runtime>(
     device: Option<String>,
     generation: u64,
     paths: Vec<String>,
+    known: Vec<String>,
 ) -> AppResult<Value> {
-    let answer = pick(&app, device.as_deref())?.set_workspaces(generation, paths);
+    let answer = pick(&app, device.as_deref())?.set_workspaces(generation, paths, known);
     answer.await
 }
 
@@ -317,6 +333,18 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
     ]
 }
 
+/// 앱 창(메인 창과 새 창)의 초점을 core에 알리게 한다. 창 사이를 옮기면 초점을 잃은 알림 뒤에 얻은 알림이 온다.
+pub fn follow_focus<R: Runtime>(window: &tauri::Window<R>) {
+    let app = window.app_handle().clone();
+    window.on_window_event(move |event| {
+        if let WindowEvent::Focused(focused) = event {
+            for link in app.state::<CoreLink>().all() {
+                link.set_focused(*focused);
+            }
+        }
+    });
+}
+
 /// 연결을 만든다. 붙기는 화면이 채널을 걸 때 시작한다.
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     let rt = tauri::async_runtime::handle().inner().clone();
@@ -348,14 +376,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     // 자식 웹뷰가 붙은 창에서는 get_webview_window가 None이라 창으로 찾는다(계획 4.4절 끝).
     if let Some(window) = app.get_window(MAIN) {
         link.set_focused(window.is_focused().unwrap_or(false));
-        let on_focus = app.clone();
-        window.on_window_event(move |event| {
-            if let WindowEvent::Focused(focused) = event {
-                for link in on_focus.state::<CoreLink>().all() {
-                    link.set_focused(*focused);
-                }
-            }
-        });
+        follow_focus(&window);
     }
     app.manage(CoreLink {
         local: link,

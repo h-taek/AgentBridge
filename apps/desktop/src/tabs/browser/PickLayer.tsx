@@ -1,11 +1,12 @@
 // 요소 짚기의 세션 선택 창과 인라인 패널(spec/02 5.2절). 모양은 익스텐션 뷰어(docs/plan/mockups/extension/viewer_panel.html)를 데스크톱
 // 색·글꼴로 옮긴 것이다. 무대(`.br-stage`) 안에 절대 위치로 놓인다.
-import { createEffect, For, on, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, For, on, Show } from 'solid-js';
 import { t } from '../../i18n';
 import { sessionTitle } from '../../state/actions';
 import { Chevron } from '../../ui/chevron';
 import { StatusDot } from '../../ui/dot';
 import { Icon } from '../../ui/icons';
+import { onWindow } from '../../ui/windows';
 import type { Picker } from './picker';
 import { placePanel } from './viewerModel';
 
@@ -73,8 +74,7 @@ export function PickLayer(props: { picker: Picker; placement: () => Placement | 
     if (p().picker() === 'drop' && !el.closest?.('[data-pk="drop"], [data-pk="who"]')) p().setPicker('');
     if (p().panelOpen() && !panel.contains(target) && !el.closest?.('[data-pk="mode"]')) p().closePanel();
   };
-  onMount(() => document.addEventListener('click', onDocClick));
-  onCleanup(() => document.removeEventListener('click', onDocClick));
+  onWindow('click', onDocClick);
 
   const options = (withModel: boolean, onChoose: (id: string) => void) => (
     <For each={p().candidates()}>

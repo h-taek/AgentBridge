@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SearchConversationHit, SessionListItem } from '@ergane/ui/protocol';
 import type { Command } from '../../commands/registry';
+import type { FsEntry } from '../../panels/files/api';
 import {
   commandRows,
   splitRecent,
@@ -10,8 +11,11 @@ import {
   flatten,
   highlight,
   parseInput,
+  pathRows,
+  pathTarget,
   sessionRows,
   splitKeys,
+  tildeDir,
   type Row,
   type WorkspaceInfo,
 } from './model';
@@ -35,12 +39,15 @@ const item = (sessionId: string, extra: Partial<SessionListItem> = {}): SessionL
 });
 
 describe('parseInput', () => {
-  // 잡는 결함: '>'로 시작해도 일반 검색으로 처리되어 세션·대화·파일이 섞여 나온다(장부 211).
-  it("treats only a leading '>' as commands-only", () => {
-    expect(parseInput('>새 터미널')).toEqual({ commandsOnly: true, text: '새 터미널' });
-    expect(parseInput('>')).toEqual({ commandsOnly: true, text: '' });
-    expect(parseInput('  pty ')).toEqual({ commandsOnly: false, text: 'pty' });
-    expect(parseInput('a > b')).toEqual({ commandsOnly: false, text: 'a > b' });
+  // 잡는 결함: '>'로 시작해도 일반 검색으로 처리되어 세션·대화·파일이 섞여 나온다(장부 211). '$'로 시작해도 경로로 열리지 않거나,
+  // 맨 앞이 아닌 '$'(`$HOME`을 찾는 글)까지 경로로 읽는다.
+  it("treats only a leading '>' as commands-only and only a leading '$' as a path", () => {
+    expect(parseInput('>새 터미널')).toEqual({ commandsOnly: true, text: '새 터미널', path: null });
+    expect(parseInput('>')).toEqual({ commandsOnly: true, text: '', path: null });
+    expect(parseInput('  pty ')).toEqual({ commandsOnly: false, text: 'pty', path: null });
+    expect(parseInput('a > b')).toEqual({ commandsOnly: false, text: 'a > b', path: null });
+    expect(parseInput('$~/a')).toEqual({ commandsOnly: false, text: '', path: '~/a' });
+    expect(parseInput(' $HOME')).toEqual({ commandsOnly: false, text: '$HOME', path: null });
   });
 });
 
@@ -186,7 +193,49 @@ describe('flatten', () => {
   it('orders groups sessions, conversations, files, commands', () => {
     const r = (key: string) => ({ key }) as Row;
     expect(
-      flatten({ commands: [r('c')], recent: [r('r')], files: [r('f')], conversations: [r('v')], sessions: [r('s')] }).map((x) => x.key),
+      flatten({ commands: [r('c')], recent: [r('r')], files: [r('f')], conversations: [r('v')], sessions: [r('s')], path: [] }).map((x) => x.key),
     ).toEqual(['s', 'v', 'f', 'r', 'c']);
+  });
+});
+
+describe('pathTarget', () => {
+  // 잡는 결함: 상대 경로를 뿌리 기준으로 읽거나, '..'이 남아 백엔드가 거절해(절대 경로에 '..' 금지) 있는 폴더가 '없음'이 된다.
+  it('reads a bare path from the home folder and resolves . and ..', () => {
+    const at = (typed: string) => pathTarget(typed, '/Users/me');
+    expect(at('')).toEqual({ dir: '/Users/me/', name: '' });
+    expect(at('Downloads/re')).toEqual({ dir: '/Users/me/Downloads/', name: 're' });
+    expect(at('~/a/../b/./c')).toEqual({ dir: '/Users/me/b/', name: 'c' });
+    expect(at('/tmp/..')).toEqual({ dir: '/', name: '' });
+  });
+
+  // 잡는 결함: 이름이 홈 폴더로 시작하는 다른 폴더(/Users/meg)를 '~g'로 줄여, 그 안의 폴더를 고르면 없는 경로가 입력 칸에 들어간다.
+  it('shortens only what is inside the home folder', () => {
+    expect(tildeDir('/Users/me/Downloads/', '/Users/me')).toBe('~/Downloads/');
+    expect(tildeDir('/Users/meg/', '/Users/me')).toBe('/Users/meg/');
+  });
+});
+
+describe('pathRows', () => {
+  const entry = (name: string, isDir = false): FsEntry => ({ name, path: `/d/${name}`, isDir, isSymlink: false });
+  const titles = (entries: FsEntry[], name: string) => pathRows(entries, name, '/d/', '/d/').map((r) => r.title);
+
+  // 잡는 결함: 풀어 쓴 한글(NFD) 파일 이름이나 대소문자가 다른 이름이 친 글과 안 맞아 '없음'이 된다. 숨은 파일이 늘 섞이거나
+  // '.'을 쳐도 안 나온다.
+  it('matches by name prefix across Hangul forms and letter case, hiding dot files until typed', () => {
+    const list = [entry('보고서.txt'.normalize('NFD')), entry('Report.pdf'), entry('.env')];
+    expect(titles(list, '보고')).toEqual(['보고서.txt']);
+    expect(titles(list, 'rep')).toEqual(['Report.pdf']);
+    expect(titles(list, '')).toEqual(['Report.pdf', '보고서.txt']);
+    expect(titles(list, '.')).toEqual(['.env']);
+  });
+
+  // 잡는 결함: 이름을 끝까지 쳤는데 같은 앞머리의 폴더가 위에 와서 ↵가 다른 곳으로 들어간다. 폴더를 골라도 그 안의 경로가 안 된다.
+  it('puts the exactly named item first, then folders, and a folder row becomes the path inside it', () => {
+    const rows = pathRows([entry('log'), entry('logs', true), entry('loa')], 'log', '/d/', '~/x/');
+    expect(rows.map((r) => [r.title, r.target])).toEqual([
+      ['log', { kind: 'file', path: '/d/log' }],
+      ['logs', { kind: 'folder', input: '$~/x/logs/' }],
+    ]);
+    expect(titles([entry('a.txt'), entry('b', true)], '')).toEqual(['b', 'a.txt']);
   });
 });

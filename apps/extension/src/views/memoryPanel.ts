@@ -96,15 +96,18 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
 
   private async sendIR(): Promise<void> {
     const workspaceId = this.api.workspace()?.workspaceId;
+    const empty = () => this.postMessage({ type: 'ir:data', ir: null, turns: [], archives: [], ui: this.readUiState() });
     if (!workspaceId) {
-      this.postMessage({ type: 'ir:data', ir: null, turns: [], archives: [], ui: this.readUiState() });
+      empty();
       return;
     }
     let ctx;
     try {
       ctx = await this.api.context.get({ workspaceId });
     } catch (err) {
-      output.warn(`memoryPanel: context.get failed — ${err instanceof Error ? err.message : String(err)}`);
+      // 다른 화면에서 지운 프로젝트면 남은 맥락이 없다.
+      if (err instanceof CoreRequestError && err.kind === 'not-found') empty();
+      else output.warn(`memoryPanel: context.get failed — ${err instanceof Error ? err.message : String(err)}`);
       return;
     }
     // IR이 없어 최신 스냅샷의 IR을 보이는 경우, 그 스냅샷은 '이전 스냅샷' 목록에서 뺀다.

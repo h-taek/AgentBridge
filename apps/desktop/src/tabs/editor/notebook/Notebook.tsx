@@ -1,26 +1,26 @@
 // 노트북 탭(spec/02 6.3절 노트북 탭). 셀이 위에서부터 늘어서고, 코드 셀은 편집기와 출력, 마크다운 셀은 렌더한 글(두 번 누르면
 // 고친다)이다. 저장 · 바깥 변경 · 충돌은 편집기 탭과 같은 FileDoc이 맡는다 — 화면은 노트북을 글로 내주고(getText) 받는다(setText).
 // 고치기 전에는 읽은 글을 그대로 내줘 열기만 해도 파일 모양이 바뀌지 않게 한다.
-import { createEffect, createSignal, For, Index, on, onCleanup, onMount, Show, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { createStore, reconcile, unwrap } from 'solid-js/store';
-import type { LanguageSupport } from '@codemirror/language';
-import { Compartment, EditorState } from '@codemirror/state';
-import { EditorView, keymap } from '@codemirror/view';
 import { t } from '../../../i18n';
 import { toast } from '../../../overlays';
-import { fsRead, fsWrite, onFsChanges } from '../../../panels/files/api';
+import { fsReadText, fsWriteText, onFsChanges } from '../../../panels/files/api';
 import { beforeQuit } from '../../../shell/quit';
 import { basename } from '../../../state/actions';
 import { Chevron } from '../../../ui/chevron';
 import { Icon } from '../../../ui/icons';
+import { Measured, Virtual } from '../../../ui/virtual';
+import { useWindow } from '../../../ui/windows';
 import { shownPathOf, type BodyProps } from '../Body';
-import { cellLook, editing, external, loadLanguage, replaceText } from '../cm';
 import { FileDoc } from '../doc';
 import { setDocs } from '../docs';
 import { renderPreview } from '../mdPreview';
+import { loadMonaco } from '../monaco/load';
+import { joined, type Text } from '../text';
 import { FrameHost } from './frames';
 import { NotebookKernel, tauriKernels, type KernelSpec, type KernelStatus } from './kernel';
-import { newCell, parseNotebook, serializeNotebook, withType, type Cell, type CellType, type Json } from './model';
+import { newCell, NotebookWriter, parseNotebook, withType, type Cell, type CellType, type Json } from './model';
 import { Outputs, SanitizedHtml } from './outputs';
 import './notebook.css';
 
@@ -35,8 +35,13 @@ function languageFile(rest: Json): string {
   return lang === 'python' ? 'cell.py' : lang === 'r' ? 'cell.r' : lang === 'julia' ? 'cell.jl' : `cell.${lang}`;
 }
 
+/** 셀이 이보다 많으면 보이는 셀만 그린다. */
+const WHOLE = 1000;
+
+type CellModels = Map<string, ReturnType<Awaited<ReturnType<typeof loadMonaco>>['createModel']>>;
+
 export function NotebookBody(props: BodyProps) {
-  const doc = new FileDoc({ read: fsRead, write: fsWrite }, untrack(() => props.tab.data.path), (message) => {
+  const doc = new FileDoc({ read: fsReadText, write: fsWriteText }, untrack(() => props.tab.data.path), (message) => {
     void toast({ kind: 'error', message: t('editor.saveFailed', [basename(doc.path), message]) });
   });
   setDocs(untrack(() => props.tab.id), doc);
@@ -45,11 +50,15 @@ export function NotebookBody(props: BodyProps) {
   const [nb, setNb] = createStore<{ cells: Cell[] }>({ cells: [] });
   const [parseError, setParseError] = createSignal<string | null>(null);
   const [selected, setSelected] = createSignal<string | null>(null);
-  const [language, setLanguage] = createSignal<LanguageSupport | null>(null);
+  /** 코드 셀의 언어를 고를 가짜 파일 이름. */
+  const [language, setLanguage] = createSignal('');
   let rest: Json = {};
   /** 마지막으로 읽은 글. 고치기 전에는 이 글을 그대로 내준다. */
-  let original = '';
+  let original: Text = [];
   let changed = false;
+  const writer = new NotebookWriter();
+  /** 셀마다의 편집기 문서. 셀을 화면에서 걷은 뒤에도 되돌리기 기록이 남는다. */
+  const models: CellModels = new Map();
   /** 앱이 끝나기 전 잠금. */
   const [locked, setLocked] = createSignal(false);
 
@@ -126,13 +135,25 @@ export function NotebookBody(props: BodyProps) {
     if (next) setSelected(next.key);
   };
 
-  const load = (text: string) => {
+  /** 없어진 셀의 편집기 문서를 버린다. */
+  const dropModels = () => {
+    const live = new Set(unwrap(nb.cells).map((c) => c.key));
+    for (const [key, model] of models) {
+      if (live.has(key)) continue;
+      model.dispose();
+      models.delete(key);
+    }
+  };
+
+  const load = (text: Text) => {
     try {
       const parsed = parseNotebook(text);
+      writer.forget();
       rest = parsed.rest;
       setNb('cells', reconcile(parsed.cells, { key: 'key' }));
+      dropModels();
       setParseError(null);
-      void loadLanguage(languageFile(rest)).then(setLanguage);
+      setLanguage(languageFile(rest));
     } catch (e) {
       setParseError(e instanceof Error ? e.message : String(e));
     }
@@ -143,6 +164,7 @@ export function NotebookBody(props: BodyProps) {
   /** 셀 목록을 바꾼 뒤 부른다(자동 저장을 건다). */
   const touched = () => {
     changed = true;
+    original = [];
     doc.edited();
   };
   const update = (fn: (cells: Cell[]) => Cell[]) => {
@@ -156,7 +178,10 @@ export function NotebookBody(props: BodyProps) {
     update((cells) => (cells.splice(at, 0, cell), cells));
     setSelected(cell.key);
   };
-  const removeCell = (key: string) => update((cells) => cells.filter((c) => c.key !== key));
+  const removeCell = (key: string) => {
+    update((cells) => cells.filter((c) => c.key !== key));
+    dropModels();
+  };
   const moveCell = (key: string, by: number) =>
     update((cells) => {
       const i = cells.findIndex((c) => c.key === key);
@@ -184,7 +209,7 @@ export function NotebookBody(props: BodyProps) {
         load(doc.text);
         if (!specs()) void loadSpecs();
         doc.attach({
-          getText: () => (changed ? serializeNotebook({ cells: unwrap(nb.cells), rest }) : original),
+          getText: () => (changed ? writer.write({ cells: unwrap(nb.cells), rest }) : original),
           setText: (text) => load(text),
         });
       },
@@ -207,17 +232,25 @@ export function NotebookBody(props: BodyProps) {
     doc.dispose();
     frames.dispose();
     kernel.dispose();
+    models.forEach((m) => m.dispose());
     setDocs(props.tab.id, undefined);
   });
 
   const statusText = () => {
     const s = doc.status();
-    if (s.kind === 'binary') return t('editor.binary');
-    if (s.kind === 'tooLarge') return t('editor.tooLarge');
     if (s.kind === 'error') return t('editor.openFailed', [s.message]);
+    if (s.kind === 'binary' || s.kind === 'tooLarge' || s.kind === 'noMemory') return t(`editor.${s.kind}`);
     const p = parseError();
     return s.kind === 'ready' && p ? t('notebook.parseFailed', [p]) : '';
   };
+
+  const [scroller, setScroller] = createSignal<HTMLDivElement>();
+  /** 그려 본 셀의 높이. */
+  const heights = new Map<string, number>();
+  const layout = createMemo(() => {
+    const { length } = nb.cells;
+    return untrack(() => new Measured(length, (i) => heights.get(nb.cells[i].key) ?? 60 + 18 * Math.min(1000, nb.cells[i].source.length / 40) + (nb.cells[i].outputs.length ? 80 : 0)));
+  });
 
   // 셀 사이 틈(높이가 모두 같다)에 겹쳐 띄우는 '셀 더하기'(VS Code). 마우스를 올린 틈에만 보인다.
   const AddBar = (p: { at: number }) => (
@@ -313,34 +346,52 @@ export function NotebookBody(props: BodyProps) {
           </div>
         }
       >
-        <div class="nb-cells" data-probe="notebook.cells">
+        <div class="nb-cells" data-probe="notebook.cells" ref={setScroller}>
           <AddBar at={0} />
-          <Index each={nb.cells}>
-            {(cell, i) => (
-              <>
-                <CellView
-                  cell={cell()}
-                  index={i}
-                  count={nb.cells.length}
-                  selected={selected() === cell().key}
-                  running={!!running[cell().key]}
-                  onRun={() => runCells([cell().key])}
-                  onRunNext={() => runAndNext(cell().key)}
-                  language={language()}
-                  languageName={languageName()}
-                  locked={locked()}
-                  frames={frames}
-                  onSelect={() => setSelected(cell().key)}
-                  onSource={(s) => setSource(cell().key, s)}
-                  onMove={(by) => moveCell(cell().key, by)}
-                  onType={(type) => setType(cell().key, type)}
-                  onRemove={() => removeCell(cell().key)}
-                  onSave={() => void doc.saveNow()}
-                />
-                <AddBar at={i + 1} />
-              </>
+          <Show when={scroller()}>
+            {(el) => (
+              <Virtual
+                scroller={el()}
+                layout={layout()}
+                whole={nb.cells.length <= WHOLE}
+                measure={(i, height) => {
+                  layout().set(i, height);
+                  heights.set(nb.cells[i].key, height);
+                }}
+              >
+                {(i) => (
+                  // 자리가 아니라 셀에 묶는다. 셀을 옮기거나 지웠을 때 다른 셀의 편집기 문서가 붙지 않게.
+                  <Show when={nb.cells[i]} keyed>
+                    {(cell) => (
+                      <>
+                        <CellView
+                          cell={cell}
+                          index={i}
+                          count={nb.cells.length}
+                          selected={selected() === cell.key}
+                          running={!!running[cell.key]}
+                          onRun={() => runCells([cell.key])}
+                          onRunNext={() => runAndNext(cell.key)}
+                          language={language()}
+                          languageName={languageName()}
+                          locked={locked()}
+                          frames={frames}
+                          models={models}
+                          onSelect={() => setSelected(cell.key)}
+                          onSource={(s) => setSource(cell.key, s)}
+                          onMove={(by) => moveCell(cell.key, by)}
+                          onType={(type) => setType(cell.key, type)}
+                          onRemove={() => removeCell(cell.key)}
+                          onSave={() => void doc.saveNow()}
+                        />
+                        <AddBar at={i + 1} />
+                      </>
+                    )}
+                  </Show>
+                )}
+              </Virtual>
             )}
-          </Index>
+          </Show>
         </div>
       </Show>
     </div>
@@ -375,9 +426,10 @@ interface CellProps {
   index: number;
   count: number;
   selected: boolean;
-  language: LanguageSupport | null;
+  language: string;
   locked: boolean;
   frames: FrameHost;
+  models: CellModels;
   onSelect: () => void;
   onSource: (source: string) => void;
   onMove: (by: number) => void;
@@ -424,8 +476,10 @@ function CellView(props: CellProps) {
             }
           >
             <CellEditor
+              id={props.cell.key}
+              models={props.models}
               source={props.cell.source}
-              language={isCode() ? props.language : null}
+              language={isCode() ? props.language : ''}
               locked={props.locked}
               autofocus={props.cell.type === 'markdown'}
               onSource={(s) => props.onSource(s)}
@@ -484,9 +538,16 @@ function CellView(props: CellProps) {
   );
 }
 
+/** 화면에서 이만큼 떨어진 셀은 편집기를 두지 않는다(편집기 하나가 메모리를 수 MB 쓴다). */
+const NEAR = '1500px 0px';
+
 function CellEditor(props: {
+  /** 셀의 열쇠. `models`에서 이 셀의 문서를 찾는다. */
+  id: string;
+  models: CellModels;
   source: string;
-  language: LanguageSupport | null;
+  /** 언어를 고를 파일 이름. 비면 색을 넣지 않는다. */
+  language: string;
   locked: boolean;
   autofocus: boolean;
   onSource: (s: string) => void;
@@ -495,44 +556,112 @@ function CellEditor(props: {
   onDone: () => void;
 }) {
   let host!: HTMLDivElement;
-  const lang = new Compartment();
-  const lock = new Compartment();
-  let view: EditorView | null = null;
-  onMount(() => {
-    view = new EditorView({
-      parent: host,
-      state: EditorState.create({
-        doc: untrack(() => props.source),
-        extensions: [
-          cellLook(),
-          keymap.of([
-            { key: 'Shift-Enter', run: () => (props.onRunNext(), true) },
-            { key: 'Escape', run: () => (props.onDone(), true) },
-          ]),
-          editing(() => props.onSave()),
-          EditorView.lineWrapping,
-          lang.of(untrack(() => props.language) ?? []),
-          lock.of([]),
-          // eslint-disable-next-line solid/reactivity -- 편집기 알림이 올 때마다 그때의 콜백을 부른다
-          EditorView.updateListener.of((u) => {
-            if (u.docChanged && !u.transactions.some((tr) => tr.annotation(external))) props.onSource(u.state.doc.toString());
-          }),
-          EditorView.domEventHandlers({ blur: () => props.onDone() }),
-        ],
-      }),
+  let edit!: HTMLDivElement;
+  type Setup = Awaited<ReturnType<typeof loadMonaco>>;
+  let setup: Setup | null = null;
+  let model: ReturnType<Setup['createModel']> | null = null;
+  let listening: { dispose(): void } | undefined;
+  const [editor, setEditor] = createSignal<ReturnType<Setup['createCell']> | null>(null);
+  let near = untrack(() => props.autofocus);
+  let disposed = false;
+  /** 바깥에서 바뀐 글을 넣는 중이다. */
+  let external = false;
+
+  const text = () => joined(setup!.textOf(model!));
+  const show = async (seen: ReturnType<ReturnType<Setup['createCell']>['saveViewState']> = null) => {
+    setup = await loadMonaco();
+    if (disposed || !near || editor()) return;
+    const s = setup;
+    if (!model) {
+      const { id, models, source } = untrack(() => ({ id: props.id, models: props.models, source: props.source }));
+      model = models.get(id) ?? s.createModel([source]);
+      models.set(id, model);
+      if (text() !== source) s.replaceText(model, [source]);
+      listening = model.onDidChangeContent(() => {
+        // eslint-disable-next-line solid/reactivity -- 편집기 알림이 올 때마다 그때의 콜백을 부른다
+        if (!external) props.onSource(text());
+      });
+    }
+    const view = s.createCell(edit, model);
+    view.restoreViewState(seen);
+    if (untrack(() => props.locked)) s.lock(view);
+    const find = s.createFind(view, host);
+    s.onKeys(view, {
+      ...find.keys,
+      'Cmd+S': () => props.onSave(),
+      'Shift+Enter': () => props.onRunNext(),
+      Escape: () => find.close() || props.onDone(),
+    });
+    view.onDidBlurEditorText(() => {
+      // 찾기 창으로 옮긴 초점은 셀을 떠난 것이 아니다.
+      setTimeout(() => !host.contains(host.ownerDocument.activeElement) && props.onDone());
     });
     if (untrack(() => props.autofocus)) view.focus();
+    setEditor(view);
+  };
+  const hide = () => {
+    const view = editor();
+    if (!view || view.hasTextFocus()) return;
+    setEditor(null);
+    view.dispose();
+  };
+  const win = useWindow();
+  createEffect(() => {
+    const watch = new (win().IntersectionObserver)(
+      (entries) => {
+        near = entries[entries.length - 1].isIntersecting;
+        if (near) void show();
+        else hide();
+      },
+      { root: host.closest('.nb-cells'), rootMargin: NEAR },
+    );
+    watch.observe(host);
+    if (near) untrack(() => void show());
+    onCleanup(() => watch.disconnect());
   });
+  // 다른 창으로 옮겨졌다. 편집기만 새로 만들고 문서는 그대로 둔다.
+  createEffect(
+    on(
+      win,
+      () => {
+        const view = editor();
+        if (!view) return;
+        const seen = view.saveViewState();
+        setEditor(null);
+        view.dispose();
+        void show(seen);
+      },
+      { defer: true },
+    ),
+  );
   // 바깥에서 바뀐 글(디스크 변경, 내 것 버리기)을 편집기에 넣는다.
   createEffect(() => {
     const s = props.source;
-    if (view && view.state.doc.toString() !== s) replaceText(view, s);
+    if (!model || text() === s) return;
+    external = true;
+    setup!.replaceText(model, [s], untrack(editor) ?? undefined);
+    external = false;
   });
-  createEffect(() => view?.dispatch({ effects: lang.reconfigure(props.language ?? []) }));
-  createEffect(() =>
-    view?.dispatch({ effects: lock.reconfigure(props.locked ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []) }),
+  createEffect(() => {
+    const path = props.language;
+    // eslint-disable-next-line solid/reactivity -- 문법을 다 불러온 때의 이름과 견준다
+    if (editor()) void setup!.applyLanguage(setup!.monaco, model!, path, () => path === props.language);
+  });
+  createEffect(() => {
+    const view = editor();
+    if (view && props.locked) setup!.lock(view);
+  });
+  onCleanup(() => {
+    disposed = true;
+    untrack(editor)?.dispose();
+    listening?.dispose();
+  });
+  return (
+    <div class="nb-editor" ref={host} data-probe="notebook.editor">
+      <div ref={edit} />
+      <Show when={!editor()}>
+        <pre class="nb-plain">{props.source || ' '}</pre>
+      </Show>
+    </div>
   );
-  onCleanup(() => view?.destroy());
-  return <div class="nb-editor" ref={host} data-probe="notebook.editor" />;
 }
-

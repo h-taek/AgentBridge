@@ -16,3 +16,7 @@ Press [[⌘]][[K]] and type. Press [[Enter]] to open a result, or [[⌘]][[Enter
 ## Command palette
 
 Press [[⇧]][[⌘]][[P]], or type `>` at the start of the search box. Commands without a shortcut are available here too.
+
+## Open by path
+
+Press [[⇧]][[⌘]][[G]], or type `$` at the start of the search box, then enter a file path. You can also open files outside the project.

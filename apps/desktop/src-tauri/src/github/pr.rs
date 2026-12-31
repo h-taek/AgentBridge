@@ -11,16 +11,13 @@
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::compare::{Content, Versions, is_binary};
 use crate::error::{AppError, AppResult, NOT_FOUND};
 
 use super::checks::{self, CheckItem, Checks};
 use super::gh::{Gh, LONG};
 use super::lists::{self, Label};
 use super::repo::{self, HOST, Repo};
-
-/// diff 탭이 받는 한 쪽의 크기 상한. `git_file_versions`와 같다.
-/// 큰 파일 확인 기준(spec/02 6.3절, git/versions.rs와 같다).
-pub const MAX_BYTES: usize = 500 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -89,18 +86,6 @@ pub struct PrDetail {
     /// `mergeable` · `conflicting` · `unknown`.
     pub mergeable: String,
     pub timeline: Vec<Entry>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Versions {
-    pub root: String,
-    pub old: Option<String>,
-    pub new: Option<String>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub binary: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub too_large: bool,
 }
 
 fn text(v: &Value, key: &str) -> String {
@@ -336,14 +321,7 @@ pub fn encode_path(path: &str) -> String {
     out
 }
 
-enum Side {
-    /// PR 파일 상태가 `added`(옛 쪽) · `removed`(새 쪽)라 원래 없는 쪽. 조회하지 않는다.
-    Missing,
-    Big,
-    Data(Vec<u8>),
-}
-
-async fn content(gh: &Gh, repo: &Repo, path: &str, sha: &str, limit: usize) -> AppResult<Side> {
+async fn content(gh: &Gh, repo: &Repo, path: &str, sha: &str) -> AppResult<Content> {
     let endpoint = format!("{}/contents/{}?ref={sha}", repo.api(), encode_path(path));
     let args = [
         "api",
@@ -353,12 +331,9 @@ async fn content(gh: &Gh, repo: &Repo, path: &str, sha: &str, limit: usize) -> A
         "Accept: application/vnd.github.raw",
         &endpoint,
     ];
-    let out = gh.run(&args).await?.ok(&args)?;
-    Ok(if out.stdout.len() > limit {
-        Side::Big
-    } else {
-        Side::Data(out.stdout)
-    })
+    // GitHub은 100MB까지 준다(그보다 큰 파일은 저장소에 올리지 못한다). 느린 회선에서도 다 받게 긴 시한을 준다.
+    let out = gh.run_with(&args, None, LONG).await?.ok(&args)?;
+    Ok(Content::Memory(out.stdout))
 }
 
 /// 합치는 브랜치와 PR 머리의 공통 조상과 PR 머리 커밋. 공통 조상을 못 구하면 오류다.
@@ -399,9 +374,8 @@ pub async fn file_versions(
     pin: Option<&str>,
     number: u64,
     path: &str,
-    force: bool,
+    known: Option<&str>,
 ) -> AppResult<Versions> {
-    let limit = if force { usize::MAX } else { MAX_BYTES };
     let (root, repo) = repo::find(cwd, pin).await?;
     let files = files_in(gh, &repo, number).await?;
     let file = files
@@ -409,39 +383,37 @@ pub async fn file_versions(
         .find(|f| f.path == path)
         .ok_or_else(|| AppError::new(NOT_FOUND, "이 PR에서 바뀐 파일이 아니다"))?;
     let (base_sha, head_sha) = merge_base(gh, &repo, number).await?;
+    let mut v = Versions {
+        root,
+        stamp: format!("{base_sha}|{head_sha}"),
+        ..Versions::default()
+    };
+    if known == Some(v.stamp.as_str()) {
+        v.unchanged = true;
+        return Ok(v);
+    }
+    // PR 파일 상태가 `added`(옛 쪽) · `removed`(새 쪽)라 원래 없는 쪽은 조회하지 않는다.
     let old_path = file.previous_path.as_deref().unwrap_or(path);
     let old = async {
         if file.status == "A" {
-            Ok(Side::Missing)
+            Ok(None)
         } else {
-            content(gh, &repo, old_path, &base_sha, limit).await
+            content(gh, &repo, old_path, &base_sha).await.map(Some)
         }
     };
     let new = async {
         if file.status == "D" {
-            Ok(Side::Missing)
+            Ok(None)
         } else {
-            content(gh, &repo, path, &head_sha, limit).await
+            content(gh, &repo, path, &head_sha).await.map(Some)
         }
     };
     let (old, new) = tokio::join!(old, new);
     let (old, new) = (old?, new?);
-    let binary = |s: &Side| matches!(s, Side::Data(b) if b.iter().take(8000).any(|x| *x == 0));
-    let mut v = Versions {
-        root,
-        ..Versions::default()
-    };
-    if binary(&old) || binary(&new) {
+    if old.iter().chain(&new).any(|c| is_binary(c)) {
         v.binary = true;
-    } else if matches!(old, Side::Big) || matches!(new, Side::Big) {
-        v.too_large = true;
     } else {
-        let read = |s: Side| match s {
-            Side::Data(b) => Some(String::from_utf8_lossy(&b).into_owned()),
-            _ => None,
-        };
-        v.old = read(old);
-        v.new = read(new);
+        (v.old, v.new) = (old, new);
     }
     Ok(v)
 }

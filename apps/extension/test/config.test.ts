@@ -91,9 +91,15 @@ describe('settings/config — openSettingsFile', () => {
   });
 
   it('파일이 아직 없으면 같은 경로의 untitled 문서로 열어(저장하면 그 자리에 생김) 파일을 미리 만들지 않는다', async () => {
-    await openSettingsFile('/h/ergane/settings.json', () => false);
+    await openSettingsFile('/h/ergane/settings.json', (p) => p === '/h/ergane');
     assert.equal(calls[0].cmd, 'vscode.open');
     assert.equal(calls[0].uri.scheme, 'untitled');
     assert.equal(calls[0].uri.fsPath, '/h/ergane/settings.json');
+  });
+
+  // 잡는 결함: 옛 창을 기다리는 동안 연 설정을 저장하면 저장 루트가 생겨 core가 AgentBridge 데이터를 옮기지 않는다.
+  it('저장 루트가 아직 없으면 열지 않는다', async () => {
+    await openSettingsFile('/h/ergane/settings.json', () => false);
+    assert.equal(calls.length, 0);
   });
 });

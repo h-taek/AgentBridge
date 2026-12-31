@@ -19,7 +19,7 @@ const m = vi.hoisted(() => ({
   closed: 0,
   checkout: vi.fn(async () => true),
   setTabData: vi.fn(),
-  state: { workspaces: [] as unknown[] },
+  state: { workspaces: [] as unknown[], windows: [] },
 }));
 vi.mock('../../panels/github/api', () => ({ ...m.api, repoKey: (r: { owner: string; name: string }) => `${r.owner}/${r.name}` }));
 vi.mock('../../panels/github/actions', () => ({ checkoutPr: m.checkout, prTabId: (c: string, n: number) => `pr:${c}:${n}` }));

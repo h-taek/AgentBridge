@@ -182,12 +182,25 @@ same after every `agent send`.
   names from the code or from your replies. The task part is three to six
   words that make sense in a list on their own, without the project's name,
   ids, paths or pull request numbers.
-- Model: 'Check the model table first', 'Choosing a sub' and 'Remaining usage'
-  in the `ergane-orchestration` skill. Research takes the tier of research
-  there, a change thread the tier of its implementation, an orchestrator
-  `smart`. If the user names a model, use it, unless its tier is `off`: then
-  say so and ask for another. The rule of that skill to ask before using
-  `frontier` holds here too.
+- Model: 'Check the model table first' and 'Choosing a sub' in the
+  `ergane-orchestration` skill. Research takes the tier of research there, a
+  change thread the tier of its implementation, an orchestrator `smart`. If
+  the user names a model, use it, unless its tier is `off`: then say so and
+  ask for another. The rule of that skill to ask before using `frontier` holds
+  here too.
+
+### Remaining usage — check it before every hand-off
+
+Right before each `agent start` and each `agent send`, run
+`agent models --harness <harness>` for the harness you are about to use.
+Decide from that run only: a number you read earlier is out of date.
+
+- When what is left may not cover the work, do not hand it off. Judge by what
+  that thread, or one like it, has used so far.
+- For a new thread, choose another harness.
+- For a thread that is already at work, ask the user. Tell them what is left,
+  as that run printed it, and when it resets. Let them choose between a new
+  thread on another harness and waiting for the reset.
 
 ### Clearing what blocks a thread
 

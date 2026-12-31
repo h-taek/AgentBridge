@@ -115,6 +115,18 @@ pub fn uninstall(home: &HomeEnv) -> Result<UninstallReport, CoreError> {
     Ok(UninstallReport { lines })
 }
 
+/// 하니스 전역 설정에서 옛 이름(AgentBridge)의 훅·규칙·스킬만 걷는다(spec/03 12.3절). 하나를 고치지 못해도 나머지를 걷고,
+/// 고치지 못한 것과 사유를 돌려준다.
+pub(crate) fn remove_old_names(home: &HomeEnv) -> Vec<String> {
+    let (_, mut failures) = hooks::remove_hooks_and_rules(home, hooks::Which::Old);
+    failures.extend(
+        skills::remove_old_skills(home)
+            .iter()
+            .map(|p| format!("{}: 지우지 못했다", p.display())),
+    );
+    failures
+}
+
 fn unique_bin_tmp(installed: &Path) -> PathBuf {
     static SEQ: AtomicU64 = AtomicU64::new(1);
     let ms = SystemTime::now()

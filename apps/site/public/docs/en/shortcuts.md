@@ -9,6 +9,7 @@ Shortcuts for the desktop app. They cannot be changed.
 | [[⌘]][[N]] | New session |
 | [[⌘]][[K]] | Search |
 | [[⇧]][[⌘]][[P]] | Command palette |
+| [[⇧]][[⌘]][[G]] | Open by path |
 | [[⌘]][[,]] | Settings |
 | [[⌘]][[B]] | Toggle the left panel |
 

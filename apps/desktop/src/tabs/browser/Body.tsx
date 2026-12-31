@@ -112,7 +112,8 @@ export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visibl
             }}
             onWebReport={report}
             onSource={(page) => {
-              openFileTab(page);
+              // 이 탭이 있는 칸에서 편집기 탭으로 바꾼다(칸이 잠겨 있어도).
+              openFileTab(page, { groupId: findTab(state, props.tab.id)?.groupId });
               closeTab(props.tab.id);
             }}
           />

@@ -1,7 +1,6 @@
 // SSH 원격 연결 창(spec/02 6.12절, 목업 11 '원격 연결'): 호스트 고르기 · 호스트 추가 · 원격 폴더 고르기, 그리고 `ssh`가 묻는 비밀번호 · 키 암호 ·
 // 처음 보는 호스트 키. 물음 창은 어느 화면에서든 물음이 오면 맨 위에 뜬다.
-import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
-import { render } from 'solid-js/web';
+import { For, Match, Show, Switch, createComputed, createEffect, createMemo, createSignal, on, onCleanup, untrack } from 'solid-js';
 import { addConfigHost, answerQuestion, configHosts, connectHost, hostState, online, onHostState, questions, savedHosts, type Question } from '../../core/devices';
 import { homeOf } from '../../core/home';
 import { refOf, type Device } from '../../core/ref';
@@ -10,8 +9,10 @@ import { AppError } from '../../invoke';
 import { fsList } from '../../panels/files/api';
 import { errorText } from '../../state/store';
 import { Icon } from '../../ui/icons';
+import { createFloat } from '../float';
 import { Dialog } from './Dialog';
-import { fingerprint, foldersShown, parentDir, splitTyped } from './model';
+import { parentDir, splitTyped } from '../../panels/files/typedPath';
+import { fingerprint, foldersShown } from './model';
 import './remote.css';
 
 type Step = { at: 'hosts'; wait?: Device } | { at: 'add' } | { at: 'folder'; host: Device };
@@ -26,6 +27,7 @@ const [flow, setFlow] = createSignal<Flow | null>(null);
 export function pickRemoteFolder(): Promise<string | null> {
   mountRemoteDialogs();
   flow()?.done(null);
+  place!();
   return new Promise((resolve) => {
     const done = (path: string | null) => {
       setFlow(null);
@@ -37,12 +39,10 @@ export function pickRemoteFolder(): Promise<string | null> {
 
 const go = (step: Step) => setFlow((f) => f && { ...f, step });
 
-let mounted = false;
+let place: (() => void) | null = null;
 /** 물음 창이 언제든 뜨도록 앱이 뜰 때 한 번 붙인다. */
 export function mountRemoteDialogs(): void {
-  if (mounted) return;
-  mounted = true;
-  render(() => <RemoteDialogs />, document.body.appendChild(document.createElement('div')));
+  place ??= createFloat(() => <RemoteDialogs />);
 }
 
 function RemoteDialogs() {
@@ -50,6 +50,13 @@ function RemoteDialogs() {
     const s = flow()?.step;
     return s?.at === at ? (s as Extract<Step, { at: A }>) : null;
   };
+  // 물음은 연결 창이 떠 있지 않을 때 초점이 있는 창에 띄운다.
+  createComputed(
+    on(
+      () => questions()[0] !== undefined,
+      (asking) => asking && untrack(flow) === null && place?.(),
+    ),
+  );
   // 기다리던 호스트가 붙으면 폴더 고르기로 간다. 실패하면 고르기로 돌아간다(이유는 알림이 보인다).
   onCleanup(
     onHostState((s) => {

@@ -272,6 +272,17 @@ mod imp {
         }
     }
 
+    /// `parent` 안의 감싼 뷰 가운데 맨 아래 것.
+    pub unsafe fn lowest_in(parent: *mut AnyObject) -> Option<*mut AnyObject> {
+        unsafe {
+            let views: *mut AnyObject = msg_send![parent, subviews];
+            let count: usize = msg_send![views, count];
+            (0..count)
+                .map(|i| msg_send![views, objectAtIndex: i])
+                .find(|v| !web_in(*v).is_null())
+        }
+    }
+
     /// 탭 웹뷰를 감싸 같은 부모 안에서 `above` 바로 아래에 둔다.
     pub unsafe fn wrap(tab: *mut AnyObject, parent: *mut AnyObject, above: *mut AnyObject) {
         unsafe {
@@ -350,6 +361,17 @@ mod imp {
         }
     }
 
+    /// 다른 창으로 옮기기 전에 감싼 뷰를 떼고 웹뷰의 가로 자리를 `x`로 둔다. 다시 감싸면 그 자리에 놓인다.
+    pub fn lift(tab: *mut c_void, x: f64) {
+        remove(tab);
+        // with_webview가 넘긴 살아 있는 웹뷰다.
+        unsafe {
+            let tab = tab as *mut AnyObject;
+            let frame: NSRect = msg_send![tab, frame];
+            let _: () = msg_send![tab, setFrameOrigin: NSPoint::new(x, frame.origin.y)];
+        }
+    }
+
     /// 탭을 닫기 전에 감싼 뷰를 창에서 뗀다. 웹뷰는 wry가 놓는다.
     pub fn remove(tab: *mut c_void) {
         unsafe {
@@ -368,9 +390,10 @@ mod imp {
     use super::super::policy::Bounds;
 
     pub fn place(_tab: *mut c_void, _frame: Bounds, _page: Option<(u32, u32)>, _zoom: f64) {}
+    pub fn lift(_tab: *mut c_void, _x: f64) {}
     pub fn remove(_tab: *mut c_void) {}
 }
 
 #[cfg(target_os = "macos")]
-pub(super) use imp::{around, of, unattended, web_in, wrap};
-pub use imp::{place, remove};
+pub(super) use imp::{around, lowest_in, of, unattended, web_in, wrap};
+pub use imp::{lift, place, remove};

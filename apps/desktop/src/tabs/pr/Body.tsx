@@ -11,6 +11,7 @@ import { errorText, setTabData, state } from '../../state/store';
 import type { Tab } from '../../state/model';
 import { MarkdownDoc } from '../../ui/markdown';
 import { Icon } from '../../ui/icons';
+import { onWindow } from '../../ui/windows';
 import { checkoutPr, type PrTabData } from '../../panels/github/actions';
 import {
   githubMergeMethod,
@@ -152,12 +153,9 @@ export function PrBody(props: { tab: Tab & { data: PrTabData }; visible: boolean
   const onFocus = () => {
     if (props.visible) void reload();
   };
-  onMount(() => {
-    void reload();
-    window.addEventListener('focus', onFocus);
-  });
+  onMount(() => void reload());
+  onWindow('focus', onFocus);
   onCleanup(() => {
-    window.removeEventListener('focus', onFocus);
     gone = true;
     dropReview();
   });

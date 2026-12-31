@@ -93,3 +93,57 @@ export const l10n = {
 
 // 익스텐션 실행 모드 (vscode.ExtensionMode).
 export const ExtensionMode = { Production: 1, Development: 2, Test: 3 } as const;
+
+export class TabInputText {
+  readonly uri: ReturnType<typeof Uri.file>;
+  constructor(uri: ReturnType<typeof Uri.file>) {
+    this.uri = uri;
+  }
+}
+
+export class TabInputTextDiff {
+  readonly original: ReturnType<typeof Uri.file>;
+  readonly modified: ReturnType<typeof Uri.file>;
+  constructor(original: ReturnType<typeof Uri.file>, modified: ReturnType<typeof Uri.file>) {
+    this.original = original;
+    this.modified = modified;
+  }
+}
+
+export class TabInputCustom {
+  readonly uri: ReturnType<typeof Uri.file>;
+  readonly viewType: string;
+  constructor(uri: ReturnType<typeof Uri.file>, viewType: string) {
+    this.uri = uri;
+    this.viewType = viewType;
+  }
+}
+
+export class TabInputWebview {
+  readonly viewType: string;
+  constructor(viewType: string) {
+    this.viewType = viewType;
+  }
+}
+
+export class TabInputNotebook {
+  readonly uri: ReturnType<typeof Uri.file>;
+  readonly notebookType: string;
+  constructor(uri: ReturnType<typeof Uri.file>, notebookType: string) {
+    this.uri = uri;
+    this.notebookType = notebookType;
+  }
+}
+
+export class TabInputNotebookDiff {
+  readonly original: ReturnType<typeof Uri.file>;
+  readonly modified: ReturnType<typeof Uri.file>;
+  readonly notebookType: string;
+  constructor(original: ReturnType<typeof Uri.file>, modified: ReturnType<typeof Uri.file>, notebookType: string) {
+    this.original = original;
+    this.modified = modified;
+    this.notebookType = notebookType;
+  }
+}
+
+export class TabInputTerminal {}

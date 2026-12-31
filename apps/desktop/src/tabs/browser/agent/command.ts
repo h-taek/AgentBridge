@@ -6,7 +6,7 @@ import { deviceOf, LOCAL, pathOf, type Device } from '../../../core/ref';
 import { deviceOfSession } from '../../../core/sessionDevice';
 import type { BrowserCommandParams } from '@ergane/ui/protocol';
 import { request } from '../../../core/client';
-import { findTab } from '../../../state/actions';
+import { allViews, findTab, findWorkspace, tabsOf } from '../../../state/actions';
 import { closeTab, findSessionTab, setTabData, state } from '../../../state/store';
 import { rootsOf } from '../../../panels/files/roots';
 import { rawMessage } from '../../../invoke';
@@ -297,8 +297,8 @@ async function executeInner(p: Context & { argv: string[] }, nested: boolean, ac
   try {
     if (name === 'tabs') {
       const lines: string[] = [];
-      for (const w of state.workspaces) for (const g of Object.values(w.groups)) for (const t of g.tabs) {
-        if (t.kind !== 'browser' || (w.workspaceId !== p.workspaceId && ownerOf(t.id)?.sessionId !== p.sessionId)) continue;
+      for (const at of allViews(state)) for (const t of tabsOf(at)) {
+        if (t.kind !== 'browser' || (findWorkspace(state, at.path)?.workspaceId !== p.workspaceId && ownerOf(t.id)?.sessionId !== p.sessionId)) continue;
         const data = t.data as BrowserTabData, v = viewportOf(t.id);
         const title = isFileAddress(data.address) ? fileTitle(data.address) : data.title || t.title;
         lines.push(`${agentTabId(t.id)} ${title} — ${data.address}${v.kind === 'size' ? ` (${v.width}x${v.height})` : ''} [${standing(t.id, p.sessionId)}]`);
@@ -310,7 +310,7 @@ async function executeInner(p: Context & { argv: string[] }, nested: boolean, ac
       const place = findSessionTab(p.sessionId);
       if (!w || !place || place.path !== w.path) throw new Error('세션의 워크스페이스 또는 세션 탭이 없다.');
       const address = a[0] ? await resolveAddress(a[0], w.path) : '';
-      const id = openAgentTab(w.path, place.groupId, ''); grantOpened(id, p.sessionId); wake(id);
+      const id = openAgentTab(w.path, '', p.sessionId); grantOpened(id, p.sessionId); wake(id);
       setSummary(id, p.sessionId, value('--summary'));
       activate(id);
       if (address) { ensureActive(); setTabData(id, { address } satisfies BrowserTabData); awaitFirstPage(id); }

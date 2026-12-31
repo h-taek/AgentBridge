@@ -6,7 +6,7 @@ import { confirm, openMenu, overlayOpen } from '.';
 
 let dispose: () => void;
 beforeEach(() => {
-  dispose = render(() => <OverlayHost />, document.body);
+  dispose = render(() => <OverlayHost window={null} />, document.body);
 });
 afterEach(() => dispose());
 
@@ -24,7 +24,7 @@ describe('confirm', () => {
     const first = confirm({ title: 'a', actions });
     key('Escape');
     expect(await first).toBeNull();
-    expect(overlayOpen()).toBe(false);
+    expect(overlayOpen(null)).toBe(false);
 
     const second = confirm({ title: 'b', actions });
     document.body.focus();
@@ -45,7 +45,7 @@ describe('menu', () => {
     expect(await first).toBeNull();
 
     item('Off').click();
-    expect(overlayOpen()).toBe(true);
+    expect(overlayOpen(null)).toBe(true);
     key('ArrowDown');
     key('Enter');
     expect(await second).toBe('on');

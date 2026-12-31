@@ -149,7 +149,7 @@ pub fn render_skill_md(dir_name: &str, cli_path: &Path, coordinator: bool) -> Op
 /// `SKILL.md` 본문의 마지막 비어 있지 않은 줄에서 버전 주석을 읽는다.
 pub fn extract_skill_version(markdown: &str) -> Option<String> {
     static VERSION: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^[0-9]+\.[0-9]+\.[0-9]+(?:\+dev(?:\.[0-9A-Za-z-]+)*)?$")
+        Regex::new(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-dev\.[0-9]+)?(?:\+dev(?:\.[0-9A-Za-z-]+)*)?$")
             .expect("skill version pattern")
     });
     let last = markdown
@@ -444,6 +444,10 @@ mod tests {
         assert_eq!(
             extract_skill_version("<!-- @ergane-skill-version 0.9.0+dev.local -->").as_deref(),
             Some("0.9.0+dev.local")
+        );
+        assert_eq!(
+            extract_skill_version("<!-- @ergane-skill-version 0.9.0-dev.12 -->").as_deref(),
+            Some("0.9.0-dev.12")
         );
     }
 

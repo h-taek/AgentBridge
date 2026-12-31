@@ -70,6 +70,7 @@ import type { WhatsNewTakeParams } from "./WhatsNewTakeParams";
 import type { WhatsNewTakeResult } from "./WhatsNewTakeResult";
 import type { WorkspaceListResult } from "./WorkspaceListResult";
 import type { WorkspaceRef } from "./WorkspaceRef";
+import type { WorkspaceReleasedParams } from "./WorkspaceReleasedParams";
 import type { WorkspaceRenameParams } from "./WorkspaceRenameParams";
 
 export const PROTOCOL = 1;
@@ -100,6 +101,7 @@ export type RequestMap = {
   "board.setHidden": { params: BoardSetHiddenParams; result: Empty };
   "workspace.rename": { params: WorkspaceRenameParams; result: Empty };
   "workspace.delete": { params: WorkspaceRef; result: Empty };
+  "workspace.released": { params: WorkspaceReleasedParams; result: Empty };
   "workspace.list": { params: Empty; result: WorkspaceListResult };
   "context.get": { params: WorkspaceRef; result: ContextGetResult };
   "context.refine": { params: WorkspaceRef; result: ContextRefineResult };
@@ -171,6 +173,7 @@ export const METHOD_NAMES: readonly MethodName[] = [
   "board.setHidden",
   "workspace.rename",
   "workspace.delete",
+  "workspace.released",
   "workspace.list",
   "context.get",
   "context.refine",

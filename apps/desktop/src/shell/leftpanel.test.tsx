@@ -306,10 +306,12 @@ describe('no-folder workspace', () => {
 
 describe('project delete', () => {
   // 잡는 결함: 프로젝트 삭제가 확인 없이 지우거나, core 삭제(workspace.delete)가 실패했는데 목록에서 빠져 데이터가 남은 채
-  // 사라져 보이거나, 성공했는데 목록에 남는다.
+  // 사라져 보이거나, 성공했는데 목록에 남는다. 확인 창이 다른 화면에서 작업 중인 세션을 보이지 않는다. 지우지 못했는데 이
+  // 화면의 탭을 닫아 버린다.
   it('asks first, deletes through the core, and drops the project from the list only after it succeeded', async () => {
     vi.resetModules();
-    list = [item(1)];
+    // 이 앱에 탭이 없는(다른 화면에서 도는) 작업 중 세션.
+    list = [item(1, 'running')];
     const overlays = await import('../overlays');
     const client = await import('../core/client');
     const store = await import('../state/store');
@@ -330,18 +332,25 @@ describe('project delete', () => {
       await flush();
     };
 
-    vi.mocked(overlays.confirm).mockResolvedValueOnce('cancel');
+    const confirm = vi.mocked(overlays.confirm);
+    confirm.mockResolvedValueOnce('cancel');
     await rightClick();
+    expect(confirm.mock.calls.at(-1)![0].list).toEqual([expect.anything(), expect.objectContaining({ harness: 'claude' })]);
     expect(deletes()).toHaveLength(0);
     expect(store.state.listed).toEqual(['/ws']);
 
     vi.mocked(overlays.confirm).mockResolvedValueOnce('delete');
-    req.mockRejectedValueOnce(new Error('busy'));
-    store.closeWorkspace('/ws');
+    const answer = req.getMockImplementation()!;
+    req.mockImplementation(async (m, ...rest) => {
+      if (m === 'workspace.delete') throw new Error('busy');
+      return answer(m, ...rest);
+    });
     await rightClick();
     expect(deletes()).toEqual([['workspace.delete', { workspaceId: 'id:/ws' }]]);
     expect(store.state.listed).toEqual(['/ws']);
+    expect(store.state.workspaces.map((w) => w.path)).toEqual(['/ws']);
     expect(overlays.toast).toHaveBeenCalled();
+    req.mockImplementation(answer);
 
     vi.mocked(overlays.confirm).mockResolvedValueOnce('delete');
     await rightClick();

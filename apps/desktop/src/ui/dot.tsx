@@ -3,6 +3,7 @@
 import colors from '@ergane/assets/colors.json';
 import type { Harness, SessionActivity } from '@ergane/ui/protocol';
 import { Match, Switch } from 'solid-js';
+import { everyWindow } from './windows';
 
 const COLORS = colors as Record<Harness, string>;
 const R = 6;
@@ -10,9 +11,11 @@ const R = 6;
 export const harnessColor = (h: Harness) => COLORS[h] ?? 'var(--fg)';
 
 // 도는 점은 모두 같은 순간에 움직인다. 뜬 시각대로 두면 점마다 다른 때에 움직여 창을 다시 합성하는 횟수가 점 수만큼 는다(research 13 20절).
-document.addEventListener('animationstart', (e) => {
-  if (e.animationName !== 'dot-spin') return;
-  for (const a of (e.target as Element).getAnimations()) a.startTime = 0;
+everyWindow((w) => {
+  w.document.addEventListener('animationstart', (e) => {
+    if (e.animationName !== 'dot-spin') return;
+    for (const a of (e.target as Element).getAnimations()) a.startTime = 0;
+  });
 });
 
 export function StatusDot(props: { harness: Harness; activity: SessionActivity; closed?: boolean; size?: number }) {

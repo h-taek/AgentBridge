@@ -7,6 +7,7 @@
 import { createSignal } from 'solid-js';
 import { overlayState } from '../overlays';
 import { searchOpen } from '../overlays/search/state';
+import { everyWindow, shownIn } from '../ui/windows';
 
 export interface Command {
   id: string;
@@ -21,7 +22,8 @@ export interface Command {
   webPageKeybinding?: string;
   /** 거짓이면 단축키·검색 실행을 하지 않는다. */
   when?: () => boolean;
-  run: () => void | Promise<void>;
+  /** `groupId`는 탭을 여는 명령을 칸의 '+'에서 부를 때 누른 칸이다. */
+  run: (groupId?: string) => void | Promise<void>;
 }
 
 const [read, write] = createSignal(0);
@@ -53,10 +55,10 @@ export function getCommand(id: string): Command | undefined {
 }
 
 /** when이 참인 명령만 실행한다. 실행했으면 true. */
-export async function runCommand(id: string): Promise<boolean> {
+export async function runCommand(id: string, groupId?: string): Promise<boolean> {
   const c = table().map.get(id);
   if (!c || (c.when && !c.when())) return false;
-  await c.run();
+  await c.run(groupId);
   return true;
 }
 
@@ -128,19 +130,21 @@ export function commandForKey(e: KeyboardEvent): Command | undefined {
   return allCommands().find((c) => c.keybinding && matches(c.keybinding, e) && (!c.when || c.when()));
 }
 
-/** 창의 키 입력에서 단축키를 받는다(터미널·입력 칸보다 먼저, capture). 공통 틀이 한 번 부른다. */
-export function listenKeybindings(target: Window = window): () => void {
-  const onKey = (e: KeyboardEvent) => {
-    // 메뉴·확인 창이 떠 있는 동안에는 단축키를 받지 않는다(그 오버레이의 키가 먼저다).
-    if (e.isComposing || e.defaultPrevented || overlayState.dialog() || overlayState.menu()) return;
-    const c = commandForKey(e);
-    if (!c) return;
-    // 검색 창이 떠 있는 동안은 ⌘K(닫기)만 받는다. 나머지 키는 검색 창이 처리한다.
-    if (searchOpen() && c.id !== 'search.open') return;
-    e.preventDefault();
-    e.stopPropagation();
-    void c.run();
-  };
-  target.addEventListener('keydown', onKey, true);
-  return () => target.removeEventListener('keydown', onKey, true);
+/** 창마다 키 입력에서 단축키를 받는다(터미널·입력 칸보다 먼저, capture). 공통 틀이 한 번 부른다. */
+export function listenKeybindings(): () => void {
+  return everyWindow((target, id) => {
+    const onKey = (e: KeyboardEvent) => {
+      // 메뉴·확인 창이 이 창에 떠 있는 동안에는 단축키를 받지 않는다(그 오버레이의 키가 먼저다).
+      if (e.isComposing || e.defaultPrevented || shownIn(overlayState.dialog(), id) || shownIn(overlayState.menu(), id)) return;
+      const c = commandForKey(e);
+      if (!c) return;
+      // 검색 창이 떠 있는 동안은 ⌘K(닫기)만 받는다. 나머지 키는 검색 창이 처리한다.
+      if (searchOpen() && c.id !== 'search.open') return;
+      e.preventDefault();
+      e.stopPropagation();
+      void c.run();
+    };
+    target.addEventListener('keydown', onKey, true);
+    return () => target.removeEventListener('keydown', onKey, true);
+  });
 }

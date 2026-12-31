@@ -1,25 +1,31 @@
-// 찾기 · 바꾸기 창(FindPanel.tsx): 창의 단추 · 입력 · 키가 @codemirror/search에 닿고, 그 결과가 창에 보인다.
-import { openSearchPanel } from '@codemirror/search';
-import { EditorState } from '@codemirror/state';
-import { EditorView } from '@codemirror/view';
+// 찾기 · 바꾸기 창(FindPanel.tsx): 창의 단추 · 입력 · 키가 Monaco의 찾기에 닿고, 그 결과가 창에 보인다.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { setLanguage } from '../../i18n';
-import { editing } from './cm';
+import { createEditor, createFind, createModel, type Editor, type Find } from './monaco/setup';
 
 beforeAll(() => setLanguage('ko'));
 
-let view: EditorView;
+let editor: Editor;
+let find: Find;
+let host: HTMLElement;
 afterEach(() => {
-  view.destroy();
-  view.dom.remove();
+  editor.getModel()!.dispose();
+  editor.dispose();
+  host.remove();
 });
 
-function open(doc: string, selection?: { anchor: number; head: number }): void {
-  view = new EditorView({ parent: document.body, state: EditorState.create({ doc, selection, extensions: [editing(() => {})] }) });
-  openSearchPanel(view);
+const select = (startColumn: number, endColumn: number) => editor.setSelection({ startLineNumber: 1, endLineNumber: 1, startColumn, endColumn });
+
+function open(doc: string, selection?: [number, number]): void {
+  host = document.createElement('div');
+  document.body.append(host);
+  editor = createEditor(host, { model: createModel([doc]), wrap: false });
+  if (selection) select(...selection);
+  find = createFind(editor, host);
+  find.open();
 }
 
-const one = <T extends Element>(selector: string) => view.dom.querySelector<T>(selector)!;
+const one = <T extends Element>(selector: string) => host.querySelector<T>(selector)!;
 const field = (name: '찾기' | '바꾸기') => one<HTMLInputElement>(`input[aria-label="${name}"]`);
 const button = (name: string) => one<HTMLButtonElement>(`button[aria-label="${name}"]`);
 const count = () => one('.fnd .n').textContent;
@@ -28,9 +34,10 @@ function type(name: '찾기' | '바꾸기', text: string): void {
   field(name).dispatchEvent(new InputEvent('input', { bubbles: true }));
 }
 function press(el: Element, key: string, keyCode: number, shiftKey = false): void {
-  el.dispatchEvent(new KeyboardEvent('keydown', { key, keyCode, shiftKey, bubbles: true, cancelable: true }));
+  el.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, keyCode, shiftKey, bubbles: true, cancelable: true }));
 }
-const selected = () => view.state.selection.main.from;
+/** 고른 자리의 시작(0부터). */
+const selected = () => editor.getSelection()!.startColumn - 1;
 
 describe('find panel', () => {
   // 잡는 결함: 결과 수나 지금 몇 번째인지가 틀리게 보인다. 결과가 없는데 '결과 없음'이 안 뜬다.
@@ -44,6 +51,15 @@ describe('find panel', () => {
     expect(count()).toBe('3개 중 1');
     type('찾기', 'abc');
     expect(count()).toBe('결과 없음');
+  });
+
+  // 잡는 결함: 붙어 있는 결과에서 앞 결과와 헷갈려 몇 번째인지가 '?'로 보인다.
+  it('tells adjoining matches apart', () => {
+    open('abab');
+    type('찾기', 'ab');
+    press(field('찾기'), 'Enter', 13);
+    press(field('찾기'), 'Enter', 13);
+    expect(count()).toBe('2개 중 2');
   });
 
   // 잡는 결함: 조건 단추가 다른 조건에 물려 있거나 눌러도 결과가 안 바뀐다.
@@ -73,18 +89,17 @@ describe('find panel', () => {
     expect(selected()).toBe(0);
     field('찾기').focus();
     press(field('찾기'), 'Escape', 27);
-    expect(view.dom.querySelector('.fnd')).toBeNull();
-    expect(view.hasFocus).toBe(true);
+    expect(host.querySelector('.fnd')).toBeNull();
+    expect(editor.hasTextFocus()).toBe(true);
   });
 
   // 잡는 결함: 창이 열린 채 글을 골라 ⌘F를 다시 누르면 입력 칸에 이전 글이 남는다.
   // 기대값 출처: 지금까지의 동작(고른 글이 찾는 글이 된다).
   it('takes the selected text when find is invoked again', () => {
-    open('one two two', { anchor: 0, head: 3 });
+    open('one two two', [1, 4]);
     expect(field('찾기').value).toBe('one');
-    view.dispatch({ selection: { anchor: 4, head: 7 } });
-    view.focus();
-    openSearchPanel(view);
+    select(5, 8);
+    find.open();
     expect(field('찾기').value).toBe('two');
     expect(count()).toBe('2개 중 1');
   });
@@ -93,17 +108,17 @@ describe('find panel', () => {
   // 기대값 출처: 'ab ab ab'에서 첫 결과 하나 바꾸면 'X ab ab', 다음 하나는 'X X ab', 남은 것을 모두 바꾸면 'X X X'.
   it('unfolds the replace row and replaces one match or all', () => {
     open('ab ab ab');
-    expect(view.dom.querySelector('input[aria-label="바꾸기"]')).toBeNull();
+    expect(host.querySelector('input[aria-label="바꾸기"]')).toBeNull();
     button('바꾸기 설정/해제').click();
     type('찾기', 'ab');
     type('바꾸기', 'X');
     press(field('찾기'), 'Enter', 13);
     button('바꾸기').click();
-    expect(view.state.doc.toString()).toBe('X ab ab');
+    expect(editor.getValue()).toBe('X ab ab');
     press(field('바꾸기'), 'Enter', 13);
-    expect(view.state.doc.toString()).toBe('X X ab');
+    expect(editor.getValue()).toBe('X X ab');
     button('모두 바꾸기').click();
-    expect(view.state.doc.toString()).toBe('X X X');
+    expect(editor.getValue()).toBe('X X X');
     expect(count()).toBe('결과 없음');
     // 바꿀 글 칸에 있다가 접으면 초점이 찾기 칸에 남는다(Esc가 계속 듣는다).
     field('바꾸기').focus();

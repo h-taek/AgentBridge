@@ -14,6 +14,7 @@ use serde_json::json;
 use crate::error::{AppError, AppResult, CONFLICT, INVALID, IO};
 
 use super::access::is_excluded_name;
+use super::pieces::{Digest, Reading, Saving};
 
 /// 이보다 큰 파일은 확인 없이는 내용을 싣지 않는다(편집기의 큰 파일 확인, spec/02 6.3절).
 pub const MAX_READ_BYTES: u64 = 500 * 1024 * 1024;
@@ -28,23 +29,33 @@ pub struct Entry {
     pub is_symlink: bool,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadResult {
+    /// `reading`이 있으면 첫 조각이다.
     pub content: Option<String>,
+    /// 내용을 끝까지 읽지 않았으면 크기 · 고친 시각으로 지은 것이다(조각이 더 있으면 마지막 조각이 내용의 버전을 준다).
     pub version: String,
     pub binary: bool,
     pub too_large: bool,
+    /// 파일 크기(바이트).
+    pub size: u64,
+    /// 화면이 아는 버전 그대로다. 내용을 싣지 않는다.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unchanged: bool,
+    /// 남은 조각을 읽을 파일.
+    #[serde(skip)]
+    pub reading: Option<Reading>,
 }
 
 /// 내용의 버전. 내용이 같으면 같다 — 자기 저장의 감시 메아리나 내용이 그대로인 변경은 바뀐 것으로 보지 않는다.
 pub fn version_of(bytes: &[u8]) -> String {
-    let mut h = std::hash::DefaultHasher::new();
-    h.write(bytes);
-    format!("{:x}-{:016x}", bytes.len(), h.finish())
+    let mut digest = Digest::default();
+    digest.add(bytes);
+    digest.version()
 }
 
-/// 큰 파일은 내용을 읽지 않으므로 크기·고친 시각으로 버전을 짓는다.
+/// 내용을 다 읽지 않은 파일은 크기·고친 시각으로 버전을 짓는다.
 fn large_version(meta: &std::fs::Metadata) -> String {
     format!(
         "L{:x}-{:x}.{:x}",
@@ -87,10 +98,12 @@ fn not_a_file(path: &Path) -> AppError {
         .with_text("fs.not-file", [("path", path.display().to_string())])
 }
 
-/// `force`면 크기와 상관없이 내용을 싣는다(사용자가 큰 파일 열기를 확인했다).
-pub fn read(path: &Path, force: bool) -> AppResult<ReadResult> {
-    // FIFO를 열어도 기다리지 않게 막지 않고 연다(종류는 연 핸들에서 본다). `path`는 판정이 푼 실제 자리라 마지막 이름의
-    // 링크는 따라가지 않는다(설정 파일 자리의 링크).
+/// 이진 파일인지 볼 앞부분의 크기. git과 같다.
+const HEAD_BYTES: u64 = 8000;
+
+/// `path`는 판정이 푼 실제 자리라 마지막 이름의 링크는 따라가지 않는다(설정 파일 자리의 링크). FIFO를 열어도 기다리지 않게 막지 않고
+/// 연다(종류는 연 핸들에서 본다).
+fn open_file(path: &Path) -> AppResult<(std::fs::File, std::fs::Metadata)> {
     let file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
@@ -99,48 +112,96 @@ pub fn read(path: &Path, force: bool) -> AppResult<ReadResult> {
     if !meta.is_file() {
         return Err(not_a_file(path));
     }
-    let limit = if force { u64::MAX - 1 } else { MAX_READ_BYTES };
-    if meta.len() > limit {
+    Ok((file, meta))
+}
+
+/// `force`면 큰 파일 확인 기준을 넘어도 내용을 싣는다(사용자가 큰 파일 열기를 확인했다). 앞부분에 NUL이 있으면 크기와 상관없이
+/// 나머지를 읽지 않고 이진 파일로 답한다. 파일이 `known` 버전 그대로면 내용을 싣지 않는다.
+pub fn read(path: &Path, force: bool, known: Option<&str>) -> AppResult<ReadResult> {
+    if let Some(known) = known
+        && disk_version(path, Some(known))?.as_deref() == Some(known)
+    {
         return Ok(ReadResult {
-            content: None,
-            version: large_version(&meta),
-            binary: false,
-            too_large: true,
+            version: known.to_owned(),
+            unchanged: true,
+            ..ReadResult::default()
         });
     }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(limit + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > limit {
-        // 연 뒤에 커졌다.
-        return Ok(ReadResult {
-            content: None,
-            version: large_version(&std::fs::metadata(path)?),
-            binary: false,
-            too_large: true,
-        });
-    }
-    let version = version_of(&bytes);
-    let text = if bytes.contains(&0) {
-        None
-    } else {
-        String::from_utf8(bytes).ok()
+    let (mut file, meta) = open_file(path)?;
+    let mut head = Vec::new();
+    (&mut file).take(HEAD_BYTES).read_to_end(&mut head)?;
+    let result = ReadResult {
+        size: meta.len(),
+        ..ReadResult::default()
     };
+    if head.contains(&0) {
+        return Ok(ReadResult {
+            version: large_version(&meta),
+            binary: true,
+            ..result
+        });
+    }
+    if meta.len() > MAX_READ_BYTES && !force {
+        return Ok(ReadResult {
+            version: large_version(&meta),
+            too_large: true,
+            ..result
+        });
+    }
+    let mut reading = Reading::new(file, head, meta.len());
+    let piece = reading.next()?;
+    let binary = piece.text.is_none();
     Ok(ReadResult {
-        binary: text.is_none(),
-        content: text,
-        version,
-        too_large: false,
+        reading: (piece.version.is_none() && !binary).then_some(reading),
+        version: piece.version.unwrap_or_else(|| large_version(&meta)),
+        content: piece.text,
+        binary,
+        ..result
     })
 }
 
-/// 디스크에 있는 지금 버전. 파일이 없으면 `None`.
-fn disk_version(path: &Path) -> AppResult<Option<String>> {
-    // 크기와 상관없이 내용으로 버전을 낸다 — 확인하고 연 큰 파일의 버전(내용 기준)과 맞아야 저장이 충돌로 보지 않는다.
-    match read(path, true) {
-        Ok(r) => Ok(Some(r.version)),
+/// 디스크에 있는 지금 버전. 파일이 없으면 `None`. `like`가 내용을 읽지 않고 지은 버전이면 그 방식으로 짓는다.
+fn disk_version(path: &Path, like: Option<&str>) -> AppResult<Option<String>> {
+    let version = open_file(path).and_then(|(mut file, meta)| match like {
+        Some(v) if v.starts_with('L') => Ok(large_version(&meta)),
+        _ => Ok(Digest::of_file(&mut file)?),
+    });
+    match version {
+        Ok(v) => Ok(Some(v)),
         Err(e) if e.kind == crate::error::NOT_FOUND => Ok(None),
         Err(e) => Err(e),
     }
+}
+
+/// 이 기기가 `size` 바이트의 글을 화면에 올릴 수 있는가. 여는 동안 글 크기의 `COST`배까지 메모리를 쓴다(research 15).
+pub fn fits(size: u64) -> bool {
+    const COST: u64 = 5;
+    has_memory(size.saturating_mul(COST))
+}
+
+/// 이 기기에 `bytes`만큼 쓸 메모리가 남았는가.
+pub fn has_memory(bytes: u64) -> bool {
+    let number = |name: &std::ffi::CStr| -> Option<u64> {
+        let mut value = 0u64;
+        let mut len = std::mem::size_of::<u64>();
+        // SAFETY: 받을 자리와 그 크기를 함께 주고, 새 값은 주지 않는다. 작은 정수(32비트)는 아래 바이트에 담긴다(리틀 엔디언).
+        let rc = unsafe {
+            libc::sysctlbyname(
+                name.as_ptr(),
+                (&raw mut value).cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        (rc == 0).then_some(value)
+    };
+    // 알 수 없으면 막지 않는다.
+    let (Some(total), Some(free)) = (number(c"hw.memsize"), number(c"kern.memorystatus_level"))
+    else {
+        return true;
+    };
+    bytes <= total / 100 * free
 }
 
 fn conflict(path: &Path, disk: Option<String>) -> AppError {
@@ -158,14 +219,18 @@ const TEMP_PREFIX: &str = ".abtmp-";
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
+fn temp_name(dir: &Path) -> PathBuf {
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u64(TEMP_SEQ.fetch_add(1, Ordering::Relaxed));
+    h.write_u32(std::process::id());
+    dir.join(format!("{TEMP_PREFIX}{:016x}", h.finish()))
+}
+
 /// 같은 폴더에 임시 파일을 새로 만든다. 이름이 겹치면 다른 이름으로 다시 한다(남의 파일은 열지도 지우지도 않는다).
 fn create_temp(dir: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
     let mut last = None;
     for _ in 0..8 {
-        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-        h.write_u64(TEMP_SEQ.fetch_add(1, Ordering::Relaxed));
-        h.write_u32(std::process::id());
-        let temp = dir.join(format!("{TEMP_PREFIX}{:016x}", h.finish()));
+        let temp = temp_name(dir);
         match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -229,7 +294,7 @@ fn copy_metadata(src: &Path, meta: &std::fs::Metadata, dst: &std::fs::File) -> A
 }
 
 /// 원래 파일(같은 inode)에 덮어쓴다. 소유자·ACL·확장 속성·하드 링크가 그대로 남지만 쓰다 멈추면 반쯤 쓴 내용이 남는다.
-fn write_in_place(path: &Path, content: &str) -> AppResult<()> {
+fn write_in_place(path: &Path, content: &Content) -> AppResult<()> {
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -238,7 +303,7 @@ fn write_in_place(path: &Path, content: &str) -> AppResult<()> {
         return Err(not_a_file(path));
     }
     file.set_len(0)?;
-    file.write_all(content.as_bytes())?;
+    content.write_to(&mut file)?;
     file.sync_all()?;
     Ok(())
 }
@@ -271,12 +336,35 @@ fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
+/// 저장할 내용.
+pub enum Content<'a> {
+    Text(&'a str),
+    /// 조각으로 받아 임시 폴더에 쌓은 것.
+    Received(&'a Saving),
+}
+
+impl Content<'_> {
+    fn write_to(&self, file: &mut std::fs::File) -> std::io::Result<()> {
+        match self {
+            Self::Text(text) => file.write_all(text.as_bytes()),
+            Self::Received(saving) => saving.copy_to(file),
+        }
+    }
+
+    fn version(&self) -> String {
+        match self {
+            Self::Text(text) => version_of(text.as_bytes()),
+            Self::Received(saving) => saving.version(),
+        }
+    }
+}
+
 /// 저장. `path`는 링크를 푼 실제 자리다. `expected`가 있으면 디스크 버전이 같을 때만, 없으면 그 자리에 아무것도 없을 때만
 /// 쓴다(어긋나면 `conflict { diskVersion }`, 덮어쓰지 않는다 — 내용을 못 읽는 항목은 stat으로 지은 버전). 쓰기 권한이 없는
 /// 파일은 거절한다. 같은 폴더의 임시 파일에 원본의 소유자·권한·ACL·확장 속성을 옮기고 전부 쓴 뒤 fsync하고 바꿔 넣는다 — 쓰다
 /// 멈춰도 반쯤 쓴 파일이 남지 않는다. 하드 링크는 끊어진다(VS Code 원자 저장과 같다). 소유자·ACL·확장 속성을 옮길 수 없으면
 /// 원래 파일에 제자리로 쓴다. 저장 대상 자체는 어떤 경우에도 지우지 않는다.
-pub fn write(path: &Path, content: &str, expected: Option<&str>) -> AppResult<String> {
+pub fn write(path: &Path, content: &Content, expected: Option<&str>) -> AppResult<String> {
     let existing = match std::fs::symlink_metadata(path) {
         Ok(m) => Some(m),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -284,7 +372,7 @@ pub fn write(path: &Path, content: &str, expected: Option<&str>) -> AppResult<St
     };
     match (expected, &existing) {
         (None, Some(meta)) => {
-            let disk = disk_version(path).ok().flatten();
+            let disk = disk_version(path, None).ok().flatten();
             return Err(conflict(
                 path,
                 Some(disk.unwrap_or_else(|| stat_version(meta))),
@@ -292,7 +380,7 @@ pub fn write(path: &Path, content: &str, expected: Option<&str>) -> AppResult<St
         }
         (None, None) => {}
         (Some(expected), _) => {
-            let disk = disk_version(path)?;
+            let disk = disk_version(path, Some(expected))?;
             if disk.as_deref() != Some(expected) {
                 return Err(conflict(path, disk));
             }
@@ -315,7 +403,19 @@ pub fn write(path: &Path, content: &str, expected: Option<&str>) -> AppResult<St
             .with_text("fs.no-permission", [("path", path.display().to_string())]));
         }
     }
-    let (temp, mut file) = create_temp(dir)?;
+    // 새 파일이면 폴더의 기본 권한으로 만들어야 하므로 복제하지 않는다.
+    let cloned = match content {
+        Content::Received(saving) if existing.is_some() => {
+            let temp = temp_name(dir);
+            saving.clone_to(&temp).map(|file| (temp, file))
+        }
+        _ => None,
+    };
+    let filled = cloned.is_some();
+    let (temp, mut file) = match cloned {
+        Some(pair) => pair,
+        None => create_temp(dir)?,
+    };
     let mut in_place = false;
     let mut put = || -> AppResult<()> {
         if let Some(meta) = &existing
@@ -324,7 +424,9 @@ pub fn write(path: &Path, content: &str, expected: Option<&str>) -> AppResult<St
             in_place = true;
             return Ok(());
         }
-        file.write_all(content.as_bytes())?;
+        if !filled {
+            content.write_to(&mut file)?;
+        }
         file.sync_all()?;
         if expected.is_some() {
             std::fs::rename(&temp, path)?;
@@ -332,7 +434,7 @@ pub fn write(path: &Path, content: &str, expected: Option<&str>) -> AppResult<St
         }
         match rename_exclusive(&temp, path) {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                let disk = disk_version(path).ok().flatten();
+                let disk = disk_version(path, None).ok().flatten();
                 let meta = std::fs::symlink_metadata(path)?;
                 Err(conflict(
                     path,
@@ -351,7 +453,7 @@ pub fn write(path: &Path, content: &str, expected: Option<&str>) -> AppResult<St
     if in_place {
         write_in_place(path, content)?;
     }
-    Ok(version_of(content.as_bytes()))
+    Ok(content.version())
 }
 
 fn exists_error(path: &Path) -> AppError {

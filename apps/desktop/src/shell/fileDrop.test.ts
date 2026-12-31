@@ -18,18 +18,20 @@ const m = vi.hoisted(() => ({
 }));
 
 vi.mock('./Stage', () => ({
-  fileDropTarget: (x: number, y: number) => ((m.at = [x, y]), m.target),
+  fileDropTarget: (_win: Window, x: number, y: number) => ((m.at = [x, y]), m.target),
   showFileDrop: (h: unknown) => m.hints.push(h),
 }));
 vi.mock('../state/store', () => ({
   state: {
     get workspaces() {
-      return [{ path: '/w', groups: Object.fromEntries(Object.entries(m.groups).map(([gid, active]) => [gid, { activeTabId: active }])) }];
+      return [{ path: '/w', groups: Object.fromEntries(Object.entries(m.groups).map(([gid, active]) => [gid, { activeTabId: active, tabs: [] }])) }];
     },
+    windows: [],
   },
   openFileTabIn: (p: string, gid: string, zone: string) => m.opened.push(`${p}@${gid}:${zone}`),
   openFileTab: (p: string) => m.opened.push(`${p}@focus`),
   openWorkspace: (p: string) => m.workspaces.push(p),
+  setFocusWindow: () => undefined,
 }));
 vi.mock('../panels/files/api', () => ({
   fsCopy: (sources: string[], dir: string, replace: boolean) => (m.copies.push([sources, dir, replace]), m.copy(replace)),

@@ -16,6 +16,19 @@ const PATHS: Record<string, () => JSX.Element> = {
     </>
   ),
   plus: () => <path d="M12 5v14M5 12h14" />,
+  // 탭 묶음 잠금(목업 10).
+  lock: () => (
+    <>
+      <rect x="4" y="11" width="16" height="10" rx="2" />
+      <path d="M8 11V7.5a4 4 0 0 1 8 0V11" />
+    </>
+  ),
+  'lock-open': () => (
+    <>
+      <rect x="4" y="11" width="16" height="10" rx="2" />
+      <path d="M8 11V7.5a4 4 0 0 1 7.8-1.2" />
+    </>
+  ),
   minus: () => <path d="M5 12h14" />,
   // 바로가기(왼쪽 목록에서 프로젝트를 탭 화면으로 연다).
   open: () => (
@@ -120,6 +133,13 @@ const PATHS: Record<string, () => JSX.Element> = {
     </>
   ),
   x: () => <path d="M7 7l10 10M17 7L7 17" />,
+  // 편집기 머리 줄의 '표로 보기'(목업 17).
+  table: () => (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M3 9.5h18M3 14.8h18M9 9.5V20" />
+    </>
+  ),
   // 편집기 찾기 · 바꾸기 창(목업 11): 이전 · 다음 결과, 바꾸기 · 모두 바꾸기.
   'arrow-up': () => <path d="M12 19V5M6 11l6-6 6 6" />,
   'arrow-down': () => <path d="M12 5v14M6 13l6 6 6-6" />,

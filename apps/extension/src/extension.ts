@@ -5,7 +5,7 @@ import { join } from 'path';
 import type { App } from '@ergane/ui/protocol';
 import { CoreClient, setErrorSentence } from './core/coreClient';
 import { createCoreApi } from './core/coreApi';
-import { coreLocation, readVersion, selfInstall, spawnServe } from './core/coreInstall';
+import { coreLocation, OLD_EXTENSION_ID, oldExtensionHoldsData, readVersion, selfInstall, spawnServe } from './core/coreInstall';
 import { errorSentence, sentence } from './core/language';
 import * as output from './log/output';
 import { markShuttingDown, registerSessionTabs } from './views/chatPanel';
@@ -20,12 +20,18 @@ export function activate(context: vscode.ExtensionContext): void {
   const env = home === homedir() ? process.env : { ...process.env, HOME: home };
   const loc = coreLocation({ home, dev, extensionPath: context.extensionPath });
 
+  const oldMain = (): unknown => vscode.extensions.getExtension(OLD_EXTENSION_ID)?.packageJSON.main;
+
   const client = new CoreClient({
     sockPath: loc.sock,
     app: detectApp(),
     appVersion: (context.extension.packageJSON as { version: string }).version,
     // 개발 core는 싣고 온 실행 파일로 바로 띄운다. self-install은 설치본 루트의 잠금과 실행 파일을 다루므로 부르지 않는다.
-    install: () => (dev ? Promise.resolve('unchanged') : selfInstall(loc.bundledExe, env)),
+    install: () => {
+      if (dev) return Promise.resolve('unchanged');
+      if (oldExtensionHoldsData(oldMain(), home)) return Promise.resolve('old-windows');
+      return selfInstall(loc.bundledExe, env);
+    },
     spawnServe: () => spawnServe(dev ? loc.bundledExe : loc.installedExe, dev, env),
     confirmReplace: async (running) => {
       const replace = vscode.l10n.t('Switch to new version');
@@ -41,10 +47,10 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.l10n.t('Ergane: A newer version of Ergane core is running. Update this extension.'),
       );
     },
-    oldWindows: () => {
-      void vscode.window.showWarningMessage(
-        vscode.l10n.t('Ergane: AgentBridge is still running. Update or uninstall the AgentBridge extension, then reload every open IDE window. Your data will be moved automatically.'),
-      );
+    // 알림은 익스텐션이 닫을 수 없다. 옮기고 나면 사라지게 진행 표시로 보인다.
+    oldWindows: (gone) => {
+      const title = vscode.l10n.t('Ergane: AgentBridge is still running. Update or uninstall the AgentBridge extension, then reload every open IDE window. Your data will be moved automatically.');
+      void vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title }, () => gone);
     },
     failed: (e) => {
       output.error(e.message);
@@ -90,7 +96,7 @@ export function activate(context: vscode.ExtensionContext): void {
     output.getOutputChannel(),
   );
 
-  registerSessionTabs(context, api);
+  registerSessionTabs(context, api, oldMain() === undefined);
   registerSidebar(context, api, join(loc.root, 'settings.json'));
 }
 

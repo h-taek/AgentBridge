@@ -173,7 +173,7 @@ class Machine {
   }
 }
 
-const TIMING = { retryMs: 10, connectLimitMs: 3000, respawnDelayMs: 50, coreRunningRetryMs: 50, requestTimeoutMs: 3000 };
+const TIMING = { retryMs: 10, connectLimitMs: 3000, respawnDelayMs: 50, coreRunningRetryMs: 50, requestTimeoutMs: 3000, handoverLimitMs: 200 };
 
 async function waitFor(cond: () => boolean, what: string, ms = 3000): Promise<void> {
   const end = Date.now() + ms;
@@ -203,7 +203,7 @@ describe('coreClient', () => {
   });
 
   function client(version: string, extra: Partial<CoreClientOptions> = {}) {
-    const calls = { confirm: [] as number[], updateNeeded: [] as (string | null)[], failed: [] as Error[], oldWindows: 0, install: 0, spawn: 0 };
+    const calls = { confirm: [] as number[], updateNeeded: [] as (string | null)[], failed: [] as Error[], install: 0, spawn: 0 };
     const m = machine.options(version);
     const c = new CoreClient({
       sockPath: sock,
@@ -222,7 +222,7 @@ describe('coreClient', () => {
         return true;
       },
       updateNeeded: (v) => calls.updateNeeded.push(v),
-      oldWindows: () => calls.oldWindows++,
+      oldWindows: () => undefined,
       failed: (e) => calls.failed.push(e),
       timing: TIMING,
       ...extra,
@@ -336,8 +336,56 @@ describe('coreClient', () => {
       assert.deepStrictEqual(calls.updateNeeded, [theirs]);
       assert.ok(!core.received.includes('core.replace'));
       await assert.rejects(c.request('core.ping', {}), (e: CoreRequestError) => e.kind === 'unavailable');
+
+      // 안내한 뒤에도 지켜보다가, 그 core가 내려가면 창을 다시 열지 않고 붙는다(spec/03 2.2절).
+      core.shutdown();
+      await waitFor(() => c.state === 'ready', 'ready');
     });
   }
+
+  // 잡는 결함: 창을 닫았다가 바로 열어 아직 내려가지 않은 옛 core를 만나면, 끝나는 중인 세션을 두고 교체를 묻거나
+  // 업데이트 안내를 띄운다(spec/03 2.2절).
+  it('앞 세션이 끝나는 중인 옛 core는 묻지 않고 바꾼다', async () => {
+    machine = new Machine(sock, OLD);
+    const old = await oldCore(1);
+    const { c, calls } = client(NEW);
+    c.start(NEW);
+    await waitFor(() => old.received.includes('hello'), '옛 core를 만남');
+    old.running = 0;
+    await waitFor(() => c.state === 'ready', 'ready');
+    assert.deepStrictEqual(calls.confirm, []);
+    assert.strictEqual(machine.core!.version, NEW);
+  });
+
+  it('곧 내려가는 세대가 다른 새 core는 안내하지 않고 붙는다', async () => {
+    machine = new Machine(sock, NEW);
+    const core = await machine.startCore(NEW);
+    core.protocol = 2;
+    const { c, calls } = client(OLD);
+    c.start(OLD);
+    await waitFor(() => core.received.includes('hello'), '새 core를 만남');
+    core.shutdown();
+    await waitFor(() => c.state === 'ready', 'ready');
+    assert.deepStrictEqual(calls.updateNeeded, []);
+  });
+
+  // 잡는 결함: 설치본의 세대가 달라 붙을 수 없는데, 그 core가 내려갈 때마다 다시 띄우기를 끝없이 되풀이한다.
+  it('띄운 설치본에 붙을 수 없으면 한 번만 띄우고 안내한다', async () => {
+    machine = new Machine(sock, NEW);
+    let exit = () => {};
+    machine.spawnOverride = () => {
+      void machine.startCore(NEW);
+      machine.core!.protocol = 2;
+      return { exited: new Promise<void>((r) => (exit = r)) };
+    };
+    const { c, calls } = client(OLD);
+    c.start(OLD);
+    await waitFor(() => calls.updateNeeded.length === 1, '업데이트 안내');
+    machine.core!.shutdown(); // 붙은 화면이 없어 띄운 core가 내려간다
+    exit();
+    await new Promise((r) => setTimeout(r, 500));
+    assert.strictEqual(calls.spawn, 1);
+  });
 
   // 잡는 결함: 같은 세대의 더 새 core를 옛 화면이 쓰지 못하거나 내린다(spec/03 2.2절), 제품 버전을 hello에 싣지 않는다.
   it('화면이 같은 세대의 더 새 core를 만나면 그대로 붙고 hello에 제품 버전을 싣는다', async () => {
@@ -576,17 +624,25 @@ describe('coreClient', () => {
     assert.deepStrictEqual(log, ['snapshot#7', 's1#8']);
   });
 
-  // 잡는 결함: 옛 창이 남은 동안 core를 띄워 빈 저장소로 시작하거나, 안내를 되풀이하거나, 창이 없어져도 붙지 않는다.
-  it('옛 이름의 창이 남아 있으면 한 번만 알리고, 없어지면 이어서 붙는다', async () => {
+  // 잡는 결함: 옛 창이 남은 동안 core를 띄워 빈 저장소로 시작하거나, 안내를 되풀이하거나, 창이 없어져도 붙지 않거나 안내가 남는다.
+  it('옛 이름의 창이 남아 있으면 한 번만 알리고, 없어지면 안내를 닫고 이어서 붙는다', async () => {
     machine = new Machine(sock, NEW);
     let left = 3;
     const ready = machine.options(NEW).install;
-    const { c, calls } = client(NEW, { install: () => (left-- > 0 ? Promise.resolve('old-windows') : ready()) });
+    const told: string[] = [];
+    const { c, calls } = client(NEW, {
+      install: () => (left-- > 0 ? Promise.resolve('old-windows') : ready()),
+      oldWindows: (gone) => {
+        told.push('안내');
+        void gone.then(() => told.push('닫음'));
+      },
+    });
     c.start(NEW);
     await waitFor(() => left <= 0, '세 번 시도');
-    assert.strictEqual(calls.oldWindows, 1);
+    assert.deepStrictEqual(told, ['안내']);
     assert.strictEqual(calls.spawn, 0);
     await waitFor(() => c.state === 'ready', 'ready');
+    assert.deepStrictEqual(told, ['안내', '닫음']);
   });
 
   it('붙는 중 dispose하면 재시도 타이머를 남기지 않는다', async () => {

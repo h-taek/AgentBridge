@@ -3,6 +3,7 @@
 // 단축키는 두지 않는다. 홈 화면(워크스페이스 없음)에서는 실행하지 않는다.
 import { registerCommand } from '../../commands/registry';
 import { t } from '../../i18n';
+import { activePath } from '../../state/actions';
 import { openTab, state } from '../../state/store';
 import { monitorTab } from './model';
 
@@ -10,10 +11,10 @@ registerCommand({
   id: 'monitor.open',
   titleKey: 'monitor.cmd.open',
   descKey: 'monitor.cmd.open.desc',
-  when: () => state.focusPath !== null,
-  run: () => {
-    const path = state.focusPath;
+  when: () => activePath(state) !== null,
+  run: (groupId) => {
+    const path = activePath(state);
     if (path === null) return;
-    openTab(path, monitorTab(path, t('monitor.tab.title')), { focus: true });
+    openTab(path, monitorTab(path, t('monitor.tab.title')), { groupId, focus: true });
   },
 });

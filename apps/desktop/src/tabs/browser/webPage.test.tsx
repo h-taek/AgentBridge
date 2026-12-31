@@ -23,6 +23,8 @@ const m = vi.hoisted(() => ({
   /** 켜 두면 자리 잡기(setBounds)가 풀어 줄 때까지 끝나지 않는다(빠른 탭 전환을 흉내 낸다). */
   gate: null as null | Promise<void>,
   seqs: [] as Array<[string, number]>,
+  /** 연 페이지가 바로 그려진다. */
+  paints: true,
   toast: vi.fn(),
   history: vi.fn(),
   /** browser_state가 답하는 웹뷰 상태. */
@@ -37,6 +39,7 @@ vi.mock('./api', () => ({
   },
   open: (o: unknown) => {
     m.calls.push('open');
+    if (m.paints) queueMicrotask(() => m.handler?.({ type: 'painted', id: 't-1' }));
     return m.open(o);
   },
   setBounds: async (_id: string, _b: unknown, seq: number) => {
@@ -110,7 +113,8 @@ beforeEach(() => {
   m.gate = null;
   m.handler = null;
   m.setHole.mockReset();
-  m.clearHole.mockReset();
+  m.clearHole.mockReset().mockResolvedValue(undefined);
+  m.paints = true;
   m.navigate.mockReset().mockResolvedValue(undefined);
   m.setPick.mockReset().mockResolvedValue(undefined);
   m.open.mockReset().mockResolvedValue(undefined);
@@ -165,7 +169,7 @@ describe('WebPage', () => {
   // 기대값 출처: spec/03 데스크톱 절(브라우저 탭 웹뷰는 앱 화면 아래, 패널이 떠도 숨기지 않는다).
   it('cuts its place out of the app while shown and keeps the live webview under overlays', async () => {
     await mount();
-    expect(m.setHole).toHaveBeenLastCalledWith('t-1', expect.objectContaining({ x: 100, y: 100, width: 400, height: 300 }));
+    expect(m.setHole).toHaveBeenLastCalledWith(window, 't-1', expect.objectContaining({ x: 100, y: 100, width: 400, height: 300 }));
     m.calls.length = 0;
     m.setDialog!({ id: 'd', tab: 't-1', kind: 'alert', message: '메시지' });
     await flush();
@@ -174,6 +178,38 @@ describe('WebPage', () => {
     await flush();
     expect(m.clearHole).toHaveBeenCalledWith('t-1');
     expect(m.calls).toContain('hide');
+  });
+
+  // 잡는 결함: 새 탭의 페이지가 그려지기 전에 구멍을 내 빈 웹뷰(시스템이 밝은 모드면 흰색)가 번쩍인다.
+  it('does not uncover a new tab before its page has painted', async () => {
+    m.paints = false;
+    await mount();
+    expect(m.calls).toContain('show');
+    expect(m.setHole).not.toHaveBeenCalled();
+    m.handler!({ type: 'painted', id: 't-1' });
+    expect(m.setHole).toHaveBeenLastCalledWith(window, 't-1', expect.objectContaining({ x: 100, y: 100, width: 400, height: 300 }));
+  });
+
+  // 잡는 결함: 구멍이 닫힌 장이 나오기 전에 웹뷰를 숨기거나 닫아, 뚫린 구멍으로 창 바탕이 한 장 비친다.
+  it('puts the webview away only after its hole has closed', async () => {
+    await mount();
+    let closed!: () => void;
+    m.clearHole.mockReturnValue(new Promise<void>((r) => (closed = r)));
+    setVisible(false);
+    await flush();
+    expect(m.calls).not.toContain('hide');
+    closed();
+    await flush();
+    expect(m.calls).toContain('hide');
+
+    m.clearHole.mockReturnValue(new Promise<void>((r) => (closed = r)));
+    dispose!();
+    dispose = null;
+    await flush();
+    expect(m.closeView).not.toHaveBeenCalled();
+    closed();
+    await flush();
+    expect(m.closeView).toHaveBeenCalledWith('t-1');
   });
 
   // 잡는 결함: 탭을 빠르게 바꿀 때 자리 잡기를 기다리던 앞 요청이 뒤늦게 이미 숨긴 웹뷰를 다시 보이게 한다. 뒤 요청의 번호가 더 커서
@@ -306,6 +342,7 @@ describe('WebPage', () => {
     await mount();
     dispose!();
     dispose = null;
+    await flush();
     expect(m.closeView).toHaveBeenCalledWith('t-1');
   });
 

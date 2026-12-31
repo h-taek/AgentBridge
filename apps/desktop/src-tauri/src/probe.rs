@@ -3,7 +3,7 @@
 //! 개발 앱이 `<개발 루트>/desktop-probe.sock`을 연다. 한 줄 JSON을 받는다.
 //! - `{ "id", "eval": "<JS>" }` — 메인 웹뷰에서 `(async () => <JS>)()`를 돌리고, 웹뷰가 결과를 `probe_result(id, json)`으로
 //!   돌려주면 `{ "id", "ok": true, "result": <값> }`(실패면 `{ "id", "ok": false, "error" }`)를 한 줄로 답한다.
-//! - `{ "id", "shot": "<절대 경로>" }` — 창을 PNG로 찍는다(`screencapture -l <창 번호>`).
+//! - `{ "id", "shot": "<절대 경로>", "window"? }` — 창을 PNG로 찍는다(`screencapture -l <창 번호>`). `window`는 새 창의 id다.
 //!
 //! 소켓은 권한 0600이고 앱이 끝날 때 지운다. 부르는 쪽은 `scripts/probe-desktop.mjs`다.
 

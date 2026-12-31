@@ -15,7 +15,7 @@ use crate::error::{AppError, AppResult, IO, NOT_FOUND};
 const MAX_LOG_BYTES: u64 = 1024 * 1024;
 
 static STARTED: OnceLock<Instant> = OnceLock::new();
-static LOG: OnceLock<Mutex<RotatingLog>> = OnceLock::new();
+static LOG: Mutex<Log> = Mutex::new(Log::Waiting(Vec::new()));
 
 /// 로그 파일. 한도를 넘으면 `<이름>.1`로 옮기고 새로 쓴다(core.log와 같은 규칙).
 struct RotatingLog {
@@ -58,16 +58,58 @@ fn append(path: &Path) -> std::io::Result<File> {
     OpenOptions::new().create(true).append(true).open(path)
 }
 
-/// tracing이 쓰는 곳: 표준 오류와, 열린 뒤에는 로그 파일. 파일에 못 써도 앱은 그대로 돈다.
+/// 로그 파일의 상태. 저장 루트가 생기기 전(첫 실행)의 기록은 들고 있다가 파일을 열 때 먼저 쓴다.
+enum Log {
+    Waiting(Vec<u8>),
+    Open(RotatingLog),
+    /// 열지 못했다. 표준 오류에만 남는다.
+    Failed,
+}
+
+impl Log {
+    /// 저장 루트가 없으면 만들지 않고 계속 들고 있는다(`core_link::root_made`).
+    fn open(&mut self, root: &Path) -> std::io::Result<()> {
+        let Log::Waiting(kept) = self else {
+            return Ok(());
+        };
+        if !root.is_dir() {
+            return Ok(());
+        }
+        let opened = RotatingLog::open(root.join("logs").join("desktop.log"), MAX_LOG_BYTES)
+            .and_then(|mut file| file.write(kept).map(|()| file));
+        match opened {
+            Ok(file) => {
+                *self = Log::Open(file);
+                Ok(())
+            }
+            Err(e) => {
+                *self = Log::Failed;
+                Err(e)
+            }
+        }
+    }
+
+    fn write(&mut self, buf: &[u8]) {
+        match self {
+            Log::Waiting(kept) if kept.len() + buf.len() <= MAX_LOG_BYTES as usize => {
+                kept.extend_from_slice(buf);
+            }
+            Log::Open(file) => {
+                let _ = file.write(buf);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// tracing이 쓰는 곳: 표준 오류와 로그 파일. 파일에 못 써도 앱은 그대로 돈다.
 struct LogWriter;
 
 impl Write for LogWriter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         let _ = std::io::stderr().write_all(buf);
-        if let Some(log) = LOG.get()
-            && let Ok(mut log) = log.lock()
-        {
-            let _ = log.write(buf);
+        if let Ok(mut log) = LOG.lock() {
+            log.write(buf);
         }
         Ok(buf.len())
     }
@@ -88,16 +130,25 @@ fn logs_dir(link: &CoreLink) -> PathBuf {
     link.root().join("logs")
 }
 
-/// 저장 루트를 아는 core 연결이 선 뒤에 로그 파일을 연다. 못 열면 표준 오류에만 남는다.
-pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
-    let path = logs_dir(&app.state::<CoreLink>()).join("desktop.log");
-    match RotatingLog::open(path, MAX_LOG_BYTES) {
-        Ok(log) => {
-            let _ = LOG.set(Mutex::new(log));
-            tracing::info!("앱 {} ({})을 켰다", app.package_info().version, commit());
-        }
-        Err(e) => tracing::warn!("로그 파일을 열지 못했다: {e}"),
+/// core 저장 루트 아래의 로그 파일을 연다(한 번). 루트가 아직 없으면 열지 않는다. core 연결보다 먼저 남길 것(켤 때 업데이트
+/// 바꾸기)이 있으면 이것을 먼저 부른다.
+pub fn open_log(root: &Path) {
+    // tracing이 같은 잠금을 잡으므로 놓은 뒤에 알린다.
+    let opened = LOG.lock().map_or(Ok(()), |mut log| log.open(root));
+    if let Err(e) = opened {
+        tracing::warn!("로그 파일을 열지 못했다: {e}");
     }
+}
+
+/// 로그 파일을 열고 켠 것을 적는다. 첫 실행이면 core를 설치해 저장 루트가 생긴 뒤에 연다.
+pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
+    let root = app.state::<CoreLink>().root().to_path_buf();
+    open_log(&root);
+    tauri::async_runtime::spawn(async move {
+        crate::core_link::root_made(&root).await;
+        open_log(&root);
+    });
+    tracing::info!("앱 {} ({})을 켰다", app.package_info().version, commit());
     Ok(())
 }
 
@@ -183,5 +234,24 @@ mod tests {
         let old = std::fs::read(dir.path().join("logs/desktop.log.1")).unwrap();
         assert_eq!(old, [vec![b'a'; 60], vec![b'b'; 30]].concat());
         assert_eq!(std::fs::read(&path).unwrap(), vec![b'c'; 60]);
+    }
+
+    // 잡는 결함: 앱이 저장 루트를 core보다 먼저 만들어 core가 AgentBridge 데이터를 옮기지 않는다. 첫 실행에서 루트가 생기기 전의
+    // 기록이 사라진다.
+    #[test]
+    fn the_log_never_makes_the_root_and_keeps_what_came_before_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("ergane");
+        let mut log = Log::Waiting(Vec::new());
+        log.write(b"before\n");
+        log.open(&root).unwrap();
+        assert!(!root.exists());
+        std::fs::create_dir(&root).unwrap();
+        log.open(&root).unwrap();
+        log.write(b"after\n");
+        assert_eq!(
+            std::fs::read_to_string(root.join("logs/desktop.log")).unwrap(),
+            "before\nafter\n"
+        );
     }
 }

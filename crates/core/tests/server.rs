@@ -230,6 +230,41 @@ async fn idle_shutdown_after_last_host() {
     assert!(!t.sock().exists());
 }
 
+// 잡는 결함: 내려가는 core가 `agent check --wait`의 한도를 다 기다려 늦게 내려가, 그사이 켠 앱이 옛 core를 만난다(spec/03 2.1절).
+// 기대값 출처: spec/02 4.10절(기다림이 빈손으로 끝나면 빈 결과를 내고 종료 코드 0).
+#[tokio::test]
+async fn a_closing_core_answers_a_waiting_check_at_once() {
+    let t = TestCore::start_with(|r| {
+        r.provide_session_directory(Arc::new(FakeSessionDirectory::all_exist()));
+    })
+    .await;
+    let project = t.home.path().join("app");
+    std::fs::create_dir(&project).unwrap();
+    let set = t
+        .host()
+        .await
+        .request("host.workspaces.set", json!({ "workspaces": [project] }))
+        .await
+        .unwrap();
+    let ws = set["workspaces"][0]["workspaceId"].as_str().unwrap();
+    let mut cli = Client::connect(&t.sock()).await;
+    cli.hello_cli(&t.ws_dir(ws), "s1").await.unwrap();
+    let waiting = tokio::spawn(async move {
+        cli.request(
+            methods_cli_run(),
+            json!({ "argv": ["agent", "check", "--wait", "--for", "60"] }),
+        )
+        .await
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    tokio::time::timeout(Duration::from_secs(3), t.core.shutdown(CloseReason::Idle))
+        .await
+        .expect("기다리는 요청이 내려가기를 늦췄다");
+    let r = waiting.await.unwrap().unwrap();
+    assert_eq!(r["exitCode"], json!(0), "{r}");
+    assert_eq!(r["stdout"], json!("띄운 서브가 없다.\n"));
+}
+
 // 잡는 결함: 내려가는 core의 `hello` 오류가 교체와 일반 종료를 가리지 못해, 화면이 일반 종료에도 새 core를 띄워 줄
 // 다른 화면을 기다린다(spec/03 5.1절 `closing`의 `error.data.reason`). 붙들린 기동 예약이 내려가기를 늦춰 그 사이 hello를 받는다.
 #[tokio::test]

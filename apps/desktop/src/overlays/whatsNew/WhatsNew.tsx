@@ -2,19 +2,20 @@
 // 창 가운데 팝업으로 한 번 그린다. 판정과 본 기록은 core가 한다(whatsNew.take). 닫기는 X와 Esc.
 // 공통 틀(OverlayHost)은 건드리지 않고 검색 창처럼 body에 스스로 붙으며, 떠 있는 동안 holdOverlay로 웹뷰를 가린다.
 import { LOCAL } from '../../core/ref'
-import { Show, createSignal, onCleanup, onMount } from 'solid-js'
-import { render } from 'solid-js/web'
+import { Show, createSignal, onCleanup } from 'solid-js'
 import { readAppSettings } from '../../app_store/api'
 import { onReady, request } from '../../core/client'
 import { pickLanguage, t } from '../../i18n'
 import { fsRead } from '../../panels/files/api'
 import { MdPreview } from '../../tabs/editor/mdPreview'
 import { Icon } from '../../ui/icons'
+import { onWindow } from '../../ui/windows'
 import { holdOverlay } from '..'
+import { createFloat } from '../float'
 import './whatsNew.css'
 
 const [doc, setDoc] = createSignal<{ path: string; source: string } | null>(null)
-let host: HTMLElement | null = null
+let place: (() => void) | null = null
 
 async function check(): Promise<void> {
   // 표시 언어는 앱 설정을 읽은 뒤의 값으로 고른다(붙는 순간에는 아직 시스템 언어일 수 있다).
@@ -24,11 +25,8 @@ async function check(): Promise<void> {
   if (!r.path) return
   const read = await fsRead(r.path)
   if (read.content === null || read.content.trim() === '') return
-  if (!host) {
-    host = document.createElement('div')
-    document.body.appendChild(host)
-    render(() => <WhatsNew />, host)
-  }
+  place ??= createFloat(() => <WhatsNew />)
+  place()
   setDoc({ path: r.path, source: read.content })
 }
 
@@ -54,11 +52,8 @@ function Sheet(props: { path: string; source: string }) {
     e.stopPropagation()
     close()
   }
-  onMount(() => window.addEventListener('keydown', onKey, true))
-  onCleanup(() => {
-    window.removeEventListener('keydown', onKey, true)
-    release()
-  })
+  onWindow('keydown', onKey, true)
+  onCleanup(release)
   return (
     <>
       <div class="scr" data-probe="overlay.whats-new.scrim" />
@@ -66,7 +61,7 @@ function Sheet(props: { path: string; source: string }) {
         <button type="button" class="x" title={t('shell.whatsNew.close')} onClick={close}>
           <Icon name="x" />
         </button>
-        <MdPreview source={props.source} path={props.path} onScroll={() => undefined} />
+        <MdPreview source={[props.source]} path={props.path} onScroll={() => undefined} />
       </div>
     </>
   )

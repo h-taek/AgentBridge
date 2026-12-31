@@ -9,12 +9,13 @@ const listeners: ((c: FsChanges) => void)[] = [];
 let writeError: unknown = null;
 
 vi.mock('../../panels/files/api', () => ({
-  fsRead: async (path: string) => {
+  fsReadText: async (path: string) => {
     const text = files.get(path);
     if (text === undefined) throw { kind: 'not-found', message: 'gone' };
-    return { content: text, version: `v:${text}`, binary: false, tooLarge: false };
+    return { content: [text], version: `v:${text}`, binary: false, tooLarge: false };
   },
-  fsWrite: async (path: string, content: string, expected: string | null) => {
+  fsWriteText: async (path: string, pieces: Iterable<string>, expected: string | null) => {
+    const content = [...pieces].join('');
     if (writeError) throw writeError;
     const disk = files.get(path);
     // null은 없을 때만 만든다(fs_write와 같다).
@@ -46,12 +47,8 @@ vi.mock('../../app_store/api', () => ({
   writeWindowState: async () => undefined,
 }));
 
-// jsdom에는 글 범위의 상자 재기가 없다(CodeMirror가 커서 자리를 잴 때 쓴다).
-Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
-Range.prototype.getBoundingClientRect ??= () => new DOMRect();
-
 const { EditorBody } = await import('./Body');
-const { EditorView } = await import('@codemirror/view');
+const { monaco } = await (await import('./monaco/load')).loadMonaco();
 const kind = (await import('./index')).default;
 
 const settle = async () => {
@@ -59,10 +56,18 @@ const settle = async () => {
 };
 const emit = (c: FsChanges) => listeners.forEach((l) => l(c));
 
+/** 이 자리에 뜬 편집기. 비교 화면이 떠 있으면 `side`로 그 안의 것을 고른다. */
+const editorIn = (el: HTMLElement, side = '.eb:not(.compare)') =>
+  monaco.editor.getEditors().filter((e) => el.querySelector(side)?.contains(e.getContainerDomNode()));
+const textIn = (el: HTMLElement) => editorIn(el)[0]?.getValue();
+const typeOver = (editor: ReturnType<typeof editorIn>[number], text: string) =>
+  editor.executeEdits('test', [{ range: editor.getModel()!.getFullModelRange(), text }]);
+const readOnly = (editor: ReturnType<typeof editorIn>[number]) => editor.getOption(monaco.editor.EditorOption.readOnly);
+
 describe('editor tab line wrapping', () => {
   // 잡는 결함: 줄바꿈이 처음 연 파일로 한 번 정해져, 같은 탭에서 텍스트를 구조화 파일로 바꾸면 줄바꿈이 남거나 텍스트가 가로로 밀린다.
   // 이미 못 잡는 이유: 기존 편집기 시험은 줄바꿈 클래스나 파일 종류별 설정을 보지 않는다.
-  // 기대값 출처: 사용자 요청(텍스트는 폭에 맞춰 줄바꿈, 구조화 파일은 가로 스크롤)과 CodeMirror의 줄바꿈 클래스 이름(cm-lineWrapping).
+  // 기대값 출처: 사용자 요청(텍스트는 폭에 맞춰 줄바꿈, 구조화 파일은 가로 스크롤).
   // 경우: 텍스트 → 구조화 → 텍스트 순서로 같은 탭의 경로를 바꾼다(두 방향 전환).
   it('wraps a text file, unwraps a structured one, and follows the path in the same tab', async () => {
     files.set('/notes/README.md', '# title');
@@ -70,7 +75,7 @@ describe('editor tab line wrapping', () => {
     const [path, setPath] = createSignal('/notes/README.md');
     const el = document.createElement('div');
     document.body.append(el);
-    const wrapped = () => el.querySelector('.cm-content')?.classList.contains('cm-lineWrapping');
+    const wrapped = () => editorIn(el)[0].getOption(monaco.editor.EditorOption.wordWrap) === 'on';
     const dispose = render(
       () => (
         <EditorBody
@@ -113,7 +118,7 @@ describe('editor tab and the file watcher', () => {
       ),
       el,
     );
-    const content = () => el.querySelector('.cm-content')?.textContent;
+    const content = () => textIn(el);
     await settle();
     expect(content()).toBe('{}');
 
@@ -156,7 +161,7 @@ describe('editor tab and the file watcher', () => {
     await settle();
     expect(preview()).toBeNull();
     expect(el.querySelector<HTMLElement>('.eb')!.hidden).toBe(false);
-    expect(el.querySelector('.cm-content')!.textContent).toBe('# Two');
+    expect(textIn(el)).toBe('# Two');
     dispose();
   });
 
@@ -179,7 +184,7 @@ describe('editor tab and the file watcher', () => {
     files.set('/ws/r/deep/a.ts', 'two');
     emit({ workspacePath: '/ws/r', changes: [{ path: '/ws/r', kind: 'rescan' }] });
     await settle();
-    expect(el.querySelector('.cm-content')?.textContent).toBe('two');
+    expect(textIn(el)).toBe('two');
     dispose();
   });
 
@@ -194,8 +199,7 @@ describe('editor tab and the file watcher', () => {
       return render(() => <EditorBody tab={{ ...tab, data: { path } }} visible={true} focused={false} />, el);
     };
     const type = (text: string) => {
-      const view = EditorView.findFromDOM(el.querySelector<HTMLElement>('.cm-editor')!)!;
-      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+      typeOver(editorIn(el)[0], text);
     };
 
     // 쓰기 오류: 탭 제목에 표시가 남고 확인 창 줄이 된다.
@@ -231,10 +235,10 @@ describe('editor tab and the file watcher', () => {
       el,
     );
     await settle();
-    const view = EditorView.findFromDOM(el.querySelector<HTMLElement>('.cm-editor')!)!;
-    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'mine' } });
+    const view = editorIn(el)[0];
+    typeOver(view, 'mine');
     const quitting = runBeforeQuit();
-    expect(view.state.readOnly).toBe(true);
+    expect(readOnly(view)).toBe(true);
     await quitting;
     expect(files.get('/ws/a/q.ts')).toBe('mine');
     dispose();
@@ -251,19 +255,17 @@ describe('editor tab and the file watcher', () => {
       el,
     );
     await settle();
-    const view = EditorView.findFromDOM(el.querySelector<HTMLElement>('.cm-editor')!)!;
-    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'mine' } });
+    const view = editorIn(el)[0];
+    typeOver(view, 'mine');
     files.set('/ws/a/c.ts', 'outside');
     emit({ workspacePath: '/ws/a', changes: [{ path: '/ws/a/c.ts', kind: 'modify' }] });
     await settle();
     el.querySelector<HTMLButtonElement>('.eband .bb')!.click();
     await settle();
-    const right = [...el.querySelectorAll<HTMLElement>('.eb.merge .cm-editor')]
-      .map((n) => EditorView.findFromDOM(n)!)
-      .find((v) => !v.state.readOnly)!;
+    const right = editorIn(el, '.eb.compare').find((e) => !readOnly(e))!;
     expect(right).toBeDefined();
     const quitting = runBeforeQuit();
-    expect(right.state.readOnly).toBe(true);
+    expect(readOnly(right)).toBe(true);
     await quitting;
     dispose();
   });
@@ -276,8 +278,8 @@ describe('editor tab and the file watcher', () => {
     document.body.append(el);
     const dispose = render(() => <EditorBody tab={tab} visible={true} focused={false} />, el);
     await settle();
-    const view = EditorView.findFromDOM(el.querySelector<HTMLElement>('.cm-editor')!)!;
-    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'mine' } });
+    const view = editorIn(el)[0];
+    typeOver(view, 'mine');
     files.set('/ws/a/d.ts', 'outside');
     emit({ workspacePath: '/ws/a', changes: [{ path: '/ws/a/d.ts', kind: 'modify' }] });
     await settle();
@@ -285,11 +287,94 @@ describe('editor tab and the file watcher', () => {
     await settle();
     expect(await kind.discardItem!(tab)).toMatchObject({ label: 'd.ts' }); // 확인을 모음
     expect(kind.changedSinceDiscard!(tab)).toBe(false);
-    const right = [...el.querySelectorAll<HTMLElement>('.eb.merge .cm-editor')]
-      .map((n) => EditorView.findFromDOM(n)!)
-      .find((v) => !v.state.readOnly)!;
-    right.dispatch({ changes: { from: right.state.doc.length, insert: ' more' } });
+    const right = editorIn(el, '.eb.compare').find((e) => !readOnly(e))!;
+    typeOver(right, 'mine more');
     expect(kind.changedSinceDiscard!(tab)).toBe(true);
     dispose();
+  });
+
+  // 잡는 결함: 섞인 줄 끝을 고친 자리와 함께 옮기지 않아, 줄을 지웠다 되돌리면 그 줄의 줄 끝이 바뀐 채 저장된다.
+  it('gives a deleted line its own line end back when the deletion is undone', async () => {
+    files.set('/ws/a/m.txt', 'a\r\nb\nc\r\nd\r\n');
+    const tab = { id: 'e6', kind: 'editor' as const, title: 'm.txt', data: { path: '/ws/a/m.txt' } };
+    const el = document.createElement('div');
+    document.body.append(el);
+    const dispose = render(() => <EditorBody tab={tab} visible={true} focused={false} />, el);
+    await settle();
+    const model = editorIn(el)[0].getModel()!;
+    const edit = (range: [number, number, number, number], text: string) => {
+      model.pushStackElement();
+      model.pushEditOperations([], [{ range: new monaco.Range(...range), text }], () => null);
+    };
+    edit([1, 1, 1, 1], 'top\n');
+    edit([2, 1, 4, 1], '');
+    model.undo();
+    dispose();
+    await settle();
+    expect(files.get('/ws/a/m.txt')).toBe('top\r\na\r\nb\nc\r\nd\r\n');
+  });
+});
+
+describe('table view', () => {
+  // 잡는 결함: 표에서 고친 글이 문서에 이어지지 않아 저장되지 않거나, 원문으로 바꾸면 고친 글이 사라지거나, 다시 열 때 마지막에 본 방식을 잊는다.
+  it('saves a cell typed in the table, shows it in the raw text and reopens the way it was viewed', async () => {
+    files.set('/ws/a/t.csv', 'k,v\r\none,"1, 2"\r\ntwo,2\r\n');
+    const tab = { id: 'e7', kind: 'editor' as const, title: 't.csv', data: { path: '/ws/a/t.csv' } };
+    const open = async () => {
+      const el = document.createElement('div');
+      document.body.append(el);
+      const dispose = render(() => <EditorBody tab={tab} visible={true} focused={false} />, el);
+      await settle();
+      return { el, dispose };
+    };
+    const first = await open();
+    const cell = [...first.el.querySelectorAll<HTMLElement>('.tb-row .tb-cell')].find((c) => c.textContent === '1, 2')!;
+    cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    cell.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, button: 0 }));
+    await settle();
+    const input = first.el.querySelector<HTMLTextAreaElement>('textarea.tb-edit')!;
+    input.value = '1, 3';
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
+    first.el.querySelector<HTMLElement>('[data-probe="tab.editor.tablemode"]')!.click();
+    await settle();
+    expect(textIn(first.el)).toBe('k,v\none,"1, 3"\ntwo,2\n');
+    first.dispose();
+    await settle();
+    expect(files.get('/ws/a/t.csv')).toBe('k,v\r\none,"1, 3"\r\ntwo,2\r\n');
+
+    const second = await open();
+    expect(second.el.querySelector('.tb')).toBeNull();
+    second.el.querySelector<HTMLElement>('[data-probe="tab.editor.tablemode"]')!.click();
+    await settle();
+    second.dispose();
+    const third = await open();
+    expect(third.el.querySelector('.tb')).not.toBeNull();
+    third.dispose();
+  });
+
+  // 잡는 결함: 아주 긴 셀은 친 글을 늦춰 넣는데, 넣기 전에 탭을 닫으면 마지막에 친 글이 저장되지 않는다.
+  it('saves the last words typed in a very long cell when the tab closes at once', async () => {
+    const long = '긴 글 '.repeat(20_000);
+    files.set('/ws/a/l.csv', `k,v\none,${long}\n`);
+    const tab = { id: 'e8', kind: 'editor' as const, title: 'l.csv', data: { path: '/ws/a/l.csv' } };
+    const el = document.createElement('div');
+    document.body.append(el);
+    const dispose = render(() => <EditorBody tab={tab} visible={true} focused={false} />, el);
+    await settle();
+    const cell = [...el.querySelectorAll<HTMLElement>('.tb-row .tb-cell')].find((c) => c.textContent!.startsWith('긴 글'))!;
+    cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    cell.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, button: 0 }));
+    await settle();
+    const box = monaco.editor.getEditors().find((e) => el.querySelector('.tb-edit')!.contains(e.getContainerDomNode()))!;
+    // 넣는 데 오래 걸린 것으로 보이게 한다.
+    let now = performance.now();
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 400));
+    typeOver(box, `가${long}`);
+    typeOver(box, `가나${long}`);
+    clock.mockRestore();
+    dispose();
+    await settle();
+    expect(files.get('/ws/a/l.csv')).toBe(`k,v\none,가나${long}\n`);
   });
 });

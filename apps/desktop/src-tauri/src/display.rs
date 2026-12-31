@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter, Manager, PhysicalSize, Runtime};
+use tauri::{AppHandle, Emitter, PhysicalSize, Runtime};
 
 const MAIN: &str = "main";
 pub const CHANGED_EVENT: &str = "display:changed";
@@ -67,10 +67,13 @@ pub fn watch<R: Runtime>(app: &AppHandle<R>) {
 }
 
 async fn redraw<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(window) = app.get_window(MAIN)
-        && !window.is_fullscreen().unwrap_or(true)
-        && let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor())
-    {
+    for window in crate::windows::hosts(app) {
+        if window.is_fullscreen().unwrap_or(true) {
+            continue;
+        }
+        let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else {
+            continue;
+        };
         let step = scale.ceil() as u32;
         let smaller = PhysicalSize::new(size.width.saturating_sub(step), size.height);
         if window.set_size(smaller).is_ok() {

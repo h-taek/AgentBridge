@@ -1,10 +1,13 @@
 /* 편집기 찾기 · 바꾸기 창(목업 11 .fnd). 면은 overlays.css의 .ov, 입력 칸 바탕은 .ovfield다. */
-/* 자리는 CodeMirror의 창 칸(cm.ts)이 잡으므로 .ov의 fixed를 푼다. */
+/* 편집기에서는 글 위 오른쪽에 뜬다. */
 .ov.fnd {
-  position: static;
+  position: absolute;
+  z-index: 10;
+  top: 8px;
+  right: 14px;
   box-sizing: border-box;
   width: 424px;
-  max-width: 100%;
+  max-width: calc(100% - 28px);
   padding: 6px;
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr);
@@ -102,4 +105,15 @@
 }
 .fnd .ic.off {
   opacity: 0.35;
+}
+/* 노트북 셀은 낮아서 띄우면 다른 셀을 덮는다. 셀 안 위쪽 오른쪽에 자리를 차지한다. */
+.nb-editor .ov.fnd {
+  position: static;
+  max-width: calc(100% - 16px);
+  margin: 0 8px 6px auto;
+}
+/* 줄 이동. */
+.ov.fnd.line {
+  display: block;
+  width: 160px;
 }

@@ -31,6 +31,8 @@ export type BrowserEvent =
   | { type: 'pressed'; id: string }
   /** 페이지가 탭 자리 안에 놓인 곳(창 좌표)과 보이는 배율(뷰포트 축소와 사이트별 배율을 합친 값). */
   | { type: 'layout'; id: string; x: number; y: number; zoom: number }
+  /** 새 문서의 첫 장이 그려졌다. 가려진 탭이면 다시 보일 때 온다. */
+  | { type: 'painted'; id: string }
   /** 메인 프레임 이동을 시작했다(진행 막대를 켠다). */
   | { type: 'navStart'; id: string }
   /** 메인 프레임 이동이 실패했다(취소는 오지 않는다). `message`는 웹 엔진의 오류 문구다. */
@@ -60,18 +62,20 @@ export function onEvents(id: string, fn: (e: BrowserEvent) => void): () => void 
   return () => listeners.delete(filtered);
 }
 
-/** 탭 자리(메인 웹뷰의 CSS 픽셀)를 창 좌표로 바꾼다. 메인 웹뷰가 화면 배율만큼 커져 있으면 그만큼 곱한다. */
+/** 탭 자리(앱 화면의 CSS 픽셀)를 창 좌표로 바꾼다. 앱 화면이 화면 배율만큼 커져 있으면 그만큼 곱한다. */
 const toWindow = (b: Bounds): Bounds => {
   const z = zoom();
   return z === 1 ? b : { x: b.x * z, y: b.y * z, width: b.width * z, height: b.height * z };
 };
 
-export const open = (o: { id: string; url: string; bounds: Bounds; visible: boolean; radius: number; worldScript?: string; pageScript?: string }) =>
+export const open = (o: { id: string; window: string | null; url: string; bounds: Bounds; visible: boolean; radius: number; worldScript?: string; pageScript?: string }) =>
   startDialogEvents().then(() => withGeneration((generation) => invoke<void>('browser_open', { generation, ...o, bounds: toWindow(o.bounds), radius: o.radius * zoom() })));
 /** 자리·보임 요청은 번호를 싣는다. 번호가 이미 받은 것보다 작은 늦은 요청은 백엔드가 버린다(빠른 탭 전환에서 숨긴 웹뷰가 다시 보이지 않게). */
 export const setBounds = (id: string, bounds: Bounds, seq: number) => invoke<void>('browser_set_bounds', { id, bounds: toWindow(bounds), seq });
 /** `live`면 가려도 페이지를 숨기지 않고 창 밖 자리에 두어 계속 그리게 한다(에이전트가 다루는 탭). */
 export const setVisible = (id: string, visible: boolean, live: boolean, seq: number) => invoke<void>('browser_set_visible', { id, visible, live, seq });
+/** 탭 웹뷰를 다른 창(새 창의 id, 메인 창이면 null)으로 옮긴다. 페이지는 다시 불러오지 않는다. */
+export const move = (id: string, window: string | null, radius: number) => invoke<void>('browser_move', { id, window, radius: radius * zoom() });
 export const navigate = (id: string, url: string) => invoke<void>('browser_navigate', { id, url });
 /** 페이지 배율. `scale`은 1이 100%(0.25~2). */
 export const setZoom = (id: string, scale: number) => invoke<void>('browser_set_zoom', { id, scale });

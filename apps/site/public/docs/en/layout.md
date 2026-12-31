@@ -21,11 +21,23 @@ A project stays in the left panel after you close its tab. If you move or rename
 
 To change the name shown in Ergane, right-click a project in the left panel and select **Rename**. The folder on disk keeps its name.
 
+To delete a project, right-click it and select **Delete project**.
+
+> warn: Deleting a project also deletes its sessions, context, isolated worktrees, and the conversations stored in the CLIs. This cannot be undone. Files in the project folder are not deleted.
+
 ## Split a tab
 
 Drag a tab to the left, right, top, or bottom edge of the tab area. A gray area shows where it will go. You can also right-click a tab and select **Split right** or **Split down**.
 
 Press [[⌘]][[\]] to split the current tab to the right. Drag the divider to resize.
+
+## Lock a tab group
+
+When a group is locked, new tabs such as files and browsers open in another group. Use the lock at the right end of the tab bar to lock or unlock a group. The group where sessions open starts locked.
+
+## New window
+
+Right-click a tab and select **Move to new window** to open it in a separate window. When you close that window, its tabs return to the main window.
 
 ## View two projects
 

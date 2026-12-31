@@ -49,12 +49,46 @@ describe('layer report', () => {
     const flush = () => frames.splice(0).forEach((cb) => cb(0));
     const lastHoles = () => (invoke.mock.calls.filter((c) => c[0] === 'browser_layer_set').at(-1)?.[1] as { holes?: unknown } | undefined)?.holes;
 
-    setHole('t1', { x: 10, y: 40, width: 300, height: 200, radius: 8 });
+    setHole(window, 't1', { x: 10, y: 40, width: 300, height: 200, radius: 8 });
     flush();
     expect(lastHoles()).toEqual([[10, 40, 300, 200]]);
     clearHole('t1');
     flush();
     expect(lastHoles()).toEqual([]);
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('clearHole', () => {
+  // 잡는 결함: 구멍을 닫은 장이 나오기 전에 끝났다고 알려 웹뷰가 먼저 숨고, 뚫린 구멍으로 창 바탕이 한 장 비친다. 창이 가려지면 장이
+  // 나오지 않으므로 그때도 기다리면 웹뷰가 숨지 않은 채 남는다.
+  it('ends once the frame without the hole is out, or right away when the window draws no frames', async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    const flush = () => frames.splice(0).forEach((cb) => cb(0));
+    const path = () => document.documentElement.style.getPropertyValue('--layer-win');
+    const ended = vi.fn();
+    const settle = () => new Promise((r) => setTimeout(r, 0));
+
+    setHole(window, 't2', { x: 10, y: 40, width: 300, height: 200, radius: 8 });
+    flush();
+    void clearHole('t2').then(ended);
+    flush(); // 닫은 모습을 그리는 장
+    await settle();
+    expect(path()).toBe('');
+    expect(ended).not.toHaveBeenCalled();
+    flush();
+    await settle();
+    expect(ended).toHaveBeenCalledTimes(1);
+
+    setHole(window, 't2', { x: 10, y: 40, width: 300, height: 200, radius: 8 });
+    flush();
+    void clearHole('t2').then(ended);
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+    expect(ended).toHaveBeenCalledTimes(2);
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 });

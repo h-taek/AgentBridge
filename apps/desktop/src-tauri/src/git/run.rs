@@ -10,7 +10,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use serde_json::json;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 use crate::error::{AppError, AppResult, IO, TIMEOUT};
@@ -101,6 +101,16 @@ pub async fn run_with(
         .kill_on_drop(true)
         // 새 프로세스 그룹: 앱을 끝낼 때 자식이 띄운 훅·하위 명령까지 그룹째 끝낸다(`procs`).
         .process_group(0);
+    finish(cmd, args, stdin, limit).await
+}
+
+/// 띄우고 끝나기를 기다린다. 시한을 넘기면 끝낸다.
+async fn finish(
+    mut cmd: Command,
+    args: &[&str],
+    stdin: Option<&[u8]>,
+    limit: Duration,
+) -> AppResult<Out> {
     let mut child = cmd.spawn().map_err(AppError::from)?;
     let _tracked = crate::procs::PROCS.track(child.id(), crate::procs::git_writes(args));
     if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
@@ -133,6 +143,47 @@ pub async fn run_with(
             code: o.status.code().unwrap_or(-1),
         }),
     }
+}
+
+/// 크기를 아는 내용을 다룰 때의 시한. 느린 디스크에서도 큰 파일이 시한에 걸리지 않게 크기만큼 더 준다.
+pub fn for_size(bytes: u64) -> Duration {
+    SHORT + Duration::from_secs(bytes / 5_000_000)
+}
+
+/// 내용(blob)의 앞 `most` 바이트. 나머지는 읽지 않고 끝낸다.
+pub async fn blob_head(cwd: &Path, sha: &str, most: u64) -> AppResult<Vec<u8>> {
+    let mut cmd = base().await?;
+    cmd.current_dir(cwd)
+        .args(["cat-file", "blob", sha])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .process_group(0);
+    let mut child = cmd.spawn().map_err(AppError::from)?;
+    let mut head = Vec::new();
+    if let Some(out) = child.stdout.take() {
+        out.take(most).read_to_end(&mut head).await?;
+    }
+    let _ = child.start_kill();
+    let _ = child.wait().await;
+    Ok(head)
+}
+
+/// 내용(blob) 하나를 파일로 꺼낸다. 메모리에 올리지 않는다.
+pub async fn blob_to(cwd: &Path, sha: &str, to: std::fs::File, size: u64) -> AppResult<()> {
+    let args = ["cat-file", "blob", sha];
+    let mut cmd = base().await?;
+    cmd.current_dir(cwd)
+        .args(args)
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(to))
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .process_group(0);
+    finish(cmd, &args, None, for_size(size)).await?.ok(&args)?;
+    Ok(())
 }
 
 pub async fn run(cwd: &Path, args: &[&str]) -> AppResult<Out> {

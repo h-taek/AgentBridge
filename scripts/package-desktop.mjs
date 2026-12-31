@@ -8,6 +8,9 @@
 //      `tauri signer sign`으로 앱 버전을 함께 서명한 .sig를 만든 뒤 latest.json을 쓴다. 셋 다 저장소 루트에 놓인다. 키가 없으면 dmg만 만든다.
 //      키: 키체인 일반 암호 TAURI_SIGNING_PRIVATE_KEY(비밀키 파일 내용) · TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 //
+// `--dev`면 발행 전 미리 빌드다(spec/03 2.2절, devBuild.mjs): 앱 · core 버전 뒤에 `-dev.<번호>`를 붙이고 latest.json은 쓰지 않는다.
+// macOS 묶음 정보(CFBundleShortVersionString · CFBundleVersion)는 숫자와 점만 받으므로 번호 없는 버전을 넣는다.
+//
 // 서명(spec/03 14절): 키체인에 'Developer ID Application' 인증서가 있으면 그것으로 서명하고 공증한다. 없으면 ad-hoc 서명이다
 // (tauri.conf.json의 signingIdentity "-"). 인증서와 공증 자격 증명은 키체인에만 있고 저장소에 두지 않는다.
 //   - core 실행 파일(묶음의 리소스)은 tauri가 서명하지 않으므로 묶기 전에 같은 인증서·hardened runtime·시각 도장으로 서명한다
@@ -19,11 +22,14 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assetName, latestJson } from './desktopUpdate.mjs';
+import { claimDevNumber } from './devBuild.mjs';
 
 const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const run = (cmd, args, env = {}) => execFileSync(cmd, args, { cwd: repo, stdio: 'inherit', env: { ...process.env, ...env } });
 // 데스크톱 버전(spec/03 2.2절). tauri.conf.json의 version이 이 파일을 가리킨다.
-const version = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8')).version;
+const release = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8')).version;
+const devNumber = process.argv.includes('--dev') ? claimDevNumber(repo) : null;
+const version = devNumber === null ? release : `${release}-dev.${devNumber}`;
 const NOTARY_PROFILE = 'apple-notary';
 
 /** 키체인의 Developer ID Application 서명 주체 이름. 없으면 null(둘 이상이면 첫 것). */
@@ -48,15 +54,27 @@ const updateKeyPassword = keychain('TAURI_SIGNING_PRIVATE_KEY_PASSWORD');
 const updates = updateKey !== null && updateKeyPassword !== null;
 console.log(`package-desktop: 자동 업데이트 묶음 ${updates ? '만듦' : '안 만듦 (키체인에 업데이트 서명 키 없음)'}`);
 
-run('node', ['scripts/build-core.mjs', '--desktop', '--dist']);
+console.log(`package-desktop: 버전 ${version}`);
+
+run('node', ['scripts/build-core.mjs', '--desktop', '--dist'], devNumber === null ? {} : { ERGANE_DEV_NUMBER: String(devNumber) });
 if (identity) {
   const core = join(repo, 'apps/desktop/src-tauri/bin/ergane');
   run('codesign', ['--force', '--options', 'runtime', '--timestamp', '--sign', identity, core]);
 }
 run('node', ['scripts/build-notice.mjs', '--desktop']);
 const tauriArgs = ['--filter', '@ergane/desktop', 'tauri', 'build', '--bundles', updates ? 'app,dmg' : 'dmg'];
-if (identity) tauriArgs.push('--config', JSON.stringify({ bundle: { macOS: { signingIdentity: identity } } }));
+const macOS = identity ? { signingIdentity: identity } : {};
+const config = identity ? { bundle: { macOS } } : {};
+const plistDir = devNumber === null ? null : mkdtempSync(join(tmpdir(), 'ergane-plist-'));
+if (plistDir) {
+  const plist = join(plistDir, 'Info.plist');
+  const keys = ['CFBundleShortVersionString', 'CFBundleVersion'].map((key) => `<key>${key}</key><string>${release}</string>`);
+  writeFileSync(plist, `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>${keys.join('')}</dict></plist>\n`);
+  Object.assign(config, { version, bundle: { macOS: { ...macOS, infoPlist: plist } } });
+}
+if (Object.keys(config).length > 0) tauriArgs.push('--config', JSON.stringify(config));
 run('pnpm', tauriArgs, { CI: 'true' });
+if (plistDir) rmSync(plistDir, { recursive: true, force: true });
 
 const built = join(repo, `apps/desktop/src-tauri/target/release/bundle/dmg/Ergane_${version}_aarch64.dmg`);
 if (!existsSync(built)) throw new Error(`dmg가 없다: ${built}`);
@@ -94,8 +112,12 @@ if (updates) {
     TAURI_SIGNING_PRIVATE_KEY: updateKey,
     TAURI_SIGNING_PRIVATE_KEY_PASSWORD: updateKeyPassword,
   });
-  const signature = readFileSync(`${archive}.sig`, 'utf8').trim();
-  const latest = join(repo, 'latest.json');
-  writeFileSync(latest, JSON.stringify(latestJson({ version, signature, pubDate: new Date().toISOString() }), null, 2) + '\n');
-  console.log(`package-desktop: ${archive}(.sig), ${latest}`);
+  if (devNumber !== null) {
+    console.log(`package-desktop: ${archive}(.sig)`);
+  } else {
+    const signature = readFileSync(`${archive}.sig`, 'utf8').trim();
+    const latest = join(repo, 'latest.json');
+    writeFileSync(latest, JSON.stringify(latestJson({ version, signature, pubDate: new Date().toISOString() }), null, 2) + '\n');
+    console.log(`package-desktop: ${archive}(.sig), ${latest}`);
+  }
 }

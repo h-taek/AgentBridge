@@ -2,11 +2,12 @@
 //!
 //! 형식:
 //! - 배포 빌드: `<major>.<minor>.<patch>`
+//! - 발행 전 미리 빌드: `<major>.<minor>.<patch>-dev.<번호>`
 //! - 빌드 스크립트 개발 빌드: `<major>.<minor>.<patch>+dev.<빌드 시각>.<난수>`
 //! - 로컬 개발 빌드: `<major>.<minor>.<patch>+dev.local`
 //!
 //! 동등 판정은 문자열 일치이고, 새것·옛것 판정은 semver 부분으로 먼저 가리고
-//! 같은 semver 안에서는 배포 < `+dev.local` < `+dev.<빌드 시각>`(시각 오름차순) 순으로 가린다.
+//! 같은 semver 안에서는 미리 빌드(번호 오름차순) < 배포 < `+dev.local` < `+dev.<빌드 시각>`(시각 오름차순) 순으로 가린다.
 
 use std::cmp::Ordering;
 use std::io::Read;
@@ -25,6 +26,7 @@ struct ParsedVersion {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum DevRank {
+    Pre(u64),
     Release,
     DevLocal,
     DevStamped(u128),
@@ -36,8 +38,10 @@ fn parse_version(raw: &str) -> Option<ParsedVersion> {
         Some((c, m)) => (c, Some(m)),
         None => (trimmed, None),
     };
-    // pre-release(`-alpha` 등)가 붙어 있으면 앞의 세 숫자만 읽는다.
-    let semver_str = core_part.split('-').next().unwrap_or(core_part);
+    let (semver_str, pre) = match core_part.split_once('-') {
+        Some((s, p)) => (s, Some(p)),
+        None => (core_part, None),
+    };
     let mut nums = semver_str.split('.');
     let major = nums.next()?.parse::<u64>().ok()?;
     let minor = nums.next()?.parse::<u64>().ok()?;
@@ -47,7 +51,15 @@ fn parse_version(raw: &str) -> Option<ParsedVersion> {
     }
 
     let dev = match build_meta {
-        None => DevRank::Release,
+        // `-dev.<번호>`가 아닌 pre-release는 번호 0으로 본다.
+        None => match pre {
+            Some(p) => DevRank::Pre(
+                p.strip_prefix("dev.")
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(0),
+            ),
+            None => DevRank::Release,
+        },
         Some(meta) => {
             if let Some(rest) = meta.strip_prefix("dev.") {
                 let first_seg = rest.split('.').next().unwrap_or("");

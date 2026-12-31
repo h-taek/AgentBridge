@@ -9,5 +9,9 @@
   "cmd.open.desc": "세션, 대화, 파일, 명령 검색",
   "sessionNotFound": "세션을 찾을 수 없습니다.",
   "cmd.commands": "명령 팔레트",
-  "cmd.commands.desc": "명령만 검색"
+  "cmd.commands.desc": "명령만 검색",
+  "group.path": "경로",
+  "noMatch": "일치하는 항목 없음",
+  "cmd.path": "경로로 열기",
+  "cmd.path.desc": "경로를 쳐서 파일 열기"
 }

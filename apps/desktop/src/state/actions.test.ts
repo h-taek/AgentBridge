@@ -86,11 +86,17 @@ describe('session tabs are one per session', () => {
     expect(w.groups[second].tabs.map(A.sessionIdOf)).toEqual(['s1']);
     expect(w.focusGroupId).toBe(second);
 
-    s = A.focusGroup(s, '/ws/a', first);
+    s = A.focusGroup(s, first);
     const again = A.openSessionTab(s, 's1', { focus: true, beside: true });
     const w2 = A.findWorkspace(again, '/ws/a')!;
     expect(A.groupOrder(w2.layout)).toHaveLength(2);
     expect(w2.groups[second].tabs).toHaveLength(1);
+
+    // 옆 칸이 잠겼으면 그 사이에 새 칸을 만든다.
+    s = A.setGroupLocked(s, second, true);
+    s = A.openFileTab(s, '/ws/a/f', { beside: true });
+    const order = A.groupOrder(A.findWorkspace(s, '/ws/a')!.layout);
+    expect(order).toEqual([first, A.findWorkspace(s, '/ws/a')!.focusGroupId, second]);
   });
 
   // 잡는 결함: 이미 있는 탭 id로 다시 열면 같은 id 탭이 하나 더 생긴다(몸체도 둘). 있으면 그 탭으로 초점만(focus 옵션대로).
@@ -128,6 +134,134 @@ describe('groups', () => {
     w = A.findWorkspace(s, '/ws/a')!;
     expect(Object.values(w.groups)).toEqual([{ id: w.focusGroupId, tabs: [], activeTabId: null }]);
     expect(w.layout).toEqual({ group: w.focusGroupId });
+  });
+});
+
+/** 왼쪽부터의 칸: 탭 id(세션이면 세션 id)와 잠금. */
+const panes = (s: AppState, path = '/ws/a') => {
+  const w = A.findWorkspace(s, path)!;
+  return A.groupOrder(w.layout).map((id) => ({
+    tabs: w.groups[id].tabs.map((t) => A.sessionIdOf(t) ?? t.id),
+    locked: w.groups[id].locked === true,
+  }));
+};
+const groupOf = (s: AppState, tabId: string) => A.findTab(s, tabId)!.groupId;
+const paneOfSession = (s: AppState, sessionId: string) => A.findSessionTab(s, sessionId)!.groupId;
+
+describe('locked groups', () => {
+  // 잡는 결함: 잠근 칸에 새 탭이 들어가 보던 것을 가리거나, 최근에 쓴 칸이 아닌 엉뚱한 칸에 열리거나, 열 칸이 없을 때 열리지 않는다.
+  it('sends a new tab to the group used last, or to a new one on the right, never into a locked group', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.openTab(s, '/ws/a', tab('a'));
+    s = A.openTab(s, '/ws/a', tab('b'));
+    s = A.splitGroup(s, groupOf(s, 'b'), 'row', 'b');
+    s = A.openTab(s, '/ws/a', tab('c'));
+    s = A.splitGroup(s, groupOf(s, 'c'), 'row', 'c');
+    // [a][b][c] 순서로 만들었고 초점은 c, 그 앞은 b다.
+    s = A.setGroupLocked(s, groupOf(s, 'c'), true);
+    s = A.openTab(s, '/ws/a', tab('d'));
+    expect(groupOf(s, 'd')).toBe(groupOf(s, 'b'));
+
+    s = A.setGroupLocked(s, groupOf(s, 'a'), true);
+    s = A.setGroupLocked(s, groupOf(s, 'b'), true);
+    s = A.openTab(s, '/ws/a', tab('e'));
+    expect(panes(s).map((p) => p.tabs)).toEqual([['a'], ['b', 'd'], ['e'], ['c']]);
+
+    // 이미 열린 탭은 잠긴 칸이어도 그 탭으로 간다.
+    s = A.openTab(s, '/ws/a', tab('c'));
+    expect(focusedTabId(s)).toBe('c');
+    expect(panes(s)).toHaveLength(4);
+  });
+
+  // 잡는 결함: 세션 탭이 파일 · 터미널 칸에 섞여 열리거나 칸마다 흩어지고, 잠기지 않아 파일이 세션을 가린다. 마지막 세션을 닫아도
+  // 잠금이 남거나, 사용자가 푼 잠금을 다시 건다.
+  it('gathers session tabs in one group that locks itself once', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.setSessions(s, '/ws/a', [item('s1'), item('s2'), item('s3'), item('sh', { model: null, kind: 'shell' })]);
+    s = A.openSessionTab(s, 'sh', { focus: true });
+    const shell = paneOfSession(s, 'sh');
+    s = A.openSessionTab(s, 's1', { focus: true });
+    expect(panes(s)).toEqual([{ tabs: ['s1'], locked: true }, { tabs: ['sh'], locked: false }]);
+
+    s = A.focusGroup(s, shell);
+    s = A.openSessionTab(s, 's2', { focus: true });
+    expect(panes(s)[0].tabs).toEqual(['s1', 's2']);
+
+    // 파일이 섞인 칸이 초점이어도 세션 탭만 있는 칸에 연다.
+    s = A.moveTab(s, A.findSessionTab(s, 's2')!.tab.id, shell, 1);
+    s = A.openSessionTab(s, 's3', { focus: true });
+    expect(panes(s)[0].tabs).toEqual(['s1', 's3']);
+
+    // 모두 닫으면 남은 탭의 칸은 잠금이 풀린다.
+    const session = paneOfSession(s, 's1');
+    s = A.openFileTabIn(s, '/ws/a/f', session, 'center');
+    for (const id of ['s1', 's2', 's3']) s = A.closeTab(s, A.findSessionTab(s, id)!.tab.id);
+    expect(panes(s).map((p) => p.locked)).toEqual([false, false]);
+
+    // 다시 시작한 칸은 잠그고, 사용자가 풀면 다음 세션이 와도 풀린 채다.
+    s = A.openSessionTab(s, 's1', { focus: true });
+    s = A.setGroupLocked(s, paneOfSession(s, 's1'), false);
+    s = A.openSessionTab(s, 's2', { focus: true });
+    expect(panes(s)[0]).toEqual({ tabs: ['s1', 's2'], locked: false });
+  });
+
+  // 잡는 결함: 세션이 하나도 없던 빈 워크스페이스의 첫 세션이 빈 칸을 남기고 옆에 열리거나 잠기지 않는다.
+  it('uses the only empty group for the first session and locks it', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.startSession(s, '/ws/a', { harness: 'claude', prompt: '' });
+    expect(panes(s).map((p) => p.locked)).toEqual([true]);
+  });
+
+  // 잡는 결함: 서브의 탭이 부른 세션과 다른 칸에 열리거나, 그 칸에서 보던 탭을 가리거나, 초점을 가져간다.
+  it('opens a subagent behind the tabs of the group of its caller', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.setSessions(s, '/ws/a', [item('main'), item('other'), item('sub', { parentSessionId: 'main' })]);
+    s = A.openSessionTab(s, 'main', { focus: true });
+    s = A.openSessionTab(s, 'other', { focus: true });
+    // other를 오른쪽 칸으로 옮긴다. 초점도 그 칸이다.
+    s = A.splitGroup(s, paneOfSession(s, 'other'), 'row', A.findSessionTab(s, 'other')!.tab.id);
+    const focus = focusedTabId(s);
+    s = A.openSessionTab(s, 'sub', { focus: false });
+    expect(panes(s).map((p) => p.tabs)).toEqual([['main', 'sub'], ['other']]);
+    const caller = A.findWorkspace(s, '/ws/a')!.groups[paneOfSession(s, 'main')];
+    expect(A.sessionIdOf(caller.tabs.find((t) => t.id === caller.activeTabId)!)).toBe('main');
+    expect(focusedTabId(s)).toBe(focus);
+  });
+
+  // 잡는 결함: 에이전트의 `browser open`이 세션 칸에 열리거나, 새 칸을 만들며 사용자의 초점을 옮긴다(spec/02 6.10절).
+  it('opens without focus outside the locked session group and leaves focus where it was', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.startSession(s, '/ws/a', { harness: 'claude', prompt: '' }, 'sess');
+    s = A.openTab(s, '/ws/a', tab('p1'), { focus: false });
+    s = A.openTab(s, '/ws/a', tab('p2'), { focus: false });
+    expect(panes(s).map((p) => p.tabs)).toEqual([['sess'], ['p1', 'p2']]);
+    expect(focusedTabId(s)).toBe('sess');
+    expect(A.findWorkspace(s, '/ws/a')!.groups[groupOf(s, 'p1')].activeTabId).toBe('p1');
+  });
+
+  // 잡는 결함: 사용자가 칸을 짚어 연 것(브라우저 탭의 '소스')이 잠겼다는 이유로 다른 칸에 열린다.
+  it('opens in the named group even when it is locked', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.openTab(s, '/ws/a', tab('page'));
+    const here = groupOf(s, 'page');
+    s = A.setGroupLocked(s, here, true);
+    s = A.openFileTab(s, '/ws/a/f', { groupId: here });
+    expect(panes(s)).toHaveLength(1);
+  });
+
+  // 잡는 결함: 탭을 모두 닫아 빈 칸 하나만 남았는데 직접 잠근 것이 남아, 다음 파일이 빈 칸 옆에 나뉘어 열린다.
+  it('unlocks the only empty group left after the last tab closes', () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.openTab(s, '/ws/a', tab('a'));
+    s = A.setGroupLocked(s, groupOf(s, 'a'), true);
+    s = A.closeTab(s, 'a');
+    expect(panes(s)).toEqual([{ tabs: [], locked: false }]);
+
+    // 빈 채로 잠근 칸 옆에 연 탭을 닫아 그 빈 칸이 남는다.
+    s = A.setGroupLocked(s, A.findWorkspace(s, '/ws/a')!.focusGroupId, true);
+    s = A.openTab(s, '/ws/a', tab('b'));
+    s = A.closeTab(s, 'b');
+    expect(panes(s)).toEqual([{ tabs: [], locked: false }]);
   });
 });
 
@@ -349,6 +483,82 @@ describe('left list', () => {
   });
 });
 
+describe('detached windows', () => {
+  const place = (s: AppState, id: string) => A.findTab(s, id)!.window;
+  /** '/ws/a'의 탭 둘(파일 · 세션 s1)을 새 창 'w'로 옮기고 메인에는 'stay'만 남긴 상태. */
+  const detached = () => {
+    let s = A.openWorkspace(initialState(), '/ws/a');
+    s = A.setSessions(s, '/ws/a', [item('s1'), item('sub', { parentSessionId: 's1' }), item('other')]);
+    s = A.openTab(s, '/ws/a', tab('stay'));
+    s = A.openTab(s, '/ws/a', tab('file'));
+    s = A.openTab(s, '/ws/a', { id: 'ses', kind: 'session', title: 'x', data: { sessionId: 's1' } });
+    s = A.moveTabToWindow(s, 'file', 'w');
+    return A.moveTab(A.openTab(A.closeTab(s, 'ses'), '/ws/a', { id: 'ses', kind: 'session', title: 'x', data: { sessionId: 's1' } }), 'ses', A.findTab(s, 'file')!.groupId, 1);
+  };
+
+  // 잡는 결함: 새 창을 닫으면 남은 탭이 사라지거나(세션이 끝나고 저장하지 않은 글을 잃는다) 메인 창이 보던 화면이 바뀐다. 마지막 탭이
+  // 떠났는데 빈 창이 남는다. 출처: spec/02 6.1절 '새 창을 닫으면', '마지막 탭이 닫히거나 옮겨 가면 창도 닫힌다'.
+  it('returns every tab to the main window when a window closes, and drops a window with no tab left', () => {
+    let s = detached();
+    expect([place(s, 'stay'), place(s, 'file'), place(s, 'ses')]).toEqual([null, 'w', 'w']);
+    s = A.openWorkspace(s, '/ws/b');
+    const closed = A.closeWindow(s, 'w');
+    expect(closed.windows).toEqual([]);
+    expect(A.tabsOf(A.findWorkspace(closed, '/ws/a')!).map((t) => t.id).sort()).toEqual(['file', 'ses', 'stay']);
+    expect(closed.focusPath).toBe('/ws/b');
+
+    const one = A.moveTabToMain(A.closeTab(s, 'ses'), 'file');
+    expect(one.windows).toEqual([]);
+    expect([one.focusWindow, one.focusPath, place(one, 'file')]).toEqual([null, '/ws/a', null]);
+  });
+
+  // 잡는 결함: 새 창의 세션이 연 서브나 브라우저 탭이 메인 창에 열린다. 에이전트가 연 탭이 사용자가 보던 창에서 초점을 가져간다.
+  it('opens what a session starts in the window of that session without moving focus', () => {
+    let s = A.focusTab(detached(), 'stay');
+    s = A.openSessionTab(s, 'sub', { focus: false });
+    s = A.openTab(s, '/ws/a', tab('page', 'browser'), { focus: false, opener: 's1' });
+    s = A.openSessionTab(s, 'other', { focus: false });
+    expect([A.findSessionTab(s, 'sub')!.window, place(s, 'page'), A.findSessionTab(s, 'other')!.window]).toEqual(['w', 'w', null]);
+    expect(s.focusWindow).toBeNull();
+    expect(focusedTabId(s)).toBe('stay');
+  });
+
+  // 잡는 결함: 새 창에서 연 파일이 메인 창에 열리거나, 메인 창의 다른 프로젝트 파일이 새 창에 섞인다.
+  it('opens a file in the focused window only when it belongs to that project', () => {
+    let s = A.focusTab(A.openWorkspace(detached(), '/ws/b'), 'file');
+    s = A.openFileTab(s, '/ws/a/new.ts');
+    const own = A.allTabs(s).find((t) => t.title === 'new.ts')!;
+    expect([place(s, own.id), s.focusWindow]).toEqual(['w', 'w']);
+    s = A.openFileTab(s, '/ws/b/far.ts');
+    const far = A.allTabs(s).find((t) => t.title === 'far.ts')!;
+    expect([place(s, far.id), s.focusWindow, s.focusPath]).toEqual([null, null, '/ws/b']);
+  });
+
+  // 잡는 결함: 앱을 다시 켜면 새 창의 자리나 탭이 사라진다. 이 기능이 없던 때의 저장본을 읽지 못한다. 같은 세션의 탭이 두 창에 생긴다.
+  it('comes back after a restart, once per session, and reads files saved before windows existed', () => {
+    const bounds = { x: 40, y: 60, width: 900, height: 700 };
+    const s = A.setWindowBounds(detached(), 'w', bounds);
+    const saved = JSON.parse(JSON.stringify(A.serialize(s)));
+    const back = A.restore(saved);
+    expect(back.windows).toEqual(s.windows);
+
+    saved.workspaces[0].groups[0].tabs.push({ id: 'twin', kind: 'session', title: 'x', data: { sessionId: 's1' } });
+    const twice = A.restore(saved);
+    expect(A.allTabs(twice).filter((t) => A.sessionIdOf(t) === 's1')).toHaveLength(1);
+
+    const { windows: _none, ...old } = saved;
+    expect(A.restore(old).windows).toEqual([]);
+    expect(A.findTab(A.restore(old), 'stay')).not.toBeNull();
+  });
+
+  // 잡는 결함: 프로젝트를 닫아도 그 새 창이 남아 돌아갈 곳 없는 탭이 된다. 다른 프로젝트를 닫았는데 새 창이 함께 닫힌다.
+  it('closes with its own project only', () => {
+    const s = A.openWorkspace(detached(), '/ws/b');
+    expect(A.closeWorkspace(s, '/ws/b').windows).toHaveLength(1);
+    expect(A.closeWorkspace(s, '/ws/a').windows).toEqual([]);
+  });
+});
+
 describe('serialize / restore', () => {
   // 잡는 결함: 창 상태를 저장·복원하는 사이 워크스페이스 순서·탭·분할 비율·초점·나란히 보기·패널이 하나라도 바뀐다.
   // 사용자가 만든 빈 분할이 합쳐지거나 왼쪽 패널 폭이 기본값으로 돌아간다.
@@ -356,11 +566,12 @@ describe('serialize / restore', () => {
     let s = A.openWorkspace(initialState(), '/ws/a');
     s = A.openWorkspace(s, '/ws/b');
     s = A.openTab(s, '/ws/a', tab('t1', 'placeholder', { n: 1 }));
-    s = A.openTab(s, '/ws/a', tab('t2', 'session', { sessionId: 's2' }));
+    s = A.openTab(s, '/ws/a', tab('t2', 'session', { sessionId: 's2' }), { groupId: A.findTab(s, 't1')!.groupId });
     s = A.splitGroup(s, A.findTab(s, 't2')!.groupId, 'column', 't2');
     const w = A.findWorkspace(s, '/ws/a')!;
-    s = A.resizeLayout(s, '/ws/a', [], [0.3, 0.7]);
+    s = A.resizeLayout(s, { path: '/ws/a', window: null }, [], [0.3, 0.7]);
     s = A.focusTab(s, 't1');
+    s = A.setGroupLocked(s, A.findTab(s, 't2')!.groupId, true);
     s = A.setSideBySide(s, ['/ws/a', '/ws/b']);
     s = A.setRightPanel(s, { side: 'git', width: 300, open: false });
     s = A.setLeft(s, { open: false, width: 300, listOpen: false, recentOpen: true, folded: ['/ws/c'] });
@@ -368,6 +579,7 @@ describe('serialize / restore', () => {
     s = A.openTab(s, '/ws/c', tab('only'));
     s = A.splitGroup(s, A.findTab(s, 'only')!.groupId, 'row', 'only');
     s = A.focusWorkspace(s, '/ws/a');
+    s = A.setSourceView(s, '/ws/a/rows.csv', true);
     // 탭 화면이 아닌 곳에서 끝내면 새 세션 화면으로 연다.
     s = A.openNewSession(s);
     expect(Object.keys(w.groups)).toHaveLength(2);
@@ -380,14 +592,20 @@ describe('serialize / restore', () => {
   it('drops tabs that cannot be restored and merges their groups', () => {
     let s = A.openWorkspace(initialState(), '/ws/a');
     s = A.openTab(s, '/ws/a', tab('keep'));
-    s = A.openTab(s, '/ws/a', tab('gone', 'session', { sessionId: 'gone' }));
-    s = A.splitGroup(s, A.findTab(s, 'gone')!.groupId, 'row', 'gone');
+    const kept = A.findTab(s, 'keep')!.groupId;
+    s = A.openTab(s, '/ws/a', tab('gone', 'session', { sessionId: 'gone' }), { groupId: kept });
+    s = A.splitGroup(s, kept, 'row', 'gone');
+    // 아직 세션을 받지 못한 세션 탭(되살리지 못한다)이 든 잠긴 칸.
+    s = A.startSession(s, '/ws/a', { harness: 'claude', prompt: '' }, 'pending', kept);
+    s = A.setGroupLocked(s, kept, true);
 
     const r = A.restore(JSON.parse(JSON.stringify(A.serialize(s))));
     const w = A.findWorkspace(r, '/ws/a')!;
     expect(A.findTab(r, 'gone')).toBeNull();
     expect(A.groupOrder(w.layout)).toEqual([A.findTab(r, 'keep')!.groupId]);
     expect(w.focusGroupId).toBe(A.findTab(r, 'keep')!.groupId);
+    // 세션 탭이 모두 사라졌으니 잠금도 남지 않는다.
+    expect(w.groups[w.focusGroupId].locked).toBeUndefined();
   });
 
   // 잡는 결함: 탭을 보다가 앱을 끝냈는데 다시 열면 새 세션 화면이라 하던 탭으로 한 번 더 가야 한다(VS Code는 그 화면으로 연다).
@@ -457,6 +675,13 @@ describe('file rename follows open editor tabs', () => {
     ]);
     s = A.renameFileTabs(s, '/ws/a/src/x.ts', '/ws/a/src/z.ts');
     expect(A.findWorkspace(s, '/ws/a')!.groups[A.findWorkspace(s, '/ws/a')!.focusGroupId].tabs[0].title).toBe('z.ts');
+  });
+
+  // 잡는 결함: 원문으로 보던 CSV의 이름이나 폴더 이름을 바꾸면 본 방식을 잊고 표로 열린다.
+  it('keeps the way a renamed file was last viewed', () => {
+    let s = A.setSourceView(initialState(), '/ws/a/lib/x.csv', true);
+    s = A.setSourceView(s, '/ws/a/lib2/y.csv', true);
+    expect(A.renameFileTabs(s, '/ws/a/lib', '/ws/a/src').sourceFiles).toEqual(['/ws/a/src/x.csv', '/ws/a/lib2/y.csv']);
   });
 });
 

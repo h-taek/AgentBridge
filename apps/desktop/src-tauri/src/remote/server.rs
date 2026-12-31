@@ -59,7 +59,6 @@ impl Hub {
         if UnixStream::connect(&sock).await.is_ok() {
             return Err(AppError::new(CONFLICT, "다른 앱이 이미 열어 두었다"));
         }
-        std::fs::create_dir_all(root)?;
         let _ = std::fs::remove_file(&sock);
         let listener = UnixListener::bind(&sock)?;
         std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600))?;

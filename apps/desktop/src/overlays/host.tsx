@@ -1,9 +1,10 @@
-// 오버레이를 그린다(목업 11의 .mn·.dlg·.tst). 공통 틀이 한 번 단다. 면은 rgba(30,30,30,.6)에 흐림 12px(spec/02 6.1절).
+// 오버레이를 그린다(목업 11의 .mn·.dlg·.tst). 창마다 하나씩 단다. 면은 rgba(30,30,30,.6)에 흐림 12px(spec/02 6.1절).
 import { For, Show, createSignal, onCleanup, onMount, untrack, type JSX } from 'solid-js';
 import { Chevron } from '../ui/chevron';
 import { StatusDot } from '../ui/dot';
 import { Icon } from '../ui/icons';
 import { t } from '../i18n';
+import { shownIn, useWindow, winOf, type WindowId } from '../ui/windows';
 import {
   closePopover,
   overlayState,
@@ -27,8 +28,8 @@ const isEntry = (i: MenuItem): i is Entry => 'id' in i;
 function place(el: HTMLElement, left: number, top: number, flipTop?: number): void {
   const w = el.offsetWidth;
   const h = el.offsetHeight;
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
+  const vw = winOf(el).innerWidth;
+  const vh = winOf(el).innerHeight;
   let x = Math.min(left, vw - w - MARGIN);
   let y = top;
   if (y + h > vh - MARGIN) y = flipTop !== undefined ? flipTop - h : vh - h - MARGIN;
@@ -51,6 +52,7 @@ function MenuList(props: {
   active: boolean;
 }) {
   let el!: HTMLDivElement;
+  const win = useWindow()();
   const entries = () => props.items.filter(isEntry).filter((i) => !i.disabled);
   // 여는 순간의 고른 항목만 짚는다(이후 바뀌는 값은 무시한다).
   const [hi, setHi] = createSignal<string | null>(untrack(() => props.highlight ?? null));
@@ -100,8 +102,8 @@ function MenuList(props: {
       props.onClose();
     }
   };
-  window.addEventListener('keydown', onKey, true);
-  onCleanup(() => window.removeEventListener('keydown', onKey, true));
+  win.addEventListener('keydown', onKey, true);
+  onCleanup(() => win.removeEventListener('keydown', onKey, true));
 
   return (
     <>
@@ -178,6 +180,7 @@ function MenuList(props: {
 
 /** 오버레이가 뜰 때의 초점. 닫히면 그리로 돌려보낸다(to가 있으면 그 칸, 없으면 뜰 때 초점이 있던 칸). */
 function rememberFocus(to?: HTMLElement): void {
+  const { document } = useWindow()();
   const prev = to ?? (document.activeElement as HTMLElement | null);
   onCleanup(() => {
     if (prev?.isConnected && prev !== document.body) prev.focus({ preventScroll: true });
@@ -196,15 +199,16 @@ function MenuLayer(props: { state: MenuState }) {
   const onDown = (e: MouseEvent) => {
     if (!(e.target as Element).closest?.('.mn')) props.state.resolve(null);
   };
+  const win = useWindow()();
   // 창이 초점을 잃으면(다른 앱으로) 닫는다.
   const onBlur = () => props.state.resolve(null);
-  window.addEventListener('keydown', onKey, true);
-  window.addEventListener('mousedown', onDown, true);
-  window.addEventListener('blur', onBlur);
+  win.addEventListener('keydown', onKey, true);
+  win.addEventListener('mousedown', onDown, true);
+  win.addEventListener('blur', onBlur);
   onCleanup(() => {
-    window.removeEventListener('keydown', onKey, true);
-    window.removeEventListener('mousedown', onDown, true);
-    window.removeEventListener('blur', onBlur);
+    win.removeEventListener('keydown', onKey, true);
+    win.removeEventListener('mousedown', onDown, true);
+    win.removeEventListener('blur', onBlur);
   });
   return (
     <MenuList
@@ -223,6 +227,7 @@ function MenuLayer(props: { state: MenuState }) {
 
 function ConfirmLayer(props: { state: ConfirmState }) {
   let box!: HTMLDivElement;
+  const win = useWindow()();
   rememberFocus();
   const primary = () => props.state.actions.find((a) => a.primary);
   const onKey = (e: KeyboardEvent) => {
@@ -232,7 +237,7 @@ function ConfirmLayer(props: { state: ConfirmState }) {
       props.state.resolve(null);
     } else if (e.key === 'Enter') {
       e.stopPropagation();
-      if (primary() && !(e.target instanceof HTMLButtonElement && box.contains(e.target))) {
+      if (primary() && !((e.target as Element).tagName === 'BUTTON' && box.contains(e.target as Node))) {
         e.preventDefault();
         props.state.resolve(primary()!.id);
       }
@@ -242,7 +247,7 @@ function ConfirmLayer(props: { state: ConfirmState }) {
       e.stopPropagation();
       const buttons = [...box.querySelectorAll<HTMLButtonElement>('button')];
       if (buttons.length === 0) return;
-      const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      const i = buttons.indexOf(win.document.activeElement as HTMLButtonElement);
       const next = e.shiftKey ? (i <= 0 ? buttons.length - 1 : i - 1) : (i + 1) % buttons.length;
       buttons[next].focus();
     } else if (!box.contains(e.target as Node)) {
@@ -250,17 +255,17 @@ function ConfirmLayer(props: { state: ConfirmState }) {
       e.stopPropagation();
     }
   };
-  window.addEventListener('keydown', onKey, true);
-  onCleanup(() => window.removeEventListener('keydown', onKey, true));
+  win.addEventListener('keydown', onKey, true);
+  onCleanup(() => win.removeEventListener('keydown', onKey, true));
   // 가운데 위쪽(창 높이 32% 자리에 가운데를 둔다, 목업 11 modal). 창 높이 안에 들게 한다(넘으면 목록만 스크롤).
   // 떠 있는 동안 창 크기가 바뀌면 다시 잰다.
   const place = () => {
-    box.style.maxHeight = `${window.innerHeight - MARGIN * 2}px`;
+    box.style.maxHeight = `${win.innerHeight - MARGIN * 2}px`;
     const h = box.offsetHeight;
-    box.style.top = `${Math.max(MARGIN, Math.min(window.innerHeight * 0.32 - h / 2, window.innerHeight - h - MARGIN))}px`;
+    box.style.top = `${Math.max(MARGIN, Math.min(win.innerHeight * 0.32 - h / 2, win.innerHeight - h - MARGIN))}px`;
   };
-  window.addEventListener('resize', place);
-  onCleanup(() => window.removeEventListener('resize', place));
+  win.addEventListener('resize', place);
+  onCleanup(() => win.removeEventListener('resize', place));
   onMount(() => {
     place();
     (box.querySelector<HTMLButtonElement>('button.pri') ?? box.querySelector<HTMLButtonElement>('button'))?.focus();
@@ -320,7 +325,7 @@ function ToastView(props: { state: ToastState }) {
     const measure = () => setLong(open() || msg.scrollHeight > msg.clientHeight + 1);
     measure();
     if (typeof ResizeObserver !== 'undefined') {
-      const ro = new ResizeObserver(measure);
+      const ro = new (winOf(msg).ResizeObserver)(measure);
       ro.observe(msg);
       onCleanup(() => ro.disconnect());
     }
@@ -380,7 +385,7 @@ function PopoverView(props: { state: PopoverState }) {
     reposition();
     // 내용이 늦게 와 커지면(브랜치 목록 등) 창 밖으로 밀려나지 않게 자리를 다시 잡는다.
     if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(reposition);
+    const observer = new (winOf(el).ResizeObserver)(reposition);
     observer.observe(el);
     onCleanup(() => observer.disconnect());
   });
@@ -390,11 +395,12 @@ function PopoverView(props: { state: PopoverState }) {
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') closePopover(props.state.key);
   };
-  window.addEventListener('mousedown', onDown, true);
-  window.addEventListener('keydown', onKey, true);
+  const win = useWindow()();
+  win.addEventListener('mousedown', onDown, true);
+  win.addEventListener('keydown', onKey, true);
   onCleanup(() => {
-    window.removeEventListener('mousedown', onDown, true);
-    window.removeEventListener('keydown', onKey, true);
+    win.removeEventListener('mousedown', onDown, true);
+    win.removeEventListener('keydown', onKey, true);
   });
   return (
     <div
@@ -408,19 +414,20 @@ function PopoverView(props: { state: PopoverState }) {
   );
 }
 
-export function OverlayHost(): JSX.Element {
+export function OverlayHost(props: { window: WindowId }): JSX.Element {
+  const here = <T extends { window: WindowId }>(x: T | null) => (shownIn(x, props.window) ? x : null);
   const { menu, dialog, toasts, popovers } = overlayState;
   return (
     <div class="overlays">
-      <For each={popovers()}>{(p) => <PopoverView state={p} />}</For>
-      <Show when={menu()} keyed>
+      <For each={popovers().filter(here)}>{(p) => <PopoverView state={p} />}</For>
+      <Show when={here(menu())} keyed>
         {(m) => <MenuLayer state={m} />}
       </Show>
-      <Show when={dialog()} keyed>
+      <Show when={here(dialog())} keyed>
         {(d) => <ConfirmLayer state={d} />}
       </Show>
       <div class="tsts" data-probe="overlay.toasts">
-        <For each={toasts()}>{(x) => <ToastView state={x} />}</For>
+        <For each={toasts().filter(here)}>{(x) => <ToastView state={x} />}</For>
       </div>
     </div>
   );

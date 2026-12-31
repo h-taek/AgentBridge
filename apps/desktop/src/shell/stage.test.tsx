@@ -48,9 +48,10 @@ describe('tab bodies', () => {
     const store = await import('../state/store');
     const { render } = await import('solid-js/web');
     const { Stage } = await import('./Stage');
+    const { Bodies } = await import('./Bodies');
     const root = document.createElement('div');
     document.body.appendChild(root);
-    const dispose = render(() => <Stage />, root);
+    const dispose = render(() => <><Stage /><Bodies /></>, root);
     const open = (path: string, id: string) => store.openTab(path, { id, kind: 'probe', title: id, data: {} });
 
     store.openWorkspace('/ws/a');
@@ -90,9 +91,10 @@ describe('body order', () => {
     const store = await import('../state/store');
     const { render } = await import('solid-js/web');
     const { Stage } = await import('./Stage');
+    const { Bodies } = await import('./Bodies');
     const root = document.createElement('div');
     document.body.appendChild(root);
-    const dispose = render(() => <Stage />, root);
+    const dispose = render(() => <><Stage /><Bodies /></>, root);
     const open = (path: string, id: string) => store.openTab(path, { id, kind: 'none', title: id, data: {} });
     store.openWorkspace('/ws/a');
     open('/ws/a', 'x');
@@ -125,9 +127,10 @@ describe('tab heads', () => {
     const store = await import('../state/store');
     const { render } = await import('solid-js/web');
     const { Stage } = await import('./Stage');
+    const { Bodies } = await import('./Bodies');
     const root = document.createElement('div');
     document.body.appendChild(root);
-    const dispose = render(() => <Stage />, root);
+    const dispose = render(() => <><Stage /><Bodies /></>, root);
     store.openWorkspace('/ws/k');
     store.openTab('/ws/k', { id: 'k1', kind: 'none', title: 'k1', data: {} });
     store.openTab('/ws/k', { id: 'k2', kind: 'none', title: 'k2', data: {} });
@@ -194,9 +197,10 @@ describe('side by side cards', () => {
     const store = await import('../state/store');
     const { render } = await import('solid-js/web');
     const { Stage } = await import('./Stage');
+    const { Bodies } = await import('./Bodies');
     const root = document.createElement('div');
     document.body.appendChild(root);
-    const dispose = render(() => <Stage />, root);
+    const dispose = render(() => <><Stage /><Bodies /></>, root);
     for (const p of ['/ws/a', '/ws/b', '/ws/c']) store.openWorkspace(p);
     store.setSideBySide(['/ws/c', '/ws/a', '/ws/b']);
     await flush();
@@ -223,9 +227,10 @@ describe('drop beside a group', () => {
     const store = await import('../state/store');
     const { render } = await import('solid-js/web');
     const { Stage, fileDropTarget } = await import('./Stage');
+    const { Bodies } = await import('./Bodies');
     const root = document.createElement('div');
     document.body.appendChild(root);
-    const dispose = render(() => <Stage />, root);
+    const dispose = render(() => <><Stage /><Bodies /></>, root);
     store.openWorkspace('/ws/a');
     for (const id of ['x', 'y']) store.openTab('/ws/a', { id, kind: 'none', title: id, data: {} });
     await flush();
@@ -233,7 +238,7 @@ describe('drop beside a group', () => {
     root.querySelector('.group .tabbar')!.getBoundingClientRect = () => new DOMRect(0, -20, 100, 10);
     const old = store.state.workspaces[0].focusGroupId;
 
-    const t = fileDropTarget(x, y)!;
+    const t = fileDropTarget(window, x, y)!;
     store.dropTab('y', t.gid, t.zone);
 
     const w = store.state.workspaces[0];
@@ -241,5 +246,40 @@ describe('drop beside a group', () => {
     expect(w.groups[added].tabs.map((tab) => tab.id)).toEqual(['y']);
     expect(w.layout).toEqual({ dir, children: [{ group: added }, { group: old }], sizes: [0.5, 0.5] });
     dispose();
+  });
+});
+
+describe('the + of a locked group', () => {
+  // 잡는 결함: 잠근 칸의 '+'에서 고른 탭이 누른 칸이 아니라 다른 칸에 열린다(spec/02 6.1절 '그 칸의 +는 잠긴 칸에서도 그대로').
+  // 명령이 칸을 넘기지 않아도 타입 검사는 잡지 못한다.
+  it.each(['terminal', 'browser.open', 'mobile.open', 'monitor.open'])('opens %s in that group', async (picked) => {
+    vi.resetModules();
+    vi.doMock('../overlays', async (real) => ({ ...(await real<typeof import('../overlays')>()), openMenu: async () => picked }));
+    vi.doMock('../screens/new-session/catalog', () => ({ catalog: () => ({ install: { claude: true } }), isMissing: () => false, refreshInstall: async () => {} }));
+    const store = await import('../state/store');
+    await import('../tabs/browser/commands');
+    await import('../tabs/mobile/commands');
+    await import('../tabs/monitor/commands');
+    const { render } = await import('solid-js/web');
+    const { Stage } = await import('./Stage');
+    const { Bodies } = await import('./Bodies');
+    // 터미널 몸체는 xterm을 띄우므로 빈 것으로 바꾼다.
+    const { registerTabKind } = await import('../tabs/registry');
+    registerTabKind({ id: 'terminal', icon: 'file', title: (tab) => tab.title, Body: () => null, serialize: (d) => d, restore: () => null });
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const dispose = render(() => <><Stage /><Bodies /></>, root);
+    store.openWorkspace('/ws/p');
+    store.openTab('/ws/p', { id: 'f', kind: 'none', title: 'f', data: {} });
+    await flush();
+    root.querySelector<HTMLElement>('[data-probe="card.tabs.lock"]')!.click();
+    root.querySelector<HTMLElement>('[data-probe="card.tabs.add"]')!.click();
+    await flush();
+
+    const groups = Object.values(store.state.workspaces[0].groups);
+    expect(groups.map((g) => [g.locked, g.tabs.length])).toEqual([[true, 2]]);
+    dispose();
+    vi.doUnmock('../overlays');
+    vi.doUnmock('../screens/new-session/catalog');
   });
 });

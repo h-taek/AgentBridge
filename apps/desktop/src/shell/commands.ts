@@ -2,8 +2,9 @@
 import { deviceOf } from '../core/ref';
 import { graphEnabled } from '../core/switches';
 import { registerCommand } from '../commands/registry';
-import { findWorkspace, pendingSplitShown, visibleWorkspaces } from '../state/actions';
+import { activePath, focusedView, pendingSplitShown, visibleWorkspaces } from '../state/actions';
 import {
+  closeWindow,
   openContext,
   openNewSession,
   refreshAllSessions,
@@ -11,6 +12,7 @@ import {
   setLeft,
   closeSplit,
   openSplit,
+  setGroupLocked,
   splitGroup,
   startSession,
   state,
@@ -20,12 +22,15 @@ import { pickWorkspaceFolder, reloadWindow, requestCloseTabs, requestCloseWorksp
 import { refreshUsage } from './UsageStrip';
 import { stepZoom } from './zoom';
 
-const focused = () => findWorkspace(state, state.focusPath);
+/** 초점이 있는 창이 보고 있는 자리. 새 창이면 그 창의 칸들이다. */
+const focused = () => focusedView(state);
+/** 패널 · 윗단 탭 · 나란히 보기처럼 메인 창에만 있는 것의 명령은 메인 창에서만 받는다. */
+const inMain = () => state.focusWindow === null;
 const focusedGroup = () => {
   const w = focused();
   return w ? w.groups[w.focusGroupId] : undefined;
 };
-const onTabs = () => state.center === 'tabs' && focused() !== undefined;
+const onTabs = () => (!inMain() || state.center === 'tabs') && focused() !== undefined;
 
 registerCommand({
   id: 'shell.newSession',
@@ -33,7 +38,8 @@ registerCommand({
   descKey: 'shell.cmd.newSession.desc',
   keybinding: 'Cmd+N',
   overWebPage: true,
-  run: () => openNewSession(),
+  // 새 창에서 부르면 메인 창에 그 프로젝트로 연다.
+  run: () => openNewSession(inMain() ? undefined : { workspacePath: activePath(state) ?? undefined }),
 });
 
 registerCommand({
@@ -50,7 +56,7 @@ registerCommand({
   titleKey: 'shell.cmd.toggleSidebar',
   descKey: 'shell.cmd.toggleSidebar.desc',
   keybinding: 'Cmd+B',
-  when: () => state.center !== 'settings',
+  when: () => inMain() && state.center !== 'settings',
   run: () => setLeft({ open: !state.left.open }),
 });
 
@@ -60,7 +66,7 @@ registerCommand({
   descKey: 'shell.cmd.newTerminal.desc',
   keybinding: 'Ctrl+`',
   when: () => focused() !== undefined,
-  run: () => void startSession(state.focusPath!, { shell: true }),
+  run: () => void startSession(activePath(state)!, { shell: true }),
 });
 
 registerCommand({
@@ -80,11 +86,12 @@ registerCommand({
   keybinding: 'Shift+Cmd+W',
   overWebPage: true,
   when: () => focused() !== undefined,
-  run: () => void requestCloseWorkspaces([state.focusPath!]),
+  // 새 창에서는 그 창만 닫는다. 남은 탭은 메인 창으로 돌아간다.
+  run: () => (state.focusWindow === null ? void requestCloseWorkspaces([state.focusPath!]) : closeWindow(state.focusWindow)),
 });
 
 // 설정 화면은 탭바가 없어 받지 않는다(spec/02 6.1절).
-const canStep = () => state.center !== 'settings' && state.workspaces.length > 0;
+const canStep = () => inMain() && state.center !== 'settings' && state.workspaces.length > 0;
 
 registerCommand({
   id: 'shell.nextWorkspace',
@@ -116,11 +123,27 @@ registerCommand({
 });
 
 registerCommand({
+  id: 'shell.lockGroup',
+  titleKey: 'shell.cmd.lockGroup',
+  descKey: 'shell.cmd.lockGroup.desc',
+  when: onTabs,
+  run: () => setGroupLocked(focused()!.focusGroupId, true),
+});
+
+registerCommand({
+  id: 'shell.unlockGroup',
+  titleKey: 'shell.cmd.unlockGroup',
+  descKey: 'shell.cmd.unlockGroup.desc',
+  when: onTabs,
+  run: () => setGroupLocked(focused()!.focusGroupId, false),
+});
+
+registerCommand({
   id: 'shell.sideBySide',
   titleKey: 'shell.cmd.sideBySide',
   descKey: 'shell.cmd.sideBySide.desc',
   keybinding: 'Alt+Cmd+\\',
-  when: () => state.focusPath !== null,
+  when: () => inMain() && state.focusPath !== null,
   run: () => {
     // 분할 보기(묶음이든 빈 옆자리든)를 보고 있으면 닫는다. 아니면 초점 워크스페이스를 한쪽에 두고 옆자리를 비운다(Chrome 분할 보기).
     const path = state.focusPath!;
@@ -134,7 +157,7 @@ registerCommand({
   titleKey: 'shell.cmd.context',
   descKey: 'shell.cmd.context.desc',
   when: () => focused() !== undefined,
-  run: () => openContext(state.focusPath!),
+  run: () => openContext(activePath(state)!),
 });
 
 registerCommand({

@@ -734,7 +734,9 @@ async fn create_in_lane(
     let conversation = (init.model == Some(Harness::Opencode) && init.kind == SessionKind::Cli)
         .then(opencode::new_conversation_id);
     let issued = conversation.clone();
+    let refuse = workspace_store::refuse_while_deleting(core, &c.ws);
     workspace_store::mutate(core, &c.ws, move |doc, now| {
+        refuse()?;
         add_new_session(doc, &init, issued, now)
     })
     .await?;
@@ -1252,7 +1254,8 @@ pub fn register(r: &mut Registry) {
                 SessionKind::Shell => None,
             };
             let (entries, ids) =
-                workspace_store::set_workspaces(&core, vec![p.workspace_path.clone()]).await;
+                workspace_store::set_workspaces(&core, vec![p.workspace_path.clone()], vec![])
+                    .await;
             if let Some(e) = entries.into_iter().find_map(|e| e.error) {
                 return Err(CoreError::new(e.kind, e.message));
             }

@@ -5,7 +5,8 @@
 //!   - 화면의 요청은 준비(ready) 전이면 기다렸다가 보낸다. 시한(기본 30초, 느린 요청 120초)은 기다린 시간을 포함한다.
 //!     기다리는 요청과 소켓에 다 쓰지 못한 줄에는 상한이 있다. 시한이 지나도록 쓰지 못한 줄은 쓰지 않는다.
 //!   - 메인 웹뷰가 문서를 새로 불러올 때마다 문서 세대를 올린다. 화면의 명령은 자기 문서의 세대를 싣고 오고, 지난 세대의 것은 버린다.
-//!     새 세대의 문서가 채널을 걸면 core 연결을 닫고 새로 붙는다 — 앞 문서가 붙였던 세션이 떠나게.
+//!     새 세대의 문서가 채널을 걸면 새로 붙고 앞 연결은 떠난다. core는 마지막 화면이 떠난 세션을 끝내므로, 앞 연결은 새 문서가 그
+//!     세션들을 다시 연 뒤에(늦어도 `leave_limit` 뒤에) 닫는다. 새 문서가 다시 열지 않은 세션만 끝난다.
 //!   - 시한으로 끝난 session.open·create가 core에서 늦게 성공하면, 그 세션에 붙은 화면이 없을 때 그 연결에서 뗀다.
 //!
 //! 화면에 가는 것(답·오류·이벤트·상태)은 모두 채널 하나로 간다. 소켓에서 읽은 줄은 잠금 안에서 줄 순서대로 채널에 넣으므로
@@ -34,8 +35,14 @@ use crate::error::{self, AppError, AppResult};
 const PROTOCOL: u64 = 1;
 /// 한 줄의 상한(개행 뺀 바이트, spec/03 5.1절). 받는 줄이 넘으면 그 연결을 닫고, 보내는 줄이 넘으면 그 요청만 실패시킨다.
 pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
-/// 하니스를 띄우거나(경로 조회·콜드 스타트) 실행하는(정제 60초 + 기록) 요청. 긴 시한을 쓴다.
-const SLOW_METHODS: [&str; 3] = ["session.create", "session.open", "context.refine"];
+/// 하니스를 띄우거나(경로 조회·콜드 스타트) 실행하는(정제 60초 + 기록) 요청처럼 오래 걸리는 것. 긴 시한을 쓴다.
+const SLOW_METHODS: [&str; 4] = [
+    "session.create",
+    "session.open",
+    "context.refine",
+    // 다른 화면이 저장하고 닫기를 기다리고(단계마다 20초), 세션을 하나씩 지운다.
+    "workspace.delete",
+];
 /// 화면이 그리지 않은(ack 안 된) 세션 출력의 상한. 넘으면 그 세션 출력을 버리고 화면에 `resync`를 보낸다.
 pub const UNDRAWN_LIMIT: usize = 4 * 1024 * 1024;
 /// 붙기를 기다리는 요청의 상한(건수·바이트). 넘는 요청은 바로 `unavailable`이다.
@@ -58,6 +65,11 @@ pub struct Timing {
     pub core_running_retry: Duration,
     pub request_timeout: Duration,
     pub slow_request_timeout: Duration,
+    /// 다시 불러온 문서가 앞 문서의 세션을 다시 열 때까지 앞 연결을 두는 한도.
+    pub leave_limit: Duration,
+    /// 버전이 다른 core가 스스로 내려가기를 기다리는 한도. 지나면 업데이트를 안내하거나 교체를 묻는다.
+    /// core의 유예(5초, spec/03 2.1절)보다 길어야 한다.
+    pub handover_limit: Duration,
 }
 
 impl Default for Timing {
@@ -69,6 +81,8 @@ impl Default for Timing {
             core_running_retry: Duration::from_secs(1),
             request_timeout: Duration::from_secs(30),
             slow_request_timeout: Duration::from_secs(120),
+            leave_limit: Duration::from_secs(30),
+            handover_limit: Duration::from_secs(7),
         }
     }
 }
@@ -182,6 +196,24 @@ struct ConnSlot {
     open_gens: HashMap<String, u64>,
 }
 
+/// 앞 문서가 쓰던 연결. 소켓만 열어 두고 받은 줄은 버린다. 버리면 소켓이 닫힌다.
+struct Leaving {
+    serial: u64,
+    /// 새 문서가 아직 다시 열지 않은 세션.
+    sessions: HashSet<String>,
+    tasks: [AbortHandle; 2],
+    /// 쓰기 작업이 끝나 소켓이 닫히지 않게 쥔다.
+    _writer: mpsc::UnboundedSender<Line>,
+}
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        for t in &self.tasks {
+            t.abort();
+        }
+    }
+}
+
 /// 준비 전에 들어와 기다리는 요청.
 struct Waiter {
     id: u64,
@@ -211,6 +243,9 @@ enum Outgoing {
 #[derive(Default)]
 struct Workspaces {
     latest: Vec<String>,
+    /// 화면이 이미 프로젝트로 아는 워크스페이스 id(화면이 준 것과 `latest`의 답이 준 것). `latest`와 함께 보낸다 — 다시
+    /// 붙어 목록을 또 보낼 때 그사이 지운 프로젝트를 core가 다시 만들지 않는다.
+    known: Vec<String>,
     /// `latest`의 세대. 목록이 들어올 때마다 1씩 는다.
     generation: u64,
     /// 지금 연결에서 답을 받은 세대.
@@ -245,11 +280,14 @@ struct State {
     phase: Phase,
     version: Option<String>,
     conn: Option<ConnSlot>,
+    leaving: Vec<Leaving>,
     /// 연결마다 1씩 는다. 채널의 `epoch`.
     epoch: u64,
     loop_running: bool,
     /// 다른 화면이 교체 중이라 띄우지 않고 다시 붙어 보기만 하는 한도.
     passive_until: Option<Instant>,
+    /// 버전이 다른 core를 처음 만난 때부터 `handover_limit` 뒤. 그 core가 없어지거나 붙으면 지운다.
+    handover_until: Option<Instant>,
     /// 이 화면이 띄운 serve(기동 한도를 넘겨도 살아 있으면 다시 띄우지 않는다).
     serve: Option<u64>,
     serve_count: u64,
@@ -461,9 +499,11 @@ impl Link {
                 phase: Phase::Idle,
                 version: None,
                 conn: None,
+                leaving: Vec::new(),
                 epoch: 0,
                 loop_running: false,
                 passive_until: None,
+                handover_until: None,
                 serve: None,
                 serve_count: 0,
                 serve_exited_at: None,
@@ -537,8 +577,8 @@ impl Link {
     }
 
     /// 문서 세대 `generation`의 문서가 채널을 건다. 지금 상태를 곧바로 보낸다(못 보내면 등록 오류). 처음 걸 때 붙기를 시작한다
-    /// (그 전에 온 알림을 잃지 않게). 같은 세대가 다시 걸면(등록 재시도) 채널만 바꾼다. 새 세대가 걸면(다시 불러오기) core 연결을
-    /// 닫고 새로 붙는다 — core는 화면이 떠난 것으로 보고 앞 문서가 붙였던 세션을 뗀다(spec/03 7.4절).
+    /// (그 전에 온 알림을 잃지 않게). 같은 세대가 다시 걸면(등록 재시도) 채널만 바꾼다. 새 세대가 걸면(다시 불러오기) 새로 붙고
+    /// 앞 연결은 떠난다(`leave_conn`) — core는 새 문서가 다시 열지 않은 세션을 화면이 떠난 것으로 보고 끝낸다(spec/03 7.4절).
     pub fn subscribe(self: &Arc<Self>, generation: u64, sink: Sink) -> AppResult<()> {
         let mut st = self.lock();
         if generation != st.page {
@@ -549,9 +589,7 @@ impl Link {
         st.sink = Some(sink);
         if reload {
             st.drop_front_waiters(Some(generation));
-            if let Some(serial) = st.conn.as_ref().map(|c| c.serial) {
-                self.close_conn(&mut st, serial);
-            }
+            self.leave_conn(&mut st);
             // 닫은 연결로 보내지 않게 같은 잠금 안에서 준비 상태를 내린다. 그 사이 새 문서의 요청은 다음 연결을 기다린다.
             if st.phase == Phase::Ready {
                 st.phase = Phase::Connecting;
@@ -642,6 +680,7 @@ impl Link {
         self: &Arc<Self>,
         generation: u64,
         paths: Vec<String>,
+        known: Vec<String>,
     ) -> impl Future<Output = AppResult<Value>> + Send + 'static + use<> {
         let (tx, rx) = oneshot::channel();
         let mut id = 0;
@@ -654,17 +693,20 @@ impl Link {
                 Phase::Disposed => {
                     let _ = tx.send(Err(disconnected()));
                 }
-                Phase::UpdateNeeded => {
-                    let _ = tx.send(Err(unavailable("화면을 업데이트해야 core에 붙는다")));
-                }
                 phase => {
                     let ws = &mut st.workspaces;
                     ws.latest = paths;
+                    ws.known = known;
                     ws.generation += 1;
-                    ws.waiter_count += 1;
-                    id = ws.waiter_count;
-                    let generation = ws.generation;
-                    ws.waiters.push(WorkspacesWaiter { id, generation, tx });
+                    // 지금은 보낼 수 없다. 목록은 두었다가 core가 바뀌어 붙으면 보낸다.
+                    if phase == Phase::UpdateNeeded {
+                        let _ = tx.send(Err(unavailable("화면을 업데이트해야 core에 붙는다")));
+                    } else {
+                        ws.waiter_count += 1;
+                        id = ws.waiter_count;
+                        let generation = ws.generation;
+                        ws.waiters.push(WorkspacesWaiter { id, generation, tx });
+                    }
                     if phase == Phase::Failed {
                         self.kick(&mut st);
                     }
@@ -761,6 +803,7 @@ impl Link {
         if let Some(serial) = st.conn.as_ref().map(|c| c.serial) {
             self.close_conn(&mut st, serial);
         }
+        st.leaving.clear();
         st.fail_waiters(disconnected());
     }
 
@@ -1003,6 +1046,10 @@ impl Link {
                             c.stray.remove(&s);
                             c.open_gens.insert(s.clone(), open_gen);
                         }
+                        st.leaving.retain_mut(|l| {
+                            l.sessions.remove(&s);
+                            !l.sessions.is_empty()
+                        });
                         st.undrawn.insert(
                             s,
                             Undrawn {
@@ -1164,7 +1211,7 @@ impl Link {
             return;
         }
         let generation = ws.generation;
-        let params = json!({ "workspaces": ws.latest });
+        let params = json!({ "workspaces": ws.latest, "known": ws.known });
         // 시한 없이 답(또는 연결의 끝)까지 쫓는다. 시한으로 끝을 놓치고 다음 목록을 보내면 core에서 순서가 뒤집힐 수 있다.
         let rx = match self.send_internal(st, "host.workspaces.set", params, None) {
             Ok(rx) => rx,
@@ -1235,6 +1282,12 @@ impl Link {
             return;
         }
         if let Ok(result) = &r {
+            let answered = result["workspaces"].as_array().into_iter().flatten();
+            for id in answered.filter_map(|w| w["workspaceId"].as_str()) {
+                if !st.workspaces.known.iter().any(|k| k == id) {
+                    st.workspaces.known.push(id.to_owned());
+                }
+            }
             st.emit(json!({ "type": "workspaces", "epoch": serial, "result": result }));
         }
         st.resolve_workspaces(generation, &r);
@@ -1281,15 +1334,49 @@ impl Link {
         Some(serial)
     }
 
+    /// 앞 문서의 연결을 더 쓰지 않는다. 붙은 세션이 있으면 소켓은 새 문서가 그 세션들을 다시 열 때까지 둔다 — 먼저 닫으면 core가
+    /// 마지막 화면이 떠난 것으로 보고 도는 하니스와 셸을 끝낸다.
+    fn leave_conn(self: &Arc<Self>, st: &mut State) {
+        let Some(conn) = st.live_conn() else {
+            return;
+        };
+        let serial = conn.serial;
+        let sessions: HashSet<String> = conn.open_gens.keys().cloned().collect();
+        if sessions.is_empty() {
+            return self.close_conn(st, serial);
+        }
+        let leaving = Leaving {
+            serial,
+            sessions,
+            tasks: conn.tasks.clone(),
+            _writer: conn.writer.clone(),
+        };
+        st.leaving.push(leaving);
+        self.retire_conn(st, serial);
+        let me = Arc::clone(self);
+        self.rt.spawn(async move {
+            tokio::time::sleep(me.timing.leave_limit).await;
+            me.lock().leaving.retain(|l| l.serial != serial);
+        });
+    }
+
     /// 그 연결을 닫고 답을 못 받은 요청을 끊김으로 실패시킨다. 이미 닫혔으면 아무것도 하지 않는다.
     fn close_conn(self: &Arc<Self>, st: &mut State, serial: u64) {
+        let Some(conn) = st.conn.as_ref().filter(|c| c.serial == serial && !c.closed) else {
+            return;
+        };
+        for t in &conn.tasks {
+            t.abort();
+        }
+        self.retire_conn(st, serial);
+    }
+
+    /// 그 연결을 닫힌 것으로 치고 답을 못 받은 요청을 끊김으로 실패시킨다. 소켓은 건드리지 않는다.
+    fn retire_conn(self: &Arc<Self>, st: &mut State, serial: u64) {
         let Some(conn) = st.conn.as_mut().filter(|c| c.serial == serial && !c.closed) else {
             return;
         };
         conn.closed = true;
-        for t in &conn.tasks {
-            t.abort();
-        }
         let pending: Vec<Pending> = conn.pending.drain().map(|(_, p)| p).collect();
         // 구독자가 없어도 값이 남게 바꿔 넣는다(닫힌 뒤 기다리기 시작한 쪽도 닫힘을 본다).
         conn.closed_tx.send_replace(true);
@@ -1325,36 +1412,43 @@ impl Link {
                 Ok(n) => n,
             };
             let data = &chunk[..n];
-            let mut st = self.lock();
-            let mut start = 0;
-            while let Some(i) = data[start..].iter().position(|b| *b == b'\n') {
-                let end = start + i;
-                if partial.len() + (end - start) > MAX_LINE_BYTES {
+            // 이 연결을 더 쓰지 않는다. 떠나는 중이면(`Leaving`) 참이다.
+            let leaving = 'lines: {
+                let mut st = self.lock();
+                let mut start = 0;
+                while let Some(i) = data[start..].iter().position(|b| *b == b'\n') {
+                    let end = start + i;
+                    if partial.len() + (end - start) > MAX_LINE_BYTES {
+                        break 'read;
+                    }
+                    let line = if partial.is_empty() {
+                        &data[start..end]
+                    } else {
+                        partial.extend_from_slice(&data[start..end]);
+                        &partial[..]
+                    };
+                    if !line.is_empty() {
+                        self.handle_line(&mut st, serial, line, Instant::now());
+                    }
+                    partial.clear();
+                    start = end + 1;
+                    if st
+                        .conn
+                        .as_ref()
+                        .is_none_or(|c| c.serial != serial || c.closed)
+                    {
+                        break 'lines st.leaving.iter().any(|l| l.serial == serial);
+                    }
+                }
+                partial.extend_from_slice(&data[start..]);
+                if partial.len() > MAX_LINE_BYTES {
                     break 'read;
                 }
-                let line = if partial.is_empty() {
-                    &data[start..end]
-                } else {
-                    partial.extend_from_slice(&data[start..end]);
-                    &partial[..]
-                };
-                if !line.is_empty() {
-                    self.handle_line(&mut st, serial, line, Instant::now());
-                }
-                partial.clear();
-                start = end + 1;
-                if st
-                    .conn
-                    .as_ref()
-                    .is_none_or(|c| c.serial != serial || c.closed)
-                {
-                    return;
-                }
-            }
-            partial.extend_from_slice(&data[start..]);
-            if partial.len() > MAX_LINE_BYTES {
-                break;
-            }
+                continue 'read;
+            };
+            // 떠나는 연결은 core의 보낼 줄이 막히지 않게 읽어 버린다. `Leaving`이 버려지면 이 작업도 끝난다.
+            while leaving && matches!(rd.read(&mut chunk).await, Ok(n) if n > 0) {}
+            return;
         }
         self.close(serial);
     }
@@ -1551,6 +1645,9 @@ impl Link {
             if self.is_disposed() {
                 return;
             }
+            if stream.is_none() {
+                self.lock().handover_until = None;
+            }
             if stream.is_none() && self.host.remote().is_some() {
                 self.sleep(self.timing.retry).await;
                 continue;
@@ -1734,9 +1831,10 @@ impl Link {
             }
         };
 
-        let (paths, generation) = {
+        let (paths, known, generation) = {
             let st = self.lock();
-            (st.workspaces.latest.clone(), st.workspaces.generation)
+            let ws = &st.workspaces;
+            (ws.latest.clone(), ws.known.clone(), ws.generation)
         };
         // 연 폴더가 없으면 보내지 않는다(익스텐션과 같다). 화면은 빈 목록 결과를 받는다.
         let workspaces = if paths.is_empty() {
@@ -1746,7 +1844,7 @@ impl Link {
                 .call(
                     serial,
                     "host.workspaces.set",
-                    json!({ "workspaces": paths }),
+                    json!({ "workspaces": paths, "known": known }),
                 )
                 .await;
             if let Err(e) = &r {
@@ -1770,6 +1868,7 @@ impl Link {
             return Outcome::Retry;
         }
         st.passive_until = None;
+        st.handover_until = None;
         st.core_version = hello
             .get("coreVersion")
             .and_then(Value::as_str)
@@ -1802,17 +1901,39 @@ impl Link {
             .and_then(Value::as_str)
             .map(str::to_owned);
         let mine = self.lock().version.clone().unwrap_or_default();
-        if let Some(cv) = &core_version
-            && compare_versions(&mine, cv).is_lt()
-        {
-            self.close(serial);
-            let mut st = self.lock();
-            self.need_update(&mut st, core_version);
-            return Outcome::Stop;
-        }
+        let older = core_version
+            .as_ref()
+            .is_some_and(|cv| compare_versions(&mine, cv).is_lt());
         let mut running = field("runningSessions")
             .and_then(Value::as_u64)
             .unwrap_or(0);
+        // 앱을 껐다가 바로 켜면 앞 앱이 쓰던 core가 아직 내려가지 않았을 수 있다(2.1절의 유예, 앞 세션 끝내기).
+        // 사용자를 부를 일이면 그 core가 스스로 내려갈 시간을 먼저 준다. 이 화면이 띄운 core라면 다시 띄워도 같으므로 바로 간다.
+        let (own, waiting) = {
+            let mut st = self.lock();
+            let until = *st
+                .handover_until
+                .get_or_insert_with(|| Instant::now() + self.timing.handover_limit);
+            let own = st.serve.is_some();
+            (own, !own && Instant::now() < until)
+        };
+        if waiting && (older || running > 0) {
+            self.close(serial);
+            return Outcome::Retry;
+        }
+        if older {
+            {
+                let mut st = self.lock();
+                self.need_update(&mut st, core_version);
+            }
+            if own {
+                self.close(serial);
+                return Outcome::Stop;
+            }
+            // 다른 화면이 붙들고 있다. 그 core가 내려가면 이 연결이 닫히고 처음부터 다시 붙는다(spec/03 2.2절).
+            self.wait_closed(serial).await;
+            return Outcome::Retry;
+        }
         loop {
             if running > 0 {
                 let rx = {

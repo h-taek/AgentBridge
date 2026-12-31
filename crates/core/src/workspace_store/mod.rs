@@ -10,6 +10,9 @@
 //! - 이미 워크스페이스 줄을 쥔 호출자용: [`read_workspace`] → [`WorkspaceDoc`]의 메서드 → [`write_workspace`].
 //! - 줄 없이 읽기: [`read_workspace`], [`list_sessions`], [`get_session`], [`list_workspaces`].
 
+mod release;
+
+use release::Releases;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -21,13 +24,32 @@ use crate::error::{CoreError, ErrorKind};
 use crate::fsutil::{atomic_write, now_iso};
 use crate::harness::Harness;
 use crate::paths::Paths;
-use crate::protocol::{HostWorkspace, KindMessage, methods};
+use crate::protocol::{Event, HostWorkspace, KindMessage, WorkspaceRef, methods};
 use crate::registry::{BoxFuture, Registry};
 use crate::types::{AgentRole, FolderMark, SessionKind, SessionMeta};
 use crate::workspace_id::{canonical_workspace_path, is_safe_segment, workspace_id};
 
 pub fn register(r: &mut Registry) {
     r.provide_session_directory(Arc::new(WorkspaceSessions));
+
+    let releases = Releases::default();
+    let waiting = releases.clone();
+    r.on_host_detached(move |_core, host| {
+        let waiting = waiting.clone();
+        async move { waiting.drop_host(&host) }
+    });
+    let answers = releases.clone();
+    r.handle::<methods::WorkspaceReleased, _, _>(move |ctx, p| {
+        let answers = answers.clone();
+        async move {
+            let host = ctx
+                .conn
+                .host_id
+                .ok_or_else(|| CoreError::not_allowed("화면 연결만 워크스페이스를 닫는다"))?;
+            answers.answer(&host, p);
+            Ok(crate::protocol::Empty {})
+        }
+    });
 
     r.handle::<methods::HostWorkspacesSet, _, _>(|ctx, p| async move {
         let core = ctx.core.clone();
@@ -36,7 +58,7 @@ pub fn register(r: &mut Registry) {
             .host_id
             .clone()
             .ok_or_else(|| CoreError::not_allowed("화면 연결만 워크스페이스를 알릴 수 있다"))?;
-        let (entries, ids) = set_workspaces(&core, p.workspaces).await;
+        let (entries, ids) = set_workspaces(&core, p.workspaces, p.known).await;
         core.set_host_workspaces(&host_id, ids).await;
         Ok(crate::protocol::HostWorkspacesSetResult {
             workspaces: entries,
@@ -55,6 +77,7 @@ pub fn register(r: &mut Registry) {
     });
 
     r.handle::<methods::WorkspaceList, _, _>(|ctx, _p| async move {
+        let core = ctx.core.clone();
         let paths = ctx.core.paths().clone();
         let entries = tokio::task::spawn_blocking(move || list_workspaces(&paths))
             .await
@@ -63,6 +86,8 @@ pub fn register(r: &mut Registry) {
             workspaces: entries
                 .into_iter()
                 .filter(|w| w.dir_id == w.workspace_id && !w.workspace_path.is_empty())
+                // 지우는 중인 것은 주지 않는다. 방금 그것을 닫은 화면이 목록에 다시 넣는다.
+                .filter(|w| !core.workspace_deleting(&w.workspace_id))
                 .map(|w| crate::protocol::WorkspaceInfo {
                     workspace_id: w.workspace_id,
                     title: w.title,
@@ -72,9 +97,18 @@ pub fn register(r: &mut Registry) {
         })
     });
 
-    r.handle::<methods::WorkspaceDelete, _, _>(|ctx, p| async move {
-        delete_workspace(&ctx.core, &p.workspace_id, ctx.conn.host_id.as_deref()).await?;
-        Ok(crate::protocol::Empty {})
+    r.handle::<methods::WorkspaceDelete, _, _>(move |ctx, p| {
+        let releases = releases.clone();
+        async move {
+            delete_workspace(
+                &ctx.core,
+                &releases,
+                &p.workspace_id,
+                ctx.conn.host_id.as_deref(),
+            )
+            .await?;
+            Ok(crate::protocol::Empty {})
+        }
     });
 
     // 소켓을 열기 전: 폴더 표지가 빈 워크스페이스를 채운다(spec/02 2.6절). 치명적이지 않다.
@@ -666,6 +700,21 @@ where
         .await?
 }
 
+/// 명부에 세션을 더하기 전에 [`mutate`] 안에서 부를 확인. 지우는 중인 워크스페이스에는 더하지 않는다.
+pub fn refuse_while_deleting(
+    core: &Core,
+    ws: &str,
+) -> impl FnOnce() -> Result<(), CoreError> + Send + 'static {
+    let core = core.clone();
+    let ws = ws.to_owned();
+    move || {
+        if core.workspace_deleting(&ws) {
+            return Err(crate::core::deleting_error());
+        }
+        Ok(())
+    }
+}
+
 /// 세션을 더하고 그 세션 폴더를 만든다. 같은 id가 있으면 기존 줄을 돌려준다.
 pub async fn add_session(
     core: &Core,
@@ -673,7 +722,9 @@ pub async fn add_session(
     init: SessionInit,
 ) -> Result<SessionMeta, CoreError> {
     let dir = core.paths().session_dir(ws, &init.session_id);
+    let refuse = refuse_while_deleting(core, ws);
     let (meta, added) = mutate(core, ws, move |doc, now| {
+        refuse()?;
         let r = doc.add_session(&init, now)?;
         if r.1 {
             std::fs::create_dir_all(&dir)?;
@@ -717,12 +768,14 @@ pub async fn delete_session(
     Ok(deleted)
 }
 
-/// 워크스페이스의 Ergane 데이터를 모두 지운다(spec/02 6.1절 '프로젝트 삭제'): 세션을 하나씩 `session.delete`와 같이
-/// 지우고(하니스 쪽 대화 포함) 워크스페이스 폴더(`workspaces/<id>/`)를 지운다. 사용자의 프로젝트 폴더는 건드리지 않는다.
-/// 부른 화면(`caller`) 말고 다른 화면이 이 워크스페이스를 열고 있으면 `busy`로 거절한다(그 화면이 지운 폴더를 다시 쓴다).
+/// 워크스페이스의 Ergane 데이터를 모두 지운다(spec/02 6.1절 '프로젝트 삭제'): 그것을 연 다른 화면이 먼저 저장하고 닫게 한
+/// 뒤, 세션을 하나씩 `session.delete`와 같이 지우고(하니스 쪽 대화 포함) 워크스페이스 폴더(`workspaces/<id>/`)를 지운다.
+/// 사용자의 프로젝트 폴더는 건드리지 않는다. `caller`는 부른 화면이다(자기 탭은 스스로 닫는다).
+/// 다른 화면이 저장하지 못했거나 답하지 않으면 아무것도 지우지 않는다.
 /// 세션 하나가 실패하면 그 자리에서 멈추고 오류를 돌려준다(앞서 지운 세션은 지워진 채, 폴더는 남는다).
 pub async fn delete_workspace(
     core: &Core,
+    releases: &Releases,
     ws: &str,
     caller: Option<&str>,
 ) -> Result<(), CoreError> {
@@ -734,14 +787,9 @@ pub async fn delete_workspace(
         return Err(CoreError::not_found(format!("워크스페이스가 없다: {ws}"))
             .with_text("workspace.not-found", []));
     }
-    if core
-        .workspace_hosts(ws)
-        .iter()
-        .any(|h| Some(h.as_str()) != caller)
-    {
-        return Err(CoreError::busy("다른 화면에서 열려 있는 프로젝트다")
-            .with_text("workspace.open-elsewhere", []));
-    }
+    // 여기서 놓일 때까지 이 워크스페이스에는 새 세션도 새 기록도 만들지 않는다.
+    let _deleting = core.begin_workspace_delete(ws)?;
+    releases.release(core, ws, caller).await?;
     // 메인 세션부터 지운다(서브는 부모와 함께 지워진다). 지운 뒤 명부를 다시 읽어 남은 것이 없을 때까지.
     loop {
         let sessions = list_sessions(core.paths(), ws)?;
@@ -773,6 +821,15 @@ pub async fn delete_workspace(
     // 같은 폴더를 다시 열면 새 워크스페이스처럼 최초 초기화를 다시 돌린다.
     core.forget_workspace_registration(ws);
     core.monitors().forget(ws);
+    // 이 워크스페이스를 보던 패널(IDE의 메모리 패널 등)이 다시 읽는다. 세션이 없던 프로젝트는 여기가 유일한 알림이다.
+    core.emit_all(Event::SessionsChanged(WorkspaceRef {
+        workspace_id: ws.to_owned(),
+    }));
+    core.emit_all(Event::ContextChanged(WorkspaceRef {
+        workspace_id: ws.to_owned(),
+    }));
+    // 지우는 사이에 새로 붙어 이 워크스페이스를 알린 화면도 닫게 한다.
+    releases.tell_gone(core, ws, caller);
     Ok(())
 }
 
@@ -962,7 +1019,20 @@ fn base_of(p: &str) -> String {
 
 /// 폴더 하나를 등록한다: 이어받기 → `workspace.json` 만들기(없을 때) → 폴더 표지 갱신 → 최초 초기화 처리기.
 /// 같은 폴더를 동시에 알려도 워크스페이스 줄에서 차례로 돌아 id는 하나다. 읽기 전용 core에서는 부르지 않는다.
-async fn register_folder(core: &Core, canonical: &str, id: &str) -> Result<(), CoreError> {
+/// 화면이 이미 알고 있던(`known`) 워크스페이스가 저장소에 없으면 지운 것이라 다시 만들지 않고 거짓이다.
+/// 지우는 중이면 아무것도 쓰지 않는다.
+async fn register_folder(
+    core: &Core,
+    canonical: &str,
+    id: &str,
+    known: bool,
+) -> Result<bool, CoreError> {
+    if known && !exists(core.paths(), id) {
+        return Ok(false);
+    }
+    if core.workspace_deleting(id) {
+        return Ok(true);
+    }
     let paths = core.paths().clone();
     let canonical = canonical.to_owned();
     let id = id.to_owned();
@@ -980,6 +1050,13 @@ async fn register_folder(core: &Core, canonical: &str, id: &str) -> Result<(), C
         .run(move || async move {
             let json_path = paths.workspace_json(&id);
             let now = now_iso();
+            // 줄을 기다리는 사이 지우기가 끝났거나 시작됐을 수 있다.
+            if known && !json_path.exists() {
+                return Ok(false);
+            }
+            if core2.workspace_deleting(&id) {
+                return Ok(true);
+            }
             if json_path.exists() {
                 assert_no_digest_collision(&json_path, &id, &canonical)?;
             } else {
@@ -1006,7 +1083,7 @@ async fn register_folder(core: &Core, canonical: &str, id: &str) -> Result<(), C
             if let Err(e) = core2.workspace_registered(&id, &folder).await {
                 tracing::warn!("워크스페이스 초기화 처리기 실패({id}): {e}");
             }
-            Ok::<(), CoreError>(())
+            Ok::<bool, CoreError>(true)
         })
         .await?
 }
@@ -1016,6 +1093,7 @@ async fn register_folder(core: &Core, canonical: &str, id: &str) -> Result<(), C
 pub async fn set_workspaces(
     core: &Core,
     folders: Vec<String>,
+    known: Vec<String>,
 ) -> (Vec<HostWorkspace>, Vec<String>) {
     let readonly = core.readonly_reason().is_some();
     let mut entries = vec![];
@@ -1025,6 +1103,7 @@ pub async fn set_workspaces(
             path: path.clone(),
             workspace_id: None,
             error: Some(KindMessage { kind, message }),
+            deleted: false,
         };
         let raw = Path::new(&path);
         if !raw.is_absolute() {
@@ -1047,9 +1126,22 @@ pub async fn set_workspaces(
             continue;
         }
         let id = workspace_id(Path::new(&canonical));
-        if !readonly && let Err(e) = register_folder(core, &canonical, &id).await {
-            entries.push(err(e.kind, e.message));
-            continue;
+        if !readonly {
+            match register_folder(core, &canonical, &id, known.contains(&id)).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    let why = err(ErrorKind::NotFound, format!("지운 프로젝트다: {path}"));
+                    entries.push(HostWorkspace {
+                        deleted: true,
+                        ..why
+                    });
+                    continue;
+                }
+                Err(e) => {
+                    entries.push(err(e.kind, e.message));
+                    continue;
+                }
+            }
         }
         if !ids.contains(&id) {
             ids.push(id.clone());
@@ -1058,6 +1150,7 @@ pub async fn set_workspaces(
             path,
             workspace_id: Some(id),
             error: None,
+            deleted: false,
         });
         if !readonly {
             crate::attachments::on_workspace_opened(core, Path::new(&canonical)).await;

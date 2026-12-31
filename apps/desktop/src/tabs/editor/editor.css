@@ -1,4 +1,4 @@
-/* 편집기 탭(목업 10 .ed·.dh·.eband·.eb). 글·줄 번호·문법 색은 cm.ts의 테마. */
+/* 편집기 탭(목업 10 .ed·.dh·.eband·.eb). 글·줄 번호·문법 색은 monaco/setup.ts의 테마. */
 .ed {
   display: flex;
   flex-direction: column;
@@ -16,6 +16,14 @@
 .ed .ui-head .sp,
 .eband .sp {
   flex: 1;
+}
+/* 표의 행 수와 열 수(목업 17 .cnt). */
+.ed .ed-count {
+  margin-right: 6px;
+  font-size: 12px;
+  color: var(--dim2);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .eband {
   flex-shrink: 0;
@@ -58,16 +66,13 @@
   background: var(--hover);
 }
 .ed .eb {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: hidden;
 }
 .ed .eb[hidden] {
   display: none;
-}
-.ed .eb.merge .cm-mergeView {
-  height: 100%;
-  overflow: auto;
 }
 .ed .emsg {
   padding: 20px;
@@ -92,7 +97,12 @@
   user-select: text;
   -webkit-user-select: text;
 }
-.md-preview > :first-child {
+/* 미리보기의 한 토막(mdPreview.tsx). 높이에 안쪽 여백이 모두 들어야 토막의 자리가 맞는다. */
+.md-chunk {
+  display: flow-root;
+}
+.md-preview > :first-child,
+.md-preview > .md-chunk > :first-child {
   margin-top: 0;
 }
 .md-preview h1,

@@ -479,9 +479,14 @@ async fn agent_check(c: CliCtx, args: Vec<String>) -> Result<(String, i32), Core
     let for_secs = a.int_opt("--for")?.unwrap_or(DEFAULT_WAIT_SECS);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(for_secs);
     let mut first = true;
+    let mut closing = false;
     loop {
         if !first {
-            tokio::time::sleep(WAIT_POLL).await;
+            tokio::select! {
+                () = tokio::time::sleep(WAIT_POLL) => {}
+                // 내려가는 core는 더 기다리지 않고 지금 결과로 답한다.
+                () = me.core.closing() => closing = true,
+            }
         }
         let subs = list_subs(&me.core, &me.ws, &me.sid)?;
         let done: Vec<&SubRow> = subs
@@ -500,7 +505,7 @@ async fn agent_check(c: CliCtx, args: Vec<String>) -> Result<(String, i32), Core
             let code = if failed.is_empty() { 0 } else { FAILED_EXIT };
             return Ok((woke(&done, &failed, &stuck), code));
         }
-        if !wait || tokio::time::Instant::now() >= deadline {
+        if !wait || closing || tokio::time::Instant::now() >= deadline {
             return Ok((empty_check(&me.core, &me.ws, &subs, wait)?, 0));
         }
         first = false;

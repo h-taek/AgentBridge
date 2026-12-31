@@ -130,8 +130,14 @@
 .nb-cell.sel .nb-box.editing {
   border-color: rgba(255, 255, 255, 0.2);
 }
-.ed.nb .nb-box .cm-content {
-  padding: 0;
+/* 편집기를 아직 만들지 않은 셀. 편집기와 같은 자리에 같은 글꼴로 둔다. */
+.nb-plain {
+  margin: 0;
+  padding: 0 0 0 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font: var(--editor-font-size) / var(--editor-line-height) var(--mono-font);
+  color: var(--fg);
 }
 .nb-lang {
   position: absolute;
@@ -170,6 +176,11 @@
   word-break: break-word;
   font: 12.5px/1.45 var(--mono, ui-monospace, monospace);
   color: #cccccc;
+}
+/* 긴 글 출력은 제 안에서 스크롤한다. */
+.nb-long {
+  position: relative;
+  height: 480px;
 }
 .nb-img {
   display: block;

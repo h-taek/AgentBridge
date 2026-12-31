@@ -2,6 +2,7 @@
 // 처음 값과 개수가 바뀐 값(조각 · 막대 · 점이 늘거나 줆)은 움직이지 않고 바로 놓는다. 움직임을 줄이라는 시스템 설정이면
 // 늘 바로 놓는다.
 import { createEffect, createSignal, on, onCleanup } from 'solid-js';
+import { useWindow } from '../../ui/windows';
 
 export const TWEEN_MS = 400;
 
@@ -10,9 +11,11 @@ const ease = (t: number) => 1 - (1 - t) ** 3;
 
 export function tweened(source: () => number[], ms = TWEEN_MS): () => number[] {
   const [shown, setShown] = createSignal<number[]>(source());
+  const win = useWindow();
   let frame = 0;
+  let host = win();
   const stop = () => {
-    if (frame) cancelAnimationFrame(frame);
+    if (frame) host.cancelAnimationFrame(frame);
     frame = 0;
   };
   createEffect(
@@ -25,14 +28,15 @@ export function tweened(source: () => number[], ms = TWEEN_MS): () => number[] {
           setShown(to);
           return;
         }
-        const start = performance.now();
+        host = win();
+        const start = host.performance.now();
         const step = (now: number) => {
           const t = Math.min(1, (now - start) / ms);
           const k = ease(t);
           setShown(to.map((v, i) => from[i] + (v - from[i]) * k));
-          frame = t < 1 ? requestAnimationFrame(step) : 0;
+          frame = t < 1 ? host.requestAnimationFrame(step) : 0;
         };
-        frame = requestAnimationFrame(step);
+        frame = host.requestAnimationFrame(step);
       },
       { defer: true },
     ),

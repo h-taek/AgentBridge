@@ -9,15 +9,19 @@ import type { HostWorkspacesSetResult, SessionListItem } from '@ergane/ui/protoc
 import { readAppSettings, readWindowState, writeWindowState } from '../app_store/api';
 import { on, onReady, onWorkspaces, request, setWorkspaces } from '../core/client';
 import { online } from '../core/devices';
+import { documentGeneration } from '../documentGeneration';
 import { setSessionPlace } from '../core/sessionDevice';
 import { deviceOf, LOCAL, pathOf, type Device } from '../core/ref';
 import { t } from '../i18n';
 import { toast } from '../overlays';
+import { setFocusSource } from '../ui/windows';
 import * as A from './actions';
-import { initialState, type AppState, type Center, type ContextDoc, type DiffSource, type NewSessionDraft, type PendingSession, type Tab } from './model';
+import { initialState, type AppState, type Center, type ContextDoc, type DiffSource, type NewSessionDraft, type PendingSession, type Tab, type WindowBounds } from './model';
 
 const [state, setState] = createStore<AppState>(initialState());
 export { state };
+
+setFocusSource(() => state.focusWindow);
 
 /** 저장을 시작해도 되는가(복원을 마쳤다). */
 const [restored, setRestored] = createSignal(false);
@@ -52,6 +56,14 @@ function apply(fn: (s: AppState) => AppState): void {
 }
 
 const listedOn = (device: Device): string[] => state.listed.filter((p) => deviceOf(p) === device);
+/** 그 경로들 가운데 이미 프로젝트로 아는 것의 workspaceId. core는 이 가운데 지운 것을 다시 만들지 않는다. */
+const knownIds = (paths: readonly string[]): string[] => paths.flatMap((p) => A.listedEntry(unwrap(state), p)?.workspaceId ?? []);
+
+/** 알린 목록 가운데 지운 프로젝트라고 답한 것을 받는 곳(shell/release.ts). */
+let onDeleted: (paths: string[]) => void = () => undefined;
+export function setDeletedHandler(fn: (paths: string[]) => void): void {
+  onDeleted = fn;
+}
 // 목록을 받기 전에 되살린 탭의 세션은 그 탭이 든 워크스페이스의 기기 것이다.
 setSessionPlace((id) => {
   const at = A.findSessionTab(unwrap(state), id);
@@ -72,7 +84,7 @@ export const moveWorkspace = (path: string, to: number) => apply((s) => A.moveWo
 export const setSplitSize = (count: number, i: number, boundary: number) => apply((s) => A.setSplitSize(s, count, i, boundary));
 export const openSplit = (path: string) => apply((s) => A.openSplit(s, path));
 export const closeSplit = () => apply((s) => A.closeSplit(s));
-export const openTab = (path: string, tab: Tab, opts?: { groupId?: string; focus?: boolean }) =>
+export const openTab = (path: string, tab: Tab, opts?: A.OpenTabOptions) =>
   apply((s) => A.openTab(s, path, tab, opts));
 /** 확인 없이 뺀다. 사용자가 닫는 길은 shell/closing의 requestCloseTabs다(beforeClose·모은 확인). */
 export const closeTab = (tabId: string) => apply((s) => A.closeTab(s, tabId));
@@ -82,10 +94,17 @@ export const setTabData = (tabId: string, data: unknown) => apply((s) => A.setTa
 export const moveTab = (tabId: string, groupId: string, index: number) => apply((s) => A.moveTab(s, tabId, groupId, index));
 export const splitGroup = (groupId: string, dir: 'row' | 'column', tabId?: string) =>
   apply((s) => A.splitGroup(s, groupId, dir, tabId));
-export const focusGroup = (path: string, groupId: string) => apply((s) => A.focusGroup(s, path, groupId));
+export const focusGroup = (groupId: string) => apply((s) => A.focusGroup(s, groupId));
+export const setGroupLocked = (groupId: string, locked: boolean) => apply((s) => A.setGroupLocked(s, groupId, locked));
 export const dropTab = (tabId: string, groupId: string, zone: A.Zone) =>
   apply((s) => A.dropTab(s, tabId, groupId, zone));
-export const resizeLayout = (path: string, at: number[], sizes: number[]) => apply((s) => A.resizeLayout(s, path, at, sizes));
+export const resizeLayout = (view: A.ViewRef, at: number[], sizes: number[]) => apply((s) => A.resizeLayout(s, view, at, sizes));
+export const moveTabToWindow = (tabId: string) => apply((s) => A.moveTabToWindow(s, tabId));
+export const moveTabToMain = (tabId: string) => apply((s) => A.moveTabToMain(s, tabId));
+/** 새 창을 닫는다. 남은 탭은 메인 창으로 돌아간다. */
+export const closeWindow = (id: string) => apply((s) => A.closeWindow(s, id));
+export const setFocusWindow = (id: string | null) => apply((s) => A.setFocusWindow(s, id));
+export const setWindowBounds = (id: string, bounds: WindowBounds) => apply((s) => A.setWindowBounds(s, id, bounds));
 export const setCenter = (center: Center) => apply((s) => A.setCenter(s, center));
 /** 전체 화면을 닫고 직전 화면으로 돌아간다(A.closeScreen). 메모리·설정 화면도 이것을 쓴다. */
 export const closeScreen = () => apply((s) => A.closeScreen(s));
@@ -127,16 +146,17 @@ export const resizeRight = (width: number) =>
     return fit(n, 'right');
   });
 /** 세션(셸이면 터미널) 탭을 열고 그 탭의 id를 돌려준다. */
-export function startSession(workspacePath: string, pending: PendingSession): string {
+export function startSession(workspacePath: string, pending: PendingSession, groupId?: string): string {
   const tabId = A.newId('t');
-  apply((s) => A.startSession(s, workspacePath, pending, tabId));
+  apply((s) => A.startSession(s, workspacePath, pending, tabId, groupId));
   return tabId;
 }
-export const openFileTab = (path: string, opts?: { line?: number; beside?: boolean }) =>
+export const openFileTab = (path: string, opts?: { line?: number; beside?: boolean; groupId?: string }) =>
   apply((s) => A.openFileTab(s, path, opts));
 export const openFileTabIn = (path: string, groupId: string, zone: A.Zone) =>
   apply((s) => A.openFileTabIn(s, path, groupId, zone));
 export const renameFileTabs = (from: string, to: string) => apply((s) => A.renameFileTabs(s, from, to));
+export const setSourceView = (path: string, on: boolean) => apply((s) => A.setSourceView(s, path, on));
 export const openDiffTab = (src: DiffSource, opts?: { beside?: boolean }) => apply((s) => A.openDiffTab(s, src, opts));
 export const openContext = (path: string, doc?: ContextDoc) => apply((s) => A.openContext(s, path, doc));
 export const openNewSession = (d?: NewSessionDraft) => apply((s) => A.openNewSession(s, d));
@@ -200,7 +220,7 @@ function syncWorkspaces(): Promise<void> {
   const paths = listedOn(LOCAL);
   const seq = ++syncSeq;
   sentLists.set(seq, listKey(paths));
-  return setWorkspaces(paths).then(
+  return setWorkspaces(paths, LOCAL, knownIds(paths)).then(
     (result) => settle(seq, { result }),
     (error: unknown) => settle(seq, { error }),
   );
@@ -212,7 +232,8 @@ function syncWorkspaces(): Promise<void> {
  */
 function syncRemote(device: Device): Promise<void> {
   if (!online(device)) return Promise.resolve();
-  return setWorkspaces(listedOn(device), device).then(
+  const paths = listedOn(device);
+  return setWorkspaces(paths, device, knownIds(paths)).then(
     (result) => applyRemoteIds(device, result),
     () => undefined,
   );
@@ -243,7 +264,7 @@ function rollBack(reason: string): void {
 
 function applyIds(result: HostWorkspacesSetResult): void {
   const gone = takeIds(LOCAL, result);
-  confirmed = result.workspaces.filter((r) => r.workspaceId !== null && !gone.has(r.path)).map((r) => r.path);
+  confirmed = result.workspaces.filter((r) => (r.workspaceId !== null || r.deleted) && !gone.has(r.path)).map((r) => r.path);
 }
 
 const applyRemoteIds = (device: Device, result: HostWorkspacesSetResult): void => void takeIds(device, result);
@@ -251,10 +272,10 @@ const applyRemoteIds = (device: Device, result: HostWorkspacesSetResult): void =
 /** 답의 id를 넣고, 막혔거나 겹친 폴더를 빼고 알린다. 뺀 경로를 돌려준다. */
 function takeIds(device: Device, result: HostWorkspacesSetResult): Set<string> {
   const before = unwrap(state);
-  const { state: next, dropped } = A.applyWorkspaceIds(before, result);
+  const { state: next, dropped, deleted } = A.applyWorkspaceIds(before, result);
   // id가 새로 생겼거나 바뀐 워크스페이스, 그리고 목록을 아직 받지 않은 워크스페이스(복원한 것)는 세션 목록을 받는다.
   const newIds = next.listed.filter(
-    (p) => deviceOf(p) === device && (A.listedEntry(next, p)?.workspaceId !== A.listedEntry(before, p)?.workspaceId || !(p in before.sessions)),
+    (p) => deviceOf(p) === device && !deleted.includes(p) && (A.listedEntry(next, p)?.workspaceId !== A.listedEntry(before, p)?.workspaceId || !(p in before.sessions)),
   );
   apply(() => next);
   for (const d of dropped) {
@@ -265,6 +286,7 @@ function takeIds(device: Device, result: HostWorkspacesSetResult): Set<string> {
     toast({ kind: 'error', message });
   }
   for (const p of newIds) void refreshSessions(p);
+  if (deleted.length > 0) onDeleted(deleted);
   return new Set(dropped.map((d) => d.path));
 }
 
@@ -335,13 +357,17 @@ export function flushSave(): Promise<void> {
   return saveNow();
 }
 
-/** 앱이 뜰 때 한 번: 앱 설정 '창 복원'이 켜져 있으면 지난 워크스페이스와 탭을 되살린다. 탭 화면에서 끝냈으면 그 화면, 아니면 새 세션 화면으로 연다. */
+/** 이 앱이 띄운 첫 문서가 아니다(창을 다시 불러왔다). */
+const reloaded = () => documentGeneration().then((g) => g > 1, () => false);
+
+/** 문서가 뜰 때 한 번: 앱 설정 '창 복원'이 켜져 있거나 창을 다시 불러왔으면 지난 워크스페이스와 탭을 되살린다. 탭 화면에서 끝냈으면 그 화면, 아니면 새 세션 화면으로 연다. */
 export async function restoreWindow(): Promise<void> {
   try {
     const settings = await readAppSettings();
     const saved = await readWindowState();
-    if (saved && !settings.restoreWindow) for (const w of A.restore(saved).workspaces) lastOpen.add(w.path);
-    if (settings.restoreWindow) {
+    const bring = settings.restoreWindow || (await reloaded());
+    if (saved && !bring) for (const w of A.restore(saved).workspaces) lastOpen.add(w.path);
+    if (bring) {
       if (saved) {
         const back = A.restore(saved);
         wanted.left = back.left.width;

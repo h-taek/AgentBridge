@@ -3,7 +3,9 @@
 // 규칙(시험 대상):
 // - 세션·터미널 탭은 앱 전체에서 세션당 하나다. 이미 열렸으면 openTab·openSessionTab은 focus가 참일 때만 그 탭으로 초점을 옮긴다.
 // - 그룹의 마지막 탭을 닫으면 그 그룹은 이웃에 합쳐진다(워크스페이스의 마지막 그룹은 빈 그룹으로 남는다).
+// - 칸을 지정하지 않고 새로 여는 탭은 잠긴 칸에 들어가지 않는다. 세션 탭은 잠겼든 아니든 세션 탭이 있는 칸에 모인다(spec/02 6.1절).
 // - 나란히 보기에서 한쪽을 닫으면 카드가 풀린다.
+// - 새 창은 묶인 워크스페이스와 함께 닫힌다. 탭이 하나도 남지 않은 새 창은 없앤다.
 // - restore(serialize(s))는 s와 같다(가운데는 언제나 홈, 세션 목록은 메모리라 싣지 않는다).
 // - 열린 워크스페이스가 없으면 홈·탭 화면 대신 새 세션 화면이다(spec/02 6.2절).
 import type { HostWorkspacesSetResult, SessionListItem } from '@ergane/ui/protocol';
@@ -19,6 +21,7 @@ import {
   type AppState,
   type Center,
   type ContextDoc,
+  type DetachedWindow,
   type DiffSource,
   type Group,
   type Layout,
@@ -26,6 +29,8 @@ import {
   type ParkedWorkspace,
   type PendingSession,
   type Tab,
+  type TabArea,
+  type WindowBounds,
   type WorkspaceView,
 } from './model';
 
@@ -113,6 +118,66 @@ function emptyGroup(): Group {
   return { id: newId('g'), tabs: [], activeTabId: null };
 }
 
+/** w(초안)의 beside 칸 옆에 빈 칸을 둔다. 초점은 옮기지 않는다. */
+function addGroup(w: TabArea, beside: string, dir: 'row' | 'column', before: boolean): string {
+  const g = emptyGroup();
+  w.groups[g.id] = g;
+  w.layout = withGroupBeside(w.layout, beside, g.id, dir, before);
+  return g.id;
+}
+
+/** w(초안)의 맨 왼쪽에 판 높이를 다 쓰는 빈 칸을 둔다. 초점은 옮기지 않는다. */
+function addLeftmostGroup(w: TabArea): string {
+  const g = emptyGroup();
+  w.groups[g.id] = g;
+  const added = { group: g.id };
+  const l = w.layout;
+  if ('dir' in l && l.dir === 'row') {
+    const half = l.sizes[0] / 2;
+    w.layout = { dir: 'row', children: [added, ...l.children], sizes: [half, half, ...l.sizes.slice(1)] };
+  } else {
+    w.layout = { dir: 'row', children: [added, l], sizes: [0.5, 0.5] };
+  }
+  return g.id;
+}
+
+// ─── 새 탭이 들어갈 칸(spec/02 6.1절) ───
+
+/** 세션 탭(메인 · 서브)이 있는 칸인가. 터미널 탭은 치지 않는다. */
+const holdsSession = (g: Group): boolean => g.tabs.some((t) => t.kind === 'session');
+
+/** 초점 칸, 잠겼으면 최근에 쓴 잠기지 않은 칸. 잠기지 않은 칸이 없으면 초점 칸 오른쪽에 나눈다. */
+function unlockedGroup(w: TabArea): string {
+  const found = [w.focusGroupId, ...(w.recentGroupIds ?? []), ...groupOrder(w.layout)].find((id) => w.groups[id] && !w.groups[id].locked);
+  return found ?? addGroup(w, w.focusGroupId, 'row', false);
+}
+
+/** 그 세션을 부른 세션(서브의 부모, 그 탭이 없으면 그 위)의 탭 자리. */
+function callerPlace(s: AppState, path: string, sessionId: string): TabPlace | null {
+  const parents = new Map((s.sessions[path] ?? []).map((i) => [i.sessionId, i.parentSessionId]));
+  for (let id = parents.get(sessionId); id; id = parents.get(id)) {
+    const at = findSessionTab(s, id);
+    if (at?.path === path) return at;
+  }
+  return null;
+}
+
+/**
+ * 세션 탭이 들어갈 칸. 부른 세션의 칸, 세션 탭이 있는 칸(세션 탭만 있는 칸 → 초점 칸 → 맨 왼쪽), 둘 다 없으면 빈 칸 하나뿐일 때
+ * 그 칸, 아니면 맨 왼쪽에 새로 만든 칸.
+ */
+function sessionGroup(w: TabArea, caller: string | null): string {
+  if (caller) return caller;
+  const order = groupOrder(w.layout);
+  const holding = order.filter((id) => holdsSession(w.groups[id]));
+  if (holding.length > 0) {
+    const pure = holding.filter((id) => w.groups[id].tabs.every((t) => t.kind === 'session'));
+    const pool = pure.length > 0 ? pure : holding;
+    return pool.includes(w.focusGroupId) ? w.focusGroupId : pool[0];
+  }
+  return order.length === 1 && w.groups[order[0]].tabs.length === 0 ? order[0] : addLeftmostGroup(w);
+}
+
 export function emptyWorkspace(path: string): WorkspaceView {
   const g = emptyGroup();
   return { path, workspaceId: null, title: basename(path), groups: { [g.id]: g }, layout: { group: g.id }, focusGroupId: g.id };
@@ -124,22 +189,51 @@ export function findWorkspace(s: AppState, path: string | null): WorkspaceView |
   return path === null ? undefined : s.workspaces.find((w) => w.path === path);
 }
 
-export interface TabPlace {
+/** 탭 칸을 가진 자리: 메인 창의 워크스페이스 카드이거나 새 창. */
+export type View = WorkspaceView | DetachedWindow;
+/** 자리를 가리킨다. `window`가 null이면 메인 창의 그 워크스페이스다. */
+export interface ViewRef {
   path: string;
+  window: string | null;
+}
+
+export const windowOf = (v: View): string | null => ('id' in v ? v.id : null);
+export const allViews = (s: AppState): View[] => [...s.workspaces, ...s.windows];
+export const viewAt = (s: AppState, at: ViewRef): View | undefined =>
+  at.window === null ? findWorkspace(s, at.path) : s.windows.find((w) => w.id === at.window);
+/** 칸 id는 앱 전체에서 하나다. */
+export const viewOfGroup = (s: AppState, groupId: string): View | undefined => allViews(s).find((w) => groupId in w.groups);
+/** 초점이 있는 창이 보고 있는 자리. */
+export const focusedView = (s: AppState): View | undefined =>
+  s.focusWindow === null ? findWorkspace(s, s.focusPath) : s.windows.find((w) => w.id === s.focusWindow);
+/** 초점이 있는 창의 워크스페이스. */
+export const activePath = (s: AppState): string | null => focusedView(s)?.path ?? null;
+export const tabsOf = (v: TabArea): Tab[] => Object.values(v.groups).flatMap((g) => g.tabs);
+/** 모든 창의 열린 탭. */
+export const allTabs = (s: AppState): Tab[] => allViews(s).flatMap(tabsOf);
+/** 그 워크스페이스의 탭을 여는 자리: 초점이 있는 창이 그 워크스페이스의 것이면 그 창, 아니면 메인 창. */
+const viewFor = (s: AppState, path: string): View | undefined => {
+  const v = focusedView(s);
+  return v?.path === path ? v : findWorkspace(s, path);
+};
+
+export interface TabPlace extends ViewRef {
   groupId: string;
   tab: Tab;
   index: number;
 }
 
-export function findTab(s: AppState, tabId: string): TabPlace | null {
-  for (const w of s.workspaces) {
+function findPlace(s: AppState, is: (tab: Tab) => boolean): TabPlace | null {
+  for (const w of allViews(s)) {
     for (const g of Object.values(w.groups)) {
-      const index = g.tabs.findIndex((t) => t.id === tabId);
-      if (index >= 0) return { path: w.path, groupId: g.id, tab: g.tabs[index], index };
+      const index = g.tabs.findIndex(is);
+      if (index >= 0) return { path: w.path, window: windowOf(w), groupId: g.id, tab: g.tabs[index], index };
     }
   }
   return null;
 }
+
+export const findTab = (s: AppState, tabId: string): TabPlace | null => findPlace(s, (t) => t.id === tabId);
 
 export function sessionIdOf(tab: Tab): string | null {
   if (!SESSION_KINDS.has(tab.kind)) return null;
@@ -147,15 +241,7 @@ export function sessionIdOf(tab: Tab): string | null {
   return typeof data?.sessionId === 'string' ? data.sessionId : null;
 }
 
-export function findSessionTab(s: AppState, sessionId: string): TabPlace | null {
-  for (const w of s.workspaces) {
-    for (const g of Object.values(w.groups)) {
-      const index = g.tabs.findIndex((t) => sessionIdOf(t) === sessionId);
-      if (index >= 0) return { path: w.path, groupId: g.id, tab: g.tabs[index], index };
-    }
-  }
-  return null;
-}
+export const findSessionTab = (s: AppState, sessionId: string): TabPlace | null => findPlace(s, (t) => sessionIdOf(t) === sessionId);
 
 /** 고정된 세션의 탭인가(spec/02 2.2절). */
 export function isPinnedTab(s: AppState, tab: Tab): boolean {
@@ -168,9 +254,9 @@ export function pinnedFirst(s: AppState): AppState {
   const pinned = new Set(Object.values(s.sessions).flatMap((items) => items.flatMap((i) => (i.pinnedAt ? [i.sessionId] : []))));
   const isPinned = (tab: Tab) => pinned.has(sessionIdOf(tab) ?? '');
   const mixed = (tabs: Tab[]) => tabs.some((tab, i) => i > 0 && isPinned(tab) && !isPinned(tabs[i - 1]));
-  if (pinned.size === 0 || !s.workspaces.some((w) => Object.values(w.groups).some((g) => mixed(g.tabs)))) return s;
+  if (pinned.size === 0 || !allViews(s).some((w) => Object.values(w.groups).some((g) => mixed(g.tabs)))) return s;
   const n = draft(s);
-  for (const w of n.workspaces)
+  for (const w of allViews(n))
     for (const g of Object.values(w.groups)) g.tabs = [...g.tabs.filter(isPinned), ...g.tabs.filter((tab) => !isPinned(tab))];
   return n;
 }
@@ -226,12 +312,18 @@ export function openWorkspace(s: AppState, path: string, opts: { stay?: boolean;
     n.focusPath ??= path;
     return n;
   }
+  toMain(n);
   n.focusPath = path;
   n.center = 'tabs';
   return n;
 }
 
-/** 윗단 탭을 닫는다. 왼쪽 목록에는 남는다(parked, 세션 목록도 그대로). */
+/** n(초안)의 초점을 메인 창으로 옮긴다. 메인 창에만 있는 화면을 여는 동작이 부른다. */
+function toMain(n: AppState): void {
+  n.focusWindow = null;
+}
+
+/** 윗단 탭을 닫는다. 그 워크스페이스에 묶인 새 창도 함께 닫는다. 왼쪽 목록에는 남는다(parked, 세션 목록도 그대로). */
 export function closeWorkspace(s: AppState, path: string): AppState {
   const i = s.workspaces.findIndex((w) => w.path === path);
   if (i < 0) return s;
@@ -241,6 +333,8 @@ export function closeWorkspace(s: AppState, path: string): AppState {
   if (!n.listed.includes(path)) n.listed.push(path);
   if (n.sideBySide?.includes(path)) withGroup(n, n.sideBySide.filter((p) => p !== path));
   if (n.splitPending === path) n.splitPending = null;
+  n.windows = n.windows.filter((x) => x.path !== path);
+  if (!focusedView(n)) toMain(n);
   if (n.focusPath === path) n.focusPath = (n.workspaces[i] ?? n.workspaces[i - 1])?.path ?? null;
   // 마지막 워크스페이스를 닫으면 어느 화면에서 닫았든 새 세션 화면이다(컨텍스트·메모리·설정에서 ⇧⌘W).
   if (n.workspaces.length === 0) n.center = 'new-session';
@@ -303,6 +397,7 @@ export function focusWorkspace(s: AppState, path: string): AppState {
   // 옆자리가 빈 분할 보기를 보고 있을 때 다른 워크스페이스를 고르면 그 자리에 들어간다(Chrome 분할 보기).
   if (pendingSplitShown(s) && path !== s.splitPending) return setSideBySide(s, [s.splitPending!, path]);
   const n = draft(s);
+  toMain(n);
   n.focusPath = path;
   n.center = 'tabs';
   return n;
@@ -316,6 +411,7 @@ export function stepWorkspace(s: AppState, dir: 1 | -1): AppState {
   const at = s.workspaces.findIndex((w) => w.path === s.focusPath);
   const next = at === -1 ? (dir === 1 ? 0 : count - 1) : (at + dir + count) % count;
   const n = draft(s);
+  toMain(n);
   n.focusPath = s.workspaces[next].path;
   n.center = 'tabs';
   return n;
@@ -345,6 +441,7 @@ function withGroup(n: AppState, group: string[]): void {
  */
 export function setSideBySide(s: AppState, group: string[]): AppState {
   const n = draft(s);
+  toMain(n);
   n.splitPending = null;
   const members = [...new Set(group)].filter((p) => findWorkspace(n, p));
   if (members.length < 2) {
@@ -435,6 +532,7 @@ export function setSplitSize(s: AppState, count: number, i: number, boundary: nu
 export function openSplit(s: AppState, path: string): AppState {
   if (!findWorkspace(s, path)) return s;
   const n = draft(s);
+  toMain(n);
   n.sideBySide = null;
   n.splitPending = path;
   n.focusPath = path;
@@ -450,17 +548,25 @@ export function closeSplit(s: AppState): AppState {
   return n;
 }
 
-/** 경로마다 core가 돌려준 workspaceId를 넣는다. 막힌 폴더와 앞 경로와 같은 id로 풀린 경로는 빼고 알릴 것으로 돌려준다. */
+/**
+ * 경로마다 core가 돌려준 workspaceId를 넣는다. 막힌 폴더와 앞 경로와 같은 id로 풀린 경로는 빼고 알릴 것으로 돌려준다.
+ * 그사이 지운 프로젝트(`deleted`)는 저장할 것이 있을 수 있어 빼지 않고 경로만 돌려준다.
+ */
 export function applyWorkspaceIds(
   s: AppState,
   result: HostWorkspacesSetResult,
-): { state: AppState; dropped: { path: string; reason: 'blocked' | 'duplicate'; message?: string; other?: string }[] } {
+): { state: AppState; dropped: { path: string; reason: 'blocked' | 'duplicate'; message?: string; other?: string }[]; deleted: string[] } {
   let n = draft(s);
+  const deleted: string[] = [];
   const dropped: { path: string; reason: 'blocked' | 'duplicate'; message?: string; other?: string }[] = [];
   const owner = new Map<string, string>();
   for (const path of [...n.listed]) {
     const answer = result.workspaces.find((r) => r.path === path);
     if (!answer) continue;
+    if (answer.deleted) {
+      deleted.push(path);
+      continue;
+    }
     if (answer.workspaceId === null) {
       dropped.push({ path, reason: 'blocked', message: answer.error?.message });
       n = forgetWorkspace(n, path);
@@ -477,7 +583,7 @@ export function applyWorkspaceIds(
     if (w) w.workspaceId = answer.workspaceId;
     else if (n.parked[path]) n.parked[path].workspaceId = answer.workspaceId;
   }
-  return { state: n, dropped };
+  return { state: n, dropped, deleted };
 }
 
 export function setSessions(s: AppState, path: string, items: SessionListItem[]): AppState {
@@ -487,21 +593,33 @@ export function setSessions(s: AppState, path: string, items: SessionListItem[])
 
 // ─── 탭 ───
 
-function focusOn(n: AppState, path: string, groupId: string, tabId: string | null): void {
-  const w = findWorkspace(n, path)!;
+function focusOn(n: AppState, w: View, groupId: string, tabId: string | null): void {
   const g = w.groups[groupId];
   if (tabId !== null) g.activeTabId = tabId;
+  if (groupId !== w.focusGroupId) w.recentGroupIds = [...new Set([groupId, w.focusGroupId, ...(w.recentGroupIds ?? [])])];
   w.focusGroupId = groupId;
-  n.focusPath = path;
+  n.focusWindow = windowOf(w);
+  if (n.focusWindow !== null) return;
+  n.focusPath = w.path;
   n.center = 'tabs';
 }
 
-export function openTab(
-  s: AppState,
-  path: string,
-  tab: Tab,
-  opts: { groupId?: string; focus?: boolean } = {},
-): AppState {
+/** 칸을 짚지 않은 새 탭이 w에서 들어갈 칸(spec/02 6.1절). `caller`는 그 세션을 부른 세션의 칸이다. 세션 칸을 시작할 때 한 번 잠근다. */
+function groupFor(w: TabArea, tab: Tab, caller: string | null): Group {
+  const first = tab.kind === 'session' && !Object.values(w.groups).some(holdsSession);
+  const g = w.groups[tab.kind === 'session' ? sessionGroup(w, caller) : unlockedGroup(w)];
+  if (first) g.locked = true;
+  return g;
+}
+
+export interface OpenTabOptions {
+  groupId?: string;
+  focus?: boolean;
+  /** 이 탭을 연 세션. 그 세션의 탭이 있는 창에 연다. */
+  opener?: string;
+}
+
+export function openTab(s: AppState, path: string, tab: Tab, opts: OpenTabOptions = {}): AppState {
   const focus = opts.focus ?? true;
   // 같은 id(또는 같은 세션)의 탭이 이미 있으면 새로 만들지 않고 그 탭으로 초점만 옮긴다(focus가 참일 때).
   const sessionId = sessionIdOf(tab);
@@ -510,29 +628,112 @@ export function openTab(
   let n = findWorkspace(s, path) ? draft(s) : openWorkspace(s, path);
   if (!focus && n !== s && !findWorkspace(s, path)) {
     // 초점을 옮기지 않는 열기: 워크스페이스는 열되 보던 화면은 그대로 둔다.
+    n.focusWindow = s.focusWindow;
     n.focusPath = s.focusPath ?? path;
     n.center = s.center;
   }
-  const w = findWorkspace(n, path)!;
-  const g = w.groups[opts.groupId ?? w.focusGroupId] ?? w.groups[w.focusGroupId];
+  // groupId는 사용자가 짚은 칸(칸의 '+', 끌어 놓기, 옆 칸에 열기)이라 잠겨 있어도 거기에 연다.
+  const pickedView = opts.groupId === undefined ? undefined : viewOfGroup(n, opts.groupId);
+  const picked = pickedView?.path === path ? pickedView.groups[opts.groupId!] : undefined;
+  const opener = opts.opener === undefined ? null : findSessionTab(n, opts.opener);
+  const caller = opener?.path === path ? opener : sessionId === null ? null : callerPlace(n, path, sessionId);
+  const w = (picked && pickedView) ?? (caller ? viewAt(n, caller)! : focus ? viewFor(n, path)! : findWorkspace(n, path)!);
+  // 짚은 칸에 열 때는 빈 칸 하나뿐이었을 때만 세션 칸으로 잠근다.
+  if (picked && tab.kind === 'session' && Object.keys(w.groups).length === 1 && picked.tabs.length === 0) picked.locked = true;
+  const g = picked ?? groupFor(w, tab, caller?.groupId ?? null);
   const at = g.tabs.findIndex((t) => t.id === g.activeTabId);
   g.tabs.splice(at < 0 ? g.tabs.length : at + 1, 0, tab);
-  if (focus) focusOn(n, path, g.id, tab.id);
+  if (focus) focusOn(n, w, g.id, tab.id);
   else if (g.activeTabId === null) g.activeTabId = tab.id;
   return n;
 }
 
-/** 탭 하나를 뺀다. 빈 그룹은 이웃에 합친다(마지막 그룹은 남긴다). beforeClose 확인은 store 몫이다. */
+/** n(초안)에서 탭 하나를 뺀다. 빈 그룹은 이웃에 합친다(마지막 그룹은 남긴다). 탭이 하나도 남지 않은 새 창은 없앤다. */
+function takeTab(n: AppState, place: TabPlace): Tab {
+  const w = viewAt(n, place)!;
+  const g = w.groups[place.groupId];
+  const [tab] = g.tabs.splice(place.index, 1);
+  // 마지막 세션 탭이 빠지면 남은 칸의 잠금을 푼다.
+  if (tab.kind === 'session' && !Object.values(w.groups).some(holdsSession)) delete g.locked;
+  if (g.activeTabId === tab.id) g.activeTabId = (g.tabs[place.index] ?? g.tabs[place.index - 1])?.id ?? null;
+  if (g.tabs.length === 0) removeEmptyGroup(w, g.id);
+  // 빈 칸 하나만 남으면 직접 잠근 것도 푼다.
+  const left = Object.values(w.groups);
+  if (left.length === 1 && left[0].tabs.length === 0) delete left[0].locked;
+  if (place.window !== null && tabsOf(w).length === 0) dropWindow(n, place.window);
+  return tab;
+}
+
+function dropWindow(n: AppState, id: string): void {
+  n.windows = n.windows.filter((w) => w.id !== id);
+  if (n.focusWindow === id) toMain(n);
+}
+
+/** 탭 하나를 닫는다. beforeClose 확인은 store 몫이다. */
 export function closeTab(s: AppState, tabId: string): AppState {
   const place = findTab(s, tabId);
   if (!place) return s;
   const n = draft(s);
-  const w = findWorkspace(n, place.path)!;
-  const g = w.groups[place.groupId];
-  g.tabs.splice(place.index, 1);
-  if (g.activeTabId === tabId) g.activeTabId = (g.tabs[place.index] ?? g.tabs[place.index - 1])?.id ?? null;
-  if (g.tabs.length === 0) removeEmptyGroup(w, g.id);
+  takeTab(n, place);
   return n;
+}
+
+// ─── 새 창(spec/02 6.1절) ───
+
+/** 탭을 떼어 새 창(`id`)으로 옮긴다. */
+export function moveTabToWindow(s: AppState, tabId: string, id: string = newId('w'), bounds: WindowBounds | null = null): AppState {
+  const place = findTab(s, tabId);
+  if (!place) return s;
+  const n = draft(s);
+  const tab = takeTab(n, place);
+  const g = emptyGroup();
+  const w: DetachedWindow = { id, path: place.path, bounds, groups: { [g.id]: g }, layout: { group: g.id }, focusGroupId: g.id };
+  groupFor(w, tab, null).tabs.push(tab);
+  n.windows.push(w);
+  focusOn(n, w, g.id, tab.id);
+  return n;
+}
+
+/** n(초안)에서 새 창의 탭 하나를 메인 창의 그 워크스페이스로 옮긴다. 보던 탭은 바꾸지 않는다. */
+function sendToMain(n: AppState, place: TabPlace): string {
+  const tab = takeTab(n, place);
+  const w = findWorkspace(n, place.path)!;
+  const caller = tab.kind === 'session' ? callerPlace(n, place.path, sessionIdOf(tab) ?? '') : null;
+  const g = groupFor(w, tab, caller?.window === null ? caller.groupId : null);
+  g.tabs.push(tab);
+  g.activeTabId ??= tab.id;
+  return g.id;
+}
+
+/** 새 창의 탭 하나를 메인 창으로 옮기고 그 탭을 보인다. */
+export function moveTabToMain(s: AppState, tabId: string): AppState {
+  const place = findTab(s, tabId);
+  if (!place || place.window === null) return s;
+  const n = draft(s);
+  const groupId = sendToMain(n, place);
+  focusOn(n, findWorkspace(n, place.path)!, groupId, tabId);
+  return n;
+}
+
+/** 새 창을 닫는다. 남은 탭은 모두 메인 창의 그 워크스페이스로 돌아간다. 메인 창에서 보던 화면은 그대로다. */
+export function closeWindow(s: AppState, id: string): AppState {
+  const w = s.windows.find((x) => x.id === id);
+  if (!w) return s;
+  const n = draft(s);
+  for (const gid of groupOrder(w.layout)) for (const tab of w.groups[gid].tabs) sendToMain(n, findTab(n, tab.id)!);
+  dropWindow(n, id);
+  return n;
+}
+
+/** 초점이 옮겨 간 창을 적는다(macOS가 알린다). */
+export function setFocusWindow(s: AppState, id: string | null): AppState {
+  if (s.focusWindow === id || (id !== null && !s.windows.some((w) => w.id === id))) return s;
+  return { ...s, focusWindow: id };
+}
+
+export function setWindowBounds(s: AppState, id: string, bounds: WindowBounds): AppState {
+  if (!s.windows.some((w) => w.id === id)) return s;
+  return { ...s, windows: s.windows.map((w) => (w.id === id ? { ...w, bounds } : w)) };
 }
 
 /** 탭의 데이터를 바꾼다(새 세션 탭이 session.create 답을 받아 { pending }을 { sessionId }로). 배치·초점은 그대로 둔다. */
@@ -540,17 +741,18 @@ export function setTabData(s: AppState, tabId: string, data: unknown): AppState 
   const place = findTab(s, tabId);
   if (!place) return s;
   const n = draft(s);
-  findWorkspace(n, place.path)!.groups[place.groupId].tabs[place.index].data = structuredClone(data);
+  viewAt(n, place)!.groups[place.groupId].tabs[place.index].data = structuredClone(data);
   return n;
 }
 
-function removeEmptyGroup(w: WorkspaceView, groupId: string): void {
+function removeEmptyGroup(w: TabArea, groupId: string): void {
   const order = groupOrder(w.layout);
   if (order.length <= 1) return;
   const layout = withoutGroup(w.layout, groupId);
   if (!layout) return;
   const i = order.indexOf(groupId);
   delete w.groups[groupId];
+  if (w.recentGroupIds) w.recentGroupIds = w.recentGroupIds.filter((id) => id !== groupId);
   w.layout = layout;
   if (w.focusGroupId === groupId) w.focusGroupId = order[i - 1] ?? order[i + 1];
 }
@@ -562,21 +764,22 @@ export function closeTabs(s: AppState, tabIds: readonly string[]): AppState {
 export function focusTab(s: AppState, tabId: string): AppState {
   const place = findTab(s, tabId);
   if (!place) return s;
-  const w = findWorkspace(s, place.path)!;
-  if (s.center === 'tabs' && s.focusPath === place.path && w.focusGroupId === place.groupId && w.groups[place.groupId].activeTabId === tabId) {
+  const w = viewAt(s, place)!;
+  const shown = place.window === null ? s.center === 'tabs' && s.focusPath === place.path : true;
+  if (shown && s.focusWindow === place.window && w.focusGroupId === place.groupId && w.groups[place.groupId].activeTabId === tabId) {
     return s;
   }
   const n = draft(s);
-  focusOn(n, place.path, place.groupId, tabId);
+  focusOn(n, viewAt(n, place)!, place.groupId, tabId);
   return n;
 }
 
-/** 같은 워크스페이스 안에서만 옮긴다. 비게 된 그룹은 이웃에 합친다. */
+/** 같은 창의 같은 워크스페이스 안에서만 옮긴다. 비게 된 그룹은 이웃에 합친다. */
 export function moveTab(s: AppState, tabId: string, groupId: string, index: number): AppState {
   const place = findTab(s, tabId);
   if (!place) return s;
   const n = draft(s);
-  const w = findWorkspace(n, place.path)!;
+  const w = viewAt(n, place)!;
   const to = w.groups[groupId];
   if (!to) return s;
   const from = w.groups[place.groupId];
@@ -586,7 +789,7 @@ export function moveTab(s: AppState, tabId: string, groupId: string, index: numb
   if (from !== to && from.activeTabId === tabId) {
     from.activeTabId = (from.tabs[place.index] ?? from.tabs[place.index - 1])?.id ?? null;
   }
-  focusOn(n, w.path, to.id, tabId);
+  focusOn(n, w, to.id, tabId);
   if (from !== to && from.tabs.length === 0) removeEmptyGroup(w, from.id);
   return n;
 }
@@ -596,14 +799,11 @@ export function moveTab(s: AppState, tabId: string, groupId: string, index: numb
  * 그룹에 그 탭 하나뿐이면 옮기지 않고 빈 새 그룹을 둔다(세션 탭은 세션당 하나라 복제하지 않는다).
  */
 export function splitGroup(s: AppState, groupId: string, dir: 'row' | 'column', tabId?: string, before = false): AppState {
-  const w0 = s.workspaces.find((w) => groupId in w.groups);
-  if (!w0) return s;
+  if (!viewOfGroup(s, groupId)) return s;
   const n = draft(s);
-  const w = findWorkspace(n, w0.path)!;
+  const w = viewOfGroup(n, groupId)!;
   const from = w.groups[groupId];
-  const g = emptyGroup();
-  w.groups[g.id] = g;
-  w.layout = withGroupBeside(w.layout, groupId, g.id, dir, before);
+  const g = w.groups[addGroup(w, groupId, dir, before)];
   const moving = tabId ?? from.activeTabId;
   const index = from.tabs.findIndex((t) => t.id === moving);
   if (index >= 0 && from.tabs.length > 1) {
@@ -612,38 +812,50 @@ export function splitGroup(s: AppState, groupId: string, dir: 'row' | 'column', 
     g.activeTabId = tab.id;
     if (from.activeTabId === tab.id) from.activeTabId = (from.tabs[index] ?? from.tabs[index - 1])?.id ?? null;
   }
-  focusOn(n, w.path, g.id, g.activeTabId);
+  focusOn(n, w, g.id, g.activeTabId);
+  return n;
+}
+
+/** 칸을 잠그거나 푼다. */
+export function setGroupLocked(s: AppState, groupId: string, locked: boolean): AppState {
+  const w0 = viewOfGroup(s, groupId);
+  if (!w0 || !!w0.groups[groupId].locked === locked) return s;
+  const n = draft(s);
+  const g = viewOfGroup(n, groupId)!.groups[groupId];
+  if (locked) g.locked = true;
+  else delete g.locked;
   return n;
 }
 
 /** 그룹을 초점으로(빈 그룹 포함). */
-export function focusGroup(s: AppState, path: string, groupId: string): AppState {
-  const w = findWorkspace(s, path);
-  if (!w || !(groupId in w.groups)) return s;
-  if (s.focusPath === path && w.focusGroupId === groupId && s.center === 'tabs') return s;
+export function focusGroup(s: AppState, groupId: string): AppState {
+  const w = viewOfGroup(s, groupId);
+  if (!w) return s;
+  const shown = windowOf(w) !== null || (s.focusPath === w.path && s.center === 'tabs');
+  if (shown && s.focusWindow === windowOf(w) && w.focusGroupId === groupId) return s;
   const n = draft(s);
-  focusOn(n, path, groupId, null);
+  focusOn(n, viewOfGroup(n, groupId)!, groupId, null);
   return n;
 }
 
 /**
  * 탭 끌어 놓기. 'center'는 그 그룹 끝으로, 나머지는 그 그룹의 그쪽에 새 그룹을 두고 그리로 옮긴다.
- * 다른 워크스페이스의 그룹에는 놓지 않는다.
+ * 다른 워크스페이스나 다른 창의 그룹에는 놓지 않는다.
  */
 export function dropTab(s: AppState, tabId: string, groupId: string, zone: Zone): AppState {
   const place = findTab(s, tabId);
-  const w = s.workspaces.find((x) => groupId in x.groups);
-  if (!place || !w || w.path !== place.path) return s;
+  const w = viewOfGroup(s, groupId);
+  if (!place || !w || w.path !== place.path || windowOf(w) !== place.window) return s;
   if (zone === 'center') return place.groupId === groupId ? focusTab(s, tabId) : moveTab(s, tabId, groupId, w.groups[groupId].tabs.length);
   if (place.groupId === groupId && w.groups[groupId].tabs.length === 1) return s;
   const split = splitGroup(s, groupId, zone === 'left' || zone === 'right' ? 'row' : 'column', '', zone === 'left' || zone === 'up');
-  return moveTab(split, tabId, findWorkspace(split, w.path)!.focusGroupId, 0);
+  return moveTab(split, tabId, viewAt(split, place)!.focusGroupId, 0);
 }
 
-/** 분할선 끌기. sizes는 그 줄의 칸 비율이다. path는 그 줄을 찾는 칸 번호 목록이다. */
-export function resizeLayout(s: AppState, workspacePath: string, at: number[], sizes: number[]): AppState {
+/** 분할선 끌기. sizes는 그 줄의 칸 비율이다. at은 그 줄을 찾는 칸 번호 목록이다. */
+export function resizeLayout(s: AppState, view: ViewRef, at: number[], sizes: number[]): AppState {
   const n = draft(s);
-  const w = findWorkspace(n, workspacePath);
+  const w = viewAt(n, view);
   if (!w) return s;
   let node = w.layout;
   for (const i of at) {
@@ -660,6 +872,7 @@ const FULL_SCREENS: ReadonlySet<Center> = new Set(['context', 'memory', 'graph',
 
 /** 가운데를 `center`로 바꾼다. 전체 화면으로 들어갈 때만 `from`(바꾸기 전 화면)을 돌아갈 곳으로 적는다. 전체 화면끼리 옮기면 처음 적은 곳을 유지한다. */
 function enterCenter(n: AppState, center: Center, from: Center): void {
+  toMain(n);
   if (!FULL_SCREENS.has(center)) n.returnCenter = null;
   else if (!FULL_SCREENS.has(from)) n.returnCenter = from;
   n.center = center;
@@ -753,7 +966,7 @@ export function openSessionTab(s: AppState, sessionId: string, opts: { focus: bo
 }
 
 /** pending 데이터로 세션(셸이면 터미널) 탭을 연다. 세션 탭이 크기를 재서 session.create를 부르고 { sessionId }로 바꾼다. */
-export function startSession(s: AppState, workspacePath: string, pending: PendingSession, tabId: string = newId('t')): AppState {
+export function startSession(s: AppState, workspacePath: string, pending: PendingSession, tabId: string = newId('t'), groupId?: string): AppState {
   const shell = 'shell' in pending;
   const tab: Tab = {
     id: tabId,
@@ -761,50 +974,50 @@ export function startSession(s: AppState, workspacePath: string, pending: Pendin
     title: shell ? 'Terminal' : harnessName(pending.harness),
     data: { pending },
   };
-  return openTab(s, workspacePath, tab, { focus: true });
+  return openTab(s, workspacePath, tab, { groupId, focus: true });
 }
 
-/** 파일·경로가 든 워크스페이스. 어느 워크스페이스 안도 아니면 초점 워크스페이스. */
+/** 파일·경로가 든 워크스페이스. 어느 워크스페이스 안도 아니면 초점이 있는 창의 워크스페이스. */
 function workspaceFor(s: AppState, filePath: string): string | null {
   const inside = s.workspaces
     .filter((w) => filePath === w.path || filePath.startsWith(w.path.replace(/\/?$/, '/')))
     .sort((a, b) => b.path.length - a.path.length)[0];
-  return inside?.path ?? s.focusPath ?? s.workspaces[0]?.path ?? null;
+  return inside?.path ?? activePath(s) ?? s.workspaces[0]?.path ?? null;
 }
 
-/** 옆 칸: 초점 그룹 다음 그룹, 없으면 오른쪽으로 새로 나눈 빈 그룹. */
+/** 옆 칸: 초점 그룹 다음 그룹. 없거나 잠겼으면 초점 그룹 오른쪽을 새로 나눈 빈 그룹. */
 function besideGroup(s: AppState, path: string): { state: AppState; groupId: string } {
-  const w = findWorkspace(s, path)!;
+  const w = viewFor(s, path)!;
   const order = groupOrder(w.layout);
   const next = order[order.indexOf(w.focusGroupId) + 1];
-  if (next) return { state: s, groupId: next };
+  if (next && !w.groups[next].locked) return { state: s, groupId: next };
   const split = splitGroup(s, w.focusGroupId, 'row', '');
-  return { state: split, groupId: findWorkspace(split, path)!.focusGroupId };
+  return { state: split, groupId: viewFor(split, path)!.focusGroupId };
 }
 
-function openOrFocus(s: AppState, path: string, tab: Tab, same: (t: Tab) => boolean, beside?: boolean): AppState {
+function openOrFocus(s: AppState, path: string, tab: Tab, same: (t: Tab) => boolean, opts: { beside?: boolean; groupId?: string }): AppState {
   const ws = findWorkspace(s, path);
-  if (ws) {
-    for (const g of Object.values(ws.groups)) {
-      const t = g.tabs.find((x) => x.kind === tab.kind && same(x));
-      if (t) {
-        const focused = focusTab(s, t.id);
-        const n = focused === s ? draft(s) : focused;
-        // 이미 열린 탭이면 데이터(줄 번호 등)만 새로 준다.
-        const place = findTab(n, t.id)!;
-        findWorkspace(n, path)!.groups[place.groupId].tabs[place.index].data = structuredClone(tab.data);
-        return n;
-      }
-    }
+  // 여는 창에서 먼저 찾고, 없으면 그 워크스페이스의 다른 창에서 찾는다.
+  const here = viewFor(s, path);
+  const others = allViews(s).filter((v) => v.path === path && v !== here);
+  const t = [here, ...others].flatMap((v) => (v ? tabsOf(v) : [])).find((x) => x.kind === tab.kind && same(x));
+  if (t) {
+    const focused = focusTab(s, t.id);
+    const n = focused === s ? draft(s) : focused;
+    // 이미 열린 탭이면 데이터(줄 번호 등)만 새로 준다.
+    const place = findTab(n, t.id)!;
+    viewAt(n, place)!.groups[place.groupId].tabs[place.index].data = structuredClone(tab.data);
+    return n;
   }
   let n = ws ? s : openWorkspace(s, path);
-  let groupId: string | undefined;
-  if (beside) ({ state: n, groupId } = besideGroup(n, path));
+  let groupId = opts.groupId;
+  if (opts.beside) ({ state: n, groupId } = besideGroup(n, path));
   return openTab(n, path, tab, { groupId, focus: true });
 }
 
-export function openFileTab(s: AppState, filePath: string, opts: { line?: number; beside?: boolean } = {}): AppState {
-  const path = workspaceFor(s, filePath);
+/** `groupId`를 주면 그 칸에서 연다(그 자리에서 바꿀 때). 이미 열린 탭이 있으면 그 탭으로 간다. */
+export function openFileTab(s: AppState, filePath: string, opts: { line?: number; beside?: boolean; groupId?: string } = {}): AppState {
+  const path = viewOfGroup(s, opts.groupId ?? '')?.path ?? workspaceFor(s, filePath);
   if (path === null) return s;
   const tab: Tab = {
     id: newId('t'),
@@ -812,7 +1025,7 @@ export function openFileTab(s: AppState, filePath: string, opts: { line?: number
     title: basename(filePath),
     data: opts.line === undefined ? { path: filePath } : { path: filePath, line: opts.line },
   };
-  return openOrFocus(s, path, tab, (t) => (t.data as { path?: string }).path === filePath, opts.beside);
+  return openOrFocus(s, path, tab, (t) => (t.data as { path?: string }).path === filePath, opts);
 }
 
 /**
@@ -820,7 +1033,7 @@ export function openFileTab(s: AppState, filePath: string, opts: { line?: number
  * 파일 끌어 놓기). VS Code처럼 다른 칸에 같은 파일이 열려 있어도 놓은 칸에 연다.
  */
 export function openFileTabIn(s: AppState, filePath: string, groupId: string, zone: Zone): AppState {
-  const w = s.workspaces.find((x) => groupId in x.groups);
+  const w = viewOfGroup(s, groupId);
   if (!w) return s;
   const same = w.groups[groupId].tabs.find((t) => t.kind === 'editor' && (t.data as { path?: string }).path === filePath);
   const tab: Tab = same ?? { id: newId('t'), kind: 'editor', title: basename(filePath), data: { path: filePath } };
@@ -835,20 +1048,30 @@ export function renameFileTabs(s: AppState, from: string, to: string): AppState 
   const prefix = from.endsWith('/') ? from : `${from}/`;
   const moved = (p: string) => (p === from ? to : p.startsWith(prefix) ? to + p.slice(from.length) : null);
   let n: AppState | null = null;
-  for (const [wi, w] of s.workspaces.entries()) {
+  for (const [wi, w] of allViews(s).entries()) {
     for (const [gid, g] of Object.entries(w.groups)) {
       g.tabs.forEach((tab, ti) => {
         const path = tab.kind === 'editor' ? (tab.data as { path?: unknown }).path : undefined;
         const next = typeof path === 'string' ? moved(path) : null;
         if (next === null) return;
         n ??= draft(s);
-        const target = n.workspaces[wi].groups[gid].tabs[ti];
+        const target = allViews(n)[wi].groups[gid].tabs[ti];
         target.data = { ...(target.data as object), path: next };
         target.title = basename(next);
       });
     }
   }
+  if (s.sourceFiles.some((p) => moved(p) !== null)) {
+    n ??= draft(s);
+    n.sourceFiles = [...new Set(s.sourceFiles.map((p) => moved(p) ?? p))];
+  }
   return n ?? s;
+}
+
+/** 표로 여는 파일을 마지막에 원문으로 봤는지 기억한다(spec/02 6.3절). */
+export function setSourceView(s: AppState, path: string, on: boolean): AppState {
+  if (s.sourceFiles.includes(path) === on) return s;
+  return { ...s, sourceFiles: on ? [...s.sourceFiles, path] : s.sourceFiles.filter((p) => p !== path) };
 }
 
 export function openDiffTab(s: AppState, src: DiffSource, opts: { beside?: boolean } = {}): AppState {
@@ -856,7 +1079,7 @@ export function openDiffTab(s: AppState, src: DiffSource, opts: { beside?: boole
   if (path === null) return s;
   const tab: Tab = { id: newId('t'), kind: 'diff', title: basename(src.path), data: src };
   const key = JSON.stringify(src);
-  return openOrFocus(s, path, tab, (t) => JSON.stringify(t.data) === key, opts.beside);
+  return openOrFocus(s, path, tab, (t) => JSON.stringify(t.data) === key, opts);
 }
 
 export function openContext(s: AppState, path: string, doc?: ContextDoc): AppState {
@@ -870,6 +1093,7 @@ export function openContext(s: AppState, path: string, doc?: ContextDoc): AppSta
 /** 새 작성을 연다. 폴더는 넘긴 경로로 정하고, 없으면 초점 워크스페이스를 따르게 앞서 고른 폴더를 비운다. */
 export function openNewSession(s: AppState, d?: NewSessionDraft): AppState {
   const n = draft(s);
+  toMain(n);
   n.newSessionDraft = d ?? null;
   n.newSessionFolder = d?.workspacePath ?? null;
   n.center = 'new-session';
@@ -903,25 +1127,29 @@ interface SavedTab {
   data: unknown;
 }
 
+function serializeArea(w: TabArea): Record<string, unknown> {
+  return {
+    layout: w.layout,
+    focusGroupId: w.focusGroupId,
+    ...(w.recentGroupIds ? { recentGroupIds: w.recentGroupIds } : {}),
+    groups: Object.values(w.groups).map((g) => ({
+      id: g.id,
+      activeTabId: g.activeTabId,
+      ...(g.locked ? { locked: true } : {}),
+      tabs: g.tabs.flatMap((t): SavedTab[] => {
+        const kind = getTabKind(t.kind);
+        return kind ? [{ id: t.id, kind: t.kind, title: t.title, data: kind.serialize(t.data as never) }] : [];
+      }),
+    })),
+  };
+}
+
 /** window-state.json의 내용. 탭 데이터는 종류마다 serialize한 것이고, 종류를 모르는 탭은 싣지 않는다. */
 export function serialize(s: AppState): Record<string, unknown> {
   return {
     format: FORMAT,
-    workspaces: s.workspaces.map((w) => ({
-      path: w.path,
-      workspaceId: w.workspaceId,
-      title: w.title,
-      layout: w.layout,
-      focusGroupId: w.focusGroupId,
-      groups: Object.values(w.groups).map((g) => ({
-        id: g.id,
-        activeTabId: g.activeTabId,
-        tabs: g.tabs.flatMap((t): SavedTab[] => {
-          const kind = getTabKind(t.kind);
-          return kind ? [{ id: t.id, kind: t.kind, title: t.title, data: kind.serialize(t.data as never) }] : [];
-        }),
-      })),
-    })),
+    workspaces: s.workspaces.map((w) => ({ path: w.path, workspaceId: w.workspaceId, title: w.title, ...serializeArea(w) })),
+    windows: s.windows.map((w) => ({ id: w.id, path: w.path, bounds: w.bounds, ...serializeArea(w) })),
     listed: s.listed,
     parked: Object.entries(s.parked).map(([path, p]) => ({ path, title: p.title, workspaceId: p.workspaceId })),
     opened: s.opened,
@@ -930,12 +1158,57 @@ export function serialize(s: AppState): Record<string, unknown> {
     splitSizes: s.splitSizes,
     rightPanel: s.rightPanel,
     left: s.left,
+    sourceFiles: s.sourceFiles,
     // 탭 화면을 보다가 끝냈는가. 다음에 열 때 그 탭 화면으로 연다(VS Code). 그 밖의 화면은 새 세션 화면으로 연다.
     onTabs: s.center === 'tabs',
   };
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+function restoreBounds(raw: unknown): WindowBounds | null {
+  if (!isObj(raw)) return null;
+  const { x, y, width, height } = raw;
+  const ok = [x, y, width, height].every((v) => typeof v === 'number' && Number.isFinite(v)) && (width as number) > 0 && (height as number) > 0;
+  return ok ? ({ x, y, width, height } as WindowBounds) : null;
+}
+
+/** serializeArea의 결과를 되살린다. `keep`이 거짓인 탭은 버린다. 칸 목록이 없으면 null. */
+function restoreArea(raw: Record<string, unknown>, keep: (tab: Tab) => boolean = () => true): TabArea | null {
+  if (!Array.isArray(raw.groups)) return null;
+  const groups: Record<string, Group> = {};
+  // 저장된 탭을 모두 되살리지 못해 비게 된 그룹. 사용자가 만든 빈 분할(저장 때부터 빈 그룹)은 그대로 둔다.
+  const lost = new Set<string>();
+  // 저장할 때 세션 탭이 있던 칸.
+  const hadSession: string[] = [];
+  for (const g of raw.groups) {
+    if (!isObj(g) || typeof g.id !== 'string' || !Array.isArray(g.tabs)) continue;
+    const tabs: Tab[] = [];
+    for (const t of g.tabs) {
+      if (!isObj(t) || typeof t.id !== 'string' || typeof t.kind !== 'string') continue;
+      const kind = getTabKind(t.kind);
+      const data = kind?.restore(t.data) ?? null;
+      if (data === null) continue;
+      const tab = { id: t.id, kind: t.kind, title: typeof t.title === 'string' ? t.title : '', data };
+      if (keep(tab)) tabs.push(tab);
+    }
+    const activeTabId = tabs.some((t) => t.id === g.activeTabId) ? (g.activeTabId as string) : (tabs[0]?.id ?? null);
+    groups[g.id] = { id: g.id, tabs, activeTabId, ...(g.locked === true ? { locked: true } : {}) };
+    if (g.tabs.some((t) => isObj(t) && t.kind === 'session')) hadSession.push(g.id);
+    if (tabs.length === 0 && g.tabs.length > 0) lost.add(g.id);
+  }
+  // 세션 탭을 하나도 되살리지 못하면 그 칸의 잠금을 푼다(세션 탭이 모두 닫힌 것과 같다).
+  if (!Object.values(groups).some(holdsSession)) for (const id of hadSession) delete groups[id].locked;
+  const area: TabArea = {
+    groups,
+    layout: raw.layout as Layout,
+    focusGroupId: typeof raw.focusGroupId === 'string' ? raw.focusGroupId : '',
+    ...(Array.isArray(raw.recentGroupIds)
+      ? { recentGroupIds: raw.recentGroupIds.filter((id): id is string => typeof id === 'string' && id in groups) }
+      : {}),
+  };
+  return repairArea(area, lost);
+}
 
 /**
  * serialize의 결과를 되살린다. 형식이 틀린 칸은 기본값, 되살릴 수 없는 탭(모르는 종류, restore가 null)은 버리고,
@@ -945,35 +1218,23 @@ export function restore(json: unknown): AppState {
   const n = initialState();
   if (!isObj(json) || json.format !== FORMAT || !Array.isArray(json.workspaces)) return n;
   for (const raw of json.workspaces) {
-    if (!isObj(raw) || typeof raw.path !== 'string' || !Array.isArray(raw.groups)) continue;
+    if (!isObj(raw) || typeof raw.path !== 'string') continue;
     if (findWorkspace(n, raw.path)) continue;
-    const groups: Record<string, Group> = {};
-    // 저장된 탭을 모두 되살리지 못해 비게 된 그룹. 사용자가 만든 빈 분할(저장 때부터 빈 그룹)은 그대로 둔다.
-    const lost = new Set<string>();
-    for (const g of raw.groups) {
-      if (!isObj(g) || typeof g.id !== 'string' || !Array.isArray(g.tabs)) continue;
-      const tabs: Tab[] = [];
-      for (const t of g.tabs) {
-        if (!isObj(t) || typeof t.id !== 'string' || typeof t.kind !== 'string') continue;
-        const kind = getTabKind(t.kind);
-        const data = kind?.restore(t.data) ?? null;
-        if (data === null) continue;
-        tabs.push({ id: t.id, kind: t.kind, title: typeof t.title === 'string' ? t.title : '', data });
-      }
-      const activeTabId = tabs.some((t) => t.id === g.activeTabId) ? (g.activeTabId as string) : (tabs[0]?.id ?? null);
-      groups[g.id] = { id: g.id, tabs, activeTabId };
-      if (tabs.length === 0 && g.tabs.length > 0) lost.add(g.id);
-    }
-    let w: WorkspaceView = {
+    const area = restoreArea(raw);
+    if (!area) continue;
+    n.workspaces.push({
       path: raw.path,
       workspaceId: typeof raw.workspaceId === 'string' ? raw.workspaceId : null,
       title: typeof raw.title === 'string' ? raw.title : basename(raw.path),
-      groups,
-      layout: raw.layout as Layout,
-      focusGroupId: typeof raw.focusGroupId === 'string' ? raw.focusGroupId : '',
-    };
-    w = repairWorkspace(w, lost);
-    n.workspaces.push(w);
+      ...area,
+    });
+  }
+  // 새 창. 이 기능이 없던 때의 저장본에는 없다. 한 탭이나 한 세션이 두 창에 있으면 앞의 것만 남긴다.
+  for (const raw of Array.isArray(json.windows) ? json.windows : []) {
+    if (!isObj(raw) || typeof raw.id !== 'string' || typeof raw.path !== 'string') continue;
+    if (!findWorkspace(n, raw.path) || n.windows.some((w) => w.id === raw.id)) continue;
+    const area = restoreArea(raw, (tab) => !findTab(n, tab.id) && !findSessionTab(n, sessionIdOf(tab) ?? ''));
+    if (area && tabsOf(area).length > 0) n.windows.push({ id: raw.id, path: raw.path, bounds: restoreBounds(raw.bounds), ...area });
   }
   if (Array.isArray(json.parked)) {
     for (const raw of json.parked) {
@@ -1021,6 +1282,7 @@ export function restore(json: unknown): AppState {
     if (typeof l.recentOpen === 'boolean') n.left.recentOpen = l.recentOpen;
     if (Array.isArray(l.folded)) n.left.folded = l.folded.filter((p): p is string => typeof p === 'string');
   }
+  if (Array.isArray(json.sourceFiles)) n.sourceFiles = json.sourceFiles.filter((p): p is string => typeof p === 'string');
   // 탭 화면에서 끝냈고 되살린 워크스페이스가 있으면 그 탭 화면, 아니면 새 세션 화면이다(spec/02 6.1절).
   n.center = json.onTabs === true && n.focusPath !== null ? 'tabs' : 'new-session';
   return n;
@@ -1030,7 +1292,7 @@ export function restore(json: unknown): AppState {
 const known0 = (s: AppState, path: string) => findWorkspace(s, path) !== null || path in s.parked;
 
 /** 배치가 그룹 표와 맞지 않거나, 탭을 버려 빈 그룹(lost)이 생겼으면 고친다. */
-function repairWorkspace(w: WorkspaceView, lost: ReadonlySet<string>): WorkspaceView {
+function repairArea(w: TabArea, lost: ReadonlySet<string>): TabArea {
   const valid = (l: unknown): l is Layout =>
     isObj(l) &&
     (typeof l.group === 'string'
@@ -1051,7 +1313,7 @@ function repairWorkspace(w: WorkspaceView, lost: ReadonlySet<string>): Workspace
   }
   const groups: Record<string, Group> = {};
   for (const id of used) groups[id] = w.groups[id];
-  let next: WorkspaceView = { ...w, groups, focusGroupId: used.includes(w.focusGroupId) ? w.focusGroupId : used[0] };
+  let next: TabArea = { ...w, groups, focusGroupId: used.includes(w.focusGroupId) ? w.focusGroupId : used[0] };
   for (const id of used) if (lost.has(id)) removeEmptyGroup(next, id);
   next = { ...next };
   return next;

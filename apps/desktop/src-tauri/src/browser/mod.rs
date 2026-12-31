@@ -1,12 +1,13 @@
 //! `browser_*` 명령: 브라우저 탭의 일반 웹 페이지를 띄우는 자식 웹뷰(라벨 `browser-<탭 id>`, 계획 4.4·4.5절).
 //!
-//! - 메인 창에 `Window::add_child`로 붙이고, 위치·크기는 프런트가 탭 자리의 DOM 사각형을 따라가며 알려 준다. 탭이 가려지면 숨긴다.
+//! - 탭이 있는 창(메인 창이나 새 창, `windows`)에 `Window::add_child`로 붙이고, 위치·크기는 프런트가 탭 자리의 DOM 사각형을
+//!   따라가며 알려 준다. 탭이 가려지면 숨긴다.
 //! - 붙인 뒤 앱 화면(메인 웹뷰) 아래로 옮긴다. 위에 뜬 면 자리 밖의 클릭·끌기는 이 웹뷰가 받는다(`layer`).
 //! - 쿠키·localStorage는 앱의 기본 저장소에 남아 앱을 다시 띄워도 로그인이 유지된다(research 13 2절).
 //! - 이 웹뷰는 앱 명령도 플러그인 명령도 쓰지 못한다: `allows`는 늘 `false`이고 원격 출처에 권한 파일이 없다(4.5절).
 //! - 웹 페이지(`http`·`https`)와 빈 문서만 이동한다. `file:`·앱 스킴 등으로 넘어가는 이동은 취소한다. `target=_blank` 링크는 새 창을
 //!   만들지 않고 같은 웹뷰에서 연다.
-//! - 웹 프로세스가 죽으면 `dead`를 알리고(앱 빌더의 훅, `lib.rs`가 `on_web_content_process_terminate`로 건다), 프런트가 다시 불러오기를
+//! - 웹 프로세스가 죽으면 `dead`를 알리고(`recover`가 `on_web_content_process_terminate`를 부른다), 프런트가 다시 불러오기를
 //!   안내한다.
 //! - 메인 문서가 새로 뜨면(`browser_subscribe`) 앞 문서가 만든 웹뷰는 모두 닫는다.
 //!
@@ -14,7 +15,7 @@
 //!   없음' 화면). 위임 알림은 WKWebView 포인터로 오므로 탭 웹뷰를 만들 때 포인터 → 라벨을 적어 둔다.
 //!
 //! 프런트로 가는 채널 메시지: `{ type: 'load', id, phase: 'started' | 'finished', url }`, `{ type: 'title', id, title }`,
-//! `{ type: 'world', id, msg }`, `{ type: 'dead', id }`, `{ type: 'navStart', id }`, `{ type: 'failed', id, domain, code, message, url }`.
+//! `{ type: 'world', id, msg }`, `{ type: 'painted', id }`, `{ type: 'dead', id }`, `{ type: 'navStart', id }`, `{ type: 'failed', id, domain, code, message, url }`.
 
 mod dialog;
 #[cfg(target_os = "macos")]
@@ -39,12 +40,13 @@ use serde_json::{Value, json};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Runtime, State, Webview,
-    WebviewBuilder, WebviewUrl,
+    WebviewBuilder, WebviewUrl, Window,
     ipc::{Channel, Invoke},
 };
 use tokio::sync::oneshot;
 
 use crate::error::{AppError, AppResult, NOT_FOUND, UNAVAILABLE};
+use crate::windows;
 #[cfg(target_os = "macos")]
 pub use input::returned as returned_agent_key;
 use native::PageState;
@@ -230,6 +232,13 @@ pub fn on_page_load<R: Runtime>(
     }
 }
 
+/// 메인 화면이 사라졌고 스스로 되살리지 않는다. 화면 없이 남은 탭 웹뷰를 닫는다.
+pub fn main_document_gone<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(browser) = app.try_state::<Browser>() {
+        main_document_started(app, &browser);
+    }
+}
+
 fn main_document_started<R: Runtime>(app: &AppHandle<R>, browser: &Browser) {
     *browser.0.sink.lock().unwrap() = None;
     close_all(app, browser);
@@ -242,6 +251,7 @@ async fn browser_open<R: Runtime>(
     browser: State<'_, Browser>,
     generation: u64,
     id: String,
+    window: Option<String>,
     url: String,
     bounds: Bounds,
     visible: bool,
@@ -256,11 +266,12 @@ async fn browser_open<R: Runtime>(
     if app.get_webview(&label).is_some() {
         return Err(AppError::new(crate::error::CONFLICT, "이미 열린 탭이다"));
     }
+    let host = windows::host_label(window.as_deref())?;
     let window = app
-        .get_window("main")
-        .ok_or_else(|| AppError::new(NOT_FOUND, "메인 창이 없다"))?;
+        .get_window(&host)
+        .ok_or_else(|| AppError::new(NOT_FOUND, "그 창이 없다"))?;
     // 위임 메서드 덧붙이기는 탭 웹뷰를 만들기 전이어야 그 웹뷰가 알림을 받는다. 위임 클래스는 메인 웹뷰의 위임에서 얻는다.
-    if let Some(main) = app.get_webview("main") {
+    if let Some(main) = app.get_webview(&host) {
         let hook_browser = browser.inner().clone();
         let press_browser = browser.inner().clone();
         let (tx, rx) = oneshot::channel();
@@ -325,6 +336,14 @@ async fn browser_open<R: Runtime>(
             load_browser.emit(
                 json!({ "type": "load", "id": id, "phase": phase, "url": payload.url().as_str() }),
             );
+            // 새 문서가 그려지는 때를 알린다. 그릴 것이 없는 문서도 다 불러오면 한 번 그린다.
+            let paint_browser = load_browser.clone();
+            let id = id.to_string();
+            let _ = webview.with_webview(move |platform| {
+                native::after_paint(platform.inner(), move || {
+                    paint_browser.emit(json!({ "type": "painted", "id": id }));
+                });
+            });
         })
         .on_document_title_changed(move |webview, title| {
             if let Some(id) = id_of(webview.label()) {
@@ -332,10 +351,11 @@ async fn browser_open<R: Runtime>(
             }
         });
 
+    // 새 웹뷰는 앱 화면 위에 붙고 아래로 내리는 것은 다음 차례다. 제자리에 붙이면 그 사이 빈 웹뷰가 탭 자리를 덮은 장이 나온다.
     let webview = window
         .add_child(
             builder,
-            LogicalPosition::new(bounds.x, bounds.y),
+            LogicalPosition::new(PARKED_X, bounds.y),
             LogicalSize::new(bounds.width, bounds.height),
         )
         .map_err(tauri_error)?;
@@ -351,7 +371,10 @@ async fn browser_open<R: Runtime>(
     );
     // 앱 화면 아래로 옮긴다(layer.rs). 앱 화면이 그 자리 바탕에 구멍을 내고 위에 뜬 면을 그 위에 그린다.
     webview
-        .with_webview(|platform| layer::sink(platform.inner()))
+        .with_webview(move |platform| {
+            layer::sink(platform.inner());
+            stage::place(platform.inner(), bounds, None, 1.0);
+        })
         .map_err(tauri_error)?;
     if radius > 0.0 {
         webview
@@ -733,7 +756,64 @@ async fn browser_dialog_answer<R: Runtime>(
     }
 }
 
-/// 앱 빌더의 `on_web_content_process_terminate` 훅(`lib.rs`가 건다): 탭 웹뷰의 웹 프로세스가 죽었다.
+/// 탭 웹뷰를 다른 창으로 옮긴다(탭을 새 창으로 떼거나 되돌릴 때). 페이지는 다시 불러오지 않는다. 자리와 보임은 이어서 화면이 알린다.
+#[tauri::command]
+fn browser_move<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+    window: Option<String>,
+    radius: f64,
+) -> AppResult<()> {
+    let target = app
+        .get_window(&windows::host_label(window.as_deref())?)
+        .ok_or_else(|| AppError::new(NOT_FOUND, "그 창이 없다"))?;
+    move_to(&webview_of(&app, &id)?, &target, radius)
+}
+
+fn move_to<R: Runtime>(webview: &Webview<R>, target: &Window<R>, radius: f64) -> AppResult<()> {
+    if webview.window().label() != target.label() {
+        // 옮긴 웹뷰도 앱 화면 위에 붙으므로 창 밖 자리로 옮긴다(`browser_open`).
+        webview
+            .with_webview(|platform| stage::lift(platform.inner(), PARKED_X))
+            .map_err(tauri_error)?;
+        webview.reparent(target).map_err(tauri_error)?;
+        webview
+            .with_webview(|platform| layer::sink(platform.inner()))
+            .map_err(tauri_error)?;
+    }
+    webview
+        .with_webview(move |platform| native::round_bottom_corners(platform.inner(), radius))
+        .map_err(tauri_error)
+}
+
+/// 닫을 창에 남은 탭 웹뷰를 메인 창으로 옮긴다.
+pub fn evacuate<R: Runtime>(app: &AppHandle<R>, from: &Window<R>) {
+    let Some(main) = app.get_window("main") else {
+        return;
+    };
+    for webview in from.webviews() {
+        if id_of(webview.label()).is_some()
+            && let Err(e) = move_to(&webview, &main, 0.0)
+        {
+            tracing::warn!("탭 웹뷰를 메인 창으로 옮기지 못했다: {e:?}");
+        }
+    }
+}
+
+/// 앱 화면을 그리는 창이 생겼다. 메인 스레드에서 부른다.
+#[cfg(target_os = "macos")]
+pub fn add_host<R: Runtime>(app: &AppHandle<R>, view: *mut std::ffi::c_void) {
+    let browser = app.state::<Browser>().inner().clone();
+    layer::install(view, move |ptr| browser.pressed(ptr));
+}
+
+/// 앱 화면을 그리는 창을 닫는다. 메인 스레드에서 부른다.
+#[cfg(target_os = "macos")]
+pub fn remove_host(view: *mut std::ffi::c_void) {
+    layer::remove_host(view);
+}
+
+/// 탭 웹뷰의 웹 프로세스가 죽었다(`recover`가 부른다. 메인 웹뷰의 것은 `recover`가 맡는다).
 pub fn on_web_content_process_terminate<R: Runtime>(webview: &Webview<R>) {
     let Some(id) = id_of(webview.label()) else {
         return;
@@ -762,27 +842,28 @@ async fn browser_open_external(url: String) -> AppResult<()> {
 }
 
 /// 위에 뜬 면의 사각형(이 안의 클릭·끌기는 앱 화면이 받는다), 탭 웹뷰를 보여 주는 자리(구멍, 이 밖의 클릭·끌기도 앱 화면이
-/// 받는다)와 흐림 판 자리를 알린다. 모두 메인 CSS px(layer.rs).
+/// 받는다)와 흐림 판 자리를 알린다. 모두 그 창의 CSS px(layer.rs).
 #[tauri::command]
 fn browser_layer_set<R: Runtime>(
     app: AppHandle<R>,
+    window: Option<String>,
     hits: Vec<[f64; 4]>,
     holes: Vec<[f64; 4]>,
     glass: Vec<layer::Glass>,
 ) -> AppResult<()> {
     let main = app
-        .get_webview("main")
-        .ok_or_else(|| AppError::new(NOT_FOUND, "메인 웹뷰가 없다"))?;
+        .get_webview(&windows::host_label(window.as_deref())?)
+        .ok_or_else(|| AppError::new(NOT_FOUND, "그 창이 없다"))?;
     main.with_webview(move |platform| layer::set_overlays(platform.inner(), hits, holes, &glass))
         .map_err(tauri_error)
 }
 
-/// 앱 화면(메인 웹뷰)을 키보드 초점으로 삼는다. 앱 화면의 입력 칸에 초점이 갔는데 키가 탭 웹뷰로 가고 있을 때 화면이 부른다.
+/// 그 창의 앱 화면을 키보드 초점으로 삼는다. 앱 화면의 입력 칸에 초점이 갔는데 키가 탭 웹뷰로 가고 있을 때 화면이 부른다.
 #[tauri::command]
-fn browser_layer_focus<R: Runtime>(app: AppHandle<R>) -> AppResult<()> {
+fn browser_layer_focus<R: Runtime>(app: AppHandle<R>, window: Option<String>) -> AppResult<()> {
     let main = app
-        .get_webview("main")
-        .ok_or_else(|| AppError::new(NOT_FOUND, "메인 웹뷰가 없다"))?;
+        .get_webview(&windows::host_label(window.as_deref())?)
+        .ok_or_else(|| AppError::new(NOT_FOUND, "그 창이 없다"))?;
     main.with_webview(|platform| layer::focus_main(platform.inner()))
         .map_err(tauri_error)
 }
@@ -807,6 +888,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         browser_close,
         browser_dialog_answer,
         browser_open_external,
+        browser_move,
         browser_layer_set,
         browser_layer_focus
     ]
@@ -853,7 +935,7 @@ mod tests {
         ipc::{CallbackFn, InvokeBody},
     };
 
-    const COMMANDS: [&str; 20] = [
+    const COMMANDS: [&str; 21] = [
         "browser_subscribe",
         "browser_open",
         "browser_call",
@@ -872,6 +954,7 @@ mod tests {
         "browser_close",
         "browser_dialog_answer",
         "browser_open_external",
+        "browser_move",
         "browser_layer_set",
         "browser_layer_focus",
     ];

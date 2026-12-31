@@ -89,6 +89,7 @@
   "Delete session \"{0}\"? Its subagent \"{1}\" will also be deleted.": "Delete session \"{0}\"? Its subagent \"{1}\" will also be deleted.",
   "Delete session \"{0}\"? Its {1} subagents ({2}) will also be deleted.": "Delete session \"{0}\"? Its {1} subagents ({2}) will also be deleted.",
   "No folder": "No folder",
+  "Ergane: Settings open after Ergane core starts.": "Ergane: Settings open after Ergane core starts.",
   "Ergane: AgentBridge is still running. Update or uninstall the AgentBridge extension, then reload every open IDE window. Your data will be moved automatically.": "Ergane: AgentBridge is still running. Update or uninstall the AgentBridge extension, then reload every open IDE window. Your data will be moved automatically.",
   "History": "History",
   "New session": "New session",

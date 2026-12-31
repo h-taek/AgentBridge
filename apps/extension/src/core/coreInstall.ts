@@ -1,6 +1,7 @@
 // core 실행 파일 다루기(spec/03 2.1·2.2·12.1절): 경로 계산, 버전 읽기·비교, self-install, serve 띄우기.
 // vscode에 의존하지 않는다(시험이 가짜 core로 연결 흐름을 돌린다).
 import { execFile, spawn } from 'child_process';
+import { existsSync } from 'fs';
 import { join } from 'path';
 
 export type SelfInstallOutcome = 'installed' | 'unchanged' | 'core-running' | 'newer-installed' | 'old-windows';
@@ -32,13 +33,14 @@ export function coreLocation(opts: { home: string; dev: boolean; extensionPath: 
 }
 
 // ─── 버전 비교 — crates/core/src/install/version.rs의 compare_versions와 같은 규칙 ───
-// 글자가 같을 때만 0. semver로 먼저 가리고, 같은 semver 안에서는 배포 < `+dev.local` < `+dev.<빌드 시각>`(시각 오름차순).
+// 글자가 같을 때만 0. semver로 먼저 가리고, 같은 semver 안에서는 미리 빌드 `-dev.<번호>`(번호 오름차순) < 배포 < `+dev.local`
+// < `+dev.<빌드 시각>`(시각 오름차순).
 // 같은 semver·같은 시각에 난수만 다르면 a를 새것으로 본다. 한쪽이 읽히지 않으면 읽히는 쪽이 새것이다.
 
 interface ParsedVersion {
   semver: [number, number, number];
-  /** 0 배포, 1 `+dev.local`, 2 `+dev.<시각>`. */
-  devRank: 0 | 1 | 2;
+  /** 0 미리 빌드, 1 배포, 2 `+dev.local`, 3 `+dev.<시각>`. */
+  devRank: 0 | 1 | 2 | 3;
   stamp: bigint;
 }
 
@@ -47,13 +49,20 @@ function parseVersion(raw: string): ParsedVersion | null {
   const plus = trimmed.indexOf('+');
   const corePart = plus >= 0 ? trimmed.slice(0, plus) : trimmed;
   const meta = plus >= 0 ? trimmed.slice(plus + 1) : null;
-  const nums = corePart.split('-')[0].split('.');
+  const dash = corePart.indexOf('-');
+  const pre = dash >= 0 ? corePart.slice(dash + 1) : null;
+  const nums = (dash >= 0 ? corePart.slice(0, dash) : corePart).split('.');
   if (nums.length !== 3 || !nums.every((n) => /^\d+$/.test(n))) return null;
   const semver = nums.map(Number) as [number, number, number];
-  if (meta === null) return { semver, devRank: 0, stamp: 0n };
+  if (meta === null) {
+    if (pre === null) return { semver, devRank: 1, stamp: 0n };
+    // `-dev.<번호>`가 아닌 pre-release는 번호 0으로 본다.
+    const n = /^dev\.(\d+)$/.exec(pre)?.[1];
+    return { semver, devRank: 0, stamp: BigInt(n ?? 0) };
+  }
   const first = meta.startsWith('dev.') ? meta.slice(4).split('.')[0] : '';
-  if (/^\d+$/.test(first)) return { semver, devRank: 2, stamp: BigInt(first) };
-  return { semver, devRank: 1, stamp: 0n };
+  if (/^\d+$/.test(first)) return { semver, devRank: 3, stamp: BigInt(first) };
+  return { semver, devRank: 2, stamp: 0n };
 }
 
 export function compareVersions(a: string, b: string): -1 | 0 | 1 {
@@ -99,6 +108,18 @@ export async function selfInstall(exe: string, env: NodeJS.ProcessEnv = process.
   const word = r.stdout.trim().split('\n').pop()?.trim();
   if (word === 'installed' || word === 'unchanged' || word === 'core-running' || word === 'newer-installed' || word === 'old-windows') return word;
   throw new Error(`self-install 실패(종료 코드 ${r.code}): ${r.stderr.trim() || r.stdout.trim()}`);
+}
+
+/** 이 익스텐션의 옛 이름. */
+export const OLD_EXTENSION_ID = 'h-taek.agentbridge';
+
+/**
+ * 이 창에 옛 익스텐션(기능이 있는 판)이 깔려 있고 그 데이터를 아직 옮기지 않았는가. 켜지는 중이면 창 표시를 아직 쓰지 않아 core가
+ * 알아보지 못하고, 그때 옮기면 옛 익스텐션이 빈 저장소를 새로 만든다. `oldMain`은 옛 익스텐션 매니페스트의 `main`이다(마지막 판에는
+ * 없다).
+ */
+export function oldExtensionHoldsData(oldMain: unknown, home: string): boolean {
+  return oldMain !== undefined && existsSync(join(home, 'agentbridge')) && !existsSync(join(home, 'ergane'));
 }
 
 export interface ServeHandle {

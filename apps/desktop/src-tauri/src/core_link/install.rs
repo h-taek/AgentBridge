@@ -65,10 +65,11 @@ pub fn dev_home_from(dev_home: Option<OsString>, home: Option<OsString>) -> Opti
 }
 
 // ─── 버전 비교 — crates/core/src/install/version.rs·coreInstall.ts와 같은 규칙 ───
-// 글자가 같을 때만 Equal. semver로 먼저 가리고, 같은 semver 안에서는 배포 < `+dev.local` < `+dev.<빌드 시각>`(시각 오름차순).
+// 글자가 같을 때만 Equal. semver로 먼저 가리고, 같은 semver 안에서는 미리 빌드 `-dev.<번호>`(번호 오름차순) < 배포 < `+dev.local`
+// < `+dev.<빌드 시각>`(시각 오름차순).
 // 같은 semver·같은 시각에 난수만 다르면 a를 새것으로 본다. 한쪽이 읽히지 않으면 읽히는 쪽이 새것이다.
 
-/// semver 세 수와 (개발 등급, 빌드 시각). 등급은 0 배포, 1 `+dev.local`, 2 `+dev.<빌드 시각>`.
+/// semver 세 수와 (등급, 번호 또는 빌드 시각). 등급은 0 미리 빌드, 1 배포, 2 `+dev.local`, 3 `+dev.<빌드 시각>`.
 type Parsed = ((u64, u64, u64), (u8, u128));
 
 fn parse_version(raw: &str) -> Option<Parsed> {
@@ -76,7 +77,11 @@ fn parse_version(raw: &str) -> Option<Parsed> {
         Some((c, m)) => (c, Some(m)),
         None => (raw, None),
     };
-    let mut nums = core_part.split('-').next()?.split('.');
+    let (semver_str, pre) = match core_part.split_once('-') {
+        Some((s, p)) => (s, Some(p)),
+        None => (core_part, None),
+    };
+    let mut nums = semver_str.split('.');
     let mut num = || -> Option<u64> {
         let n = nums.next()?;
         (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
@@ -88,15 +93,22 @@ fn parse_version(raw: &str) -> Option<Parsed> {
         return None;
     }
     let dev = match meta {
-        None => (0, 0),
+        // `-dev.<번호>`가 아닌 pre-release는 번호 0으로 본다.
+        None => match pre {
+            Some(p) => {
+                let n = p.strip_prefix("dev.").and_then(|n| n.parse().ok());
+                (0, n.unwrap_or(0))
+            }
+            None => (1, 0),
+        },
         Some(meta) => {
             let first = meta
                 .strip_prefix("dev.")
                 .and_then(|rest| rest.split('.').next())
                 .unwrap_or("");
             match first.parse::<u128>() {
-                Ok(stamp) if first.bytes().all(|b| b.is_ascii_digit()) => (2, stamp),
-                _ => (1, 0),
+                Ok(stamp) if first.bytes().all(|b| b.is_ascii_digit()) => (3, stamp),
+                _ => (2, 0),
             }
         }
     };

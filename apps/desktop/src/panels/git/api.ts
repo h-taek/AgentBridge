@@ -1,8 +1,8 @@
-// 백엔드 git 모듈(src-tauri/src/git)의 형 있는 감싸기. diff 탭(D6.2)도 `gitFileVersions`를 쓴다.
+// 백엔드 git 모듈(src-tauri/src/git)의 형 있는 감싸기. diff 탭(D6.2)도 `gitDiffOpen`을 쓴다.
 // 경로는 모두 저장소 맨 위 기준 '/' 구분이다. `cwd`는 패널이 보는 폴더(워크스페이스 폴더나 격리 서브의 worktree)다.
 import { Channel } from '@tauri-apps/api/core';
 import { AppError, call } from '../../invoke';
-import { LOCAL, wrapIn, type Device } from '../../core/ref';
+import { deviceOf, LOCAL, wrapIn, type Device } from '../../core/ref';
 
 /** `M` 고침 · `A` 새로 더함 · `D` 지움 · `R` 이름 바꿈 · `C` 복사 · `T` 종류 바뀜 · `U` 추적하지 않는 새 파일 · `!` 충돌. */
 export type ChangeStatus = 'M' | 'A' | 'D' | 'R' | 'C' | 'T' | 'U' | '!';
@@ -90,14 +90,38 @@ export interface Branches {
 
 export type DiffSide = 'worktree' | 'staged' | 'commit';
 
-/** diff 탭이 받는 두 쪽. 이진이면 `binary`, 큰 파일 확인 기준(500MiB)을 넘으면 `tooLarge`이고 `old`·`new`는 null이다. */
-export interface FileVersions {
+/** 다시 읽을 때 따라갈 줄(고른 범위의 두 끝): 그 줄과 앞뒤 두 줄의 글. */
+export interface DiffFollow {
+  side: 'old' | 'new';
+  marks: { changed: boolean; text: string; before: string[]; after: string[] }[];
+}
+
+export interface DiffOptions {
+  /** 큰 파일 확인 기준(500MiB)을 넘어도 연다. */
+  force: boolean;
+  /** 화면이 그린 `stamp`. 그대로면 `unchanged`만 온다. */
+  known: string | null;
+  follow: DiffFollow | null;
+}
+
+/** diff 탭이 여는 비교. 안내만 할 것이면 `binary` · `tooLarge`(확인을 기다린다) · `noMemory`이고 `changes`가 없다. */
+export interface DiffOpened {
   /** 저장소 맨 위 절대 경로. */
   root: string;
-  old: string | null;
-  new: string | null;
+  stamp: string;
+  unchanged?: boolean;
   binary?: boolean;
   tooLarge?: boolean;
+  noMemory?: boolean;
+  /** 바뀐 자리(tabs/diff/rows.ts의 `parseChanges`). */
+  changes?: string;
+  old?: { lines: number; noEol: boolean };
+  new?: { lines: number; noEol: boolean };
+  /** 바뀐 자리 둘레의 글. 많으면 null이고 `id`로 묻는다. */
+  texts?: Record<'old' | 'new', [number, string[]][]> | null;
+  id?: number;
+  /** `follow`의 줄들이 지금 몇 번째 줄인가. 못 찾으면 null이다. */
+  marks?: (number | null)[];
 }
 
 export const gitStatus = (cwd: string) => call<GitStatus>('git_status', { cwd });
@@ -108,9 +132,12 @@ export const gitCommitDetail = (cwd: string, sha: string) => call<CommitDetail>(
 /** 커밋 작성자의 GitHub 프로필 사진 주소(없으면 null). */
 export const githubCommitAvatar = (cwd: string, sha: string) => call<string | null>('github_commit_avatar', { cwd, sha });
 export const gitCommitFiles = (cwd: string, sha: string) => call<Change[]>('git_commit_files', { cwd, sha });
-/** `force`면 큰 파일 확인 기준(500MiB)을 넘어도 내용을 싣는다. */
-export const gitFileVersions = (cwd: string, path: string, source: DiffSide, sha?: string, force = false) =>
-  call<FileVersions>('git_file_versions', { cwd, path, source, sha: sha ?? null, force });
+export const gitDiffOpen = (cwd: string, path: string, source: DiffSide, sha: string | undefined, options: DiffOptions) =>
+  call<DiffOpened>('git_diff_open', { cwd, path, source, sha: sha ?? null, ...options });
+/** 열린 비교의 한쪽에서 `from`(1부터)부터 `count`줄. `whole`이 아니면 아주 긴 줄은 잘려 온다. PR의 비교도 여기서 묻는다. */
+export const gitDiffLines = (cwd: string, id: number, side: 'old' | 'new', from: number, count: number, whole: boolean) =>
+  call<string[]>('git_diff_lines', { id, side, from, count, whole }, deviceOf(cwd));
+export const gitDiffClose = (cwd: string, id: number) => call<void>('git_diff_close', { id }, deviceOf(cwd));
 /** `paths`가 null이면 전부. */
 export const gitStage = (cwd: string, paths: string[] | null) => call<void>('git_stage', { cwd, paths });
 export const gitUnstage = (cwd: string, paths: string[] | null) => call<void>('git_unstage', { cwd, paths });

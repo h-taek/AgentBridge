@@ -8,7 +8,7 @@ const m = vi.hoisted(() => ({
 }));
 vi.mock('./api', () => ({
   gitWatchSet: m.gitWatchSet,
-  gitFileVersions: async () => ({ root: '/ws', old: 'a\n', new: 'b\n' }),
+  gitDiffOpen: async () => ({ root: '/ws', stamp: 's', binary: true }),
   onGitChanged: () => () => undefined,
 }));
 vi.mock('../files/api', () => ({ onFsChanges: () => () => undefined }));

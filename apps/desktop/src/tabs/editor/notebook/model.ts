@@ -2,6 +2,8 @@
 // 등)은 그대로 들고 있다가 되돌려 쓴다. 쓰는 모양은 Jupyter와 같다 — 키 정렬, 들여쓰기 1칸, 비 ASCII 그대로, 끝 줄바꿈,
 // source는 줄 목록 — 그래야 고친 셀만 diff에 나온다.
 import { t } from '../../../i18n';
+import type { Text } from '../text';
+import { parseJson, writeJson } from './json';
 
 export type Json = Record<string, unknown>;
 export type CellType = 'code' | 'markdown' | 'raw';
@@ -41,8 +43,8 @@ let seq = 0;
 export const newCellId = (): string => `${Date.now().toString(36)}${(seq++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 /** 노트북 글을 읽는다. nbformat 4가 아니면 오류를 던진다(편집기가 안내로 보인다). */
-export function parseNotebook(text: string): Notebook {
-  const raw: unknown = JSON.parse(text);
+export function parseNotebook(text: Text): Notebook {
+  const raw = parseJson(text);
   if (!isObject(raw) || raw.nbformat !== 4 || !Array.isArray(raw.cells)) throw new Error(t('notebook.unsupported'));
   const { cells, ...rest } = raw;
   return {
@@ -84,19 +86,53 @@ function outputForFile(o: Json): Json {
   return out;
 }
 
-/** 노트북을 Jupyter와 같은 모양의 글로 쓴다. */
-export function serializeNotebook(nb: Notebook): string {
-  const minor = typeof nb.rest.nbformat_minor === 'number' ? nb.rest.nbformat_minor : 0;
-  const cells = nb.cells.map((c) => {
-    const cell: Json = { metadata: {}, ...c.rest, cell_type: c.type, source: splitText(c.source) };
-    if (minor >= 5 && typeof cell.id !== 'string') cell.id = c.key;
-    if (c.type === 'code') {
-      cell.outputs = c.outputs.map(outputForFile);
-      cell.execution_count = c.count;
-    }
-    return cell;
-  });
-  return `${JSON.stringify(sortKeys({ ...nb.rest, cells }), null, 1)}\n`;
+/** 셀 하나를 파일의 글로. `cells` 목록 안의 깊이로 들여 쓴다. */
+function cellText(c: Cell, minor: number): string[] {
+  const cell: Json = { metadata: {}, ...c.rest, cell_type: c.type, source: splitText(c.source) };
+  if (minor >= 5 && typeof cell.id !== 'string') cell.id = c.key;
+  if (c.type === 'code') {
+    cell.outputs = c.outputs.map(outputForFile);
+    cell.execution_count = c.count;
+  }
+  return [...writeJson(sortKeys(cell), 2)];
+}
+
+/** 노트북을 Jupyter와 같은 모양의 글로 쓴다. 바뀌지 않은 셀의 글은 다시 만들지 않는다 — 큰 노트북에서 한 셀을 고칠 때마다 모두 쓰지 않게. */
+export class NotebookWriter {
+  private written = new WeakMap<Cell, { of: Cell; minor: number; text: string[] }>();
+
+  /** 셀이 통째로 바뀌었다(다시 읽기). 셀 안의 객체가 제자리에서 고쳐질 수 있다. */
+  forget(): void {
+    this.written = new WeakMap();
+  }
+
+  private cell(c: Cell, minor: number): string[] {
+    const was = this.written.get(c);
+    const same = (k: keyof Cell) => was?.of[k] === c[k];
+    if (was && was.minor === minor && same('source') && same('outputs') && same('count') && same('type') && same('rest') && same('key')) return was.text;
+    const text = cellText(c, minor);
+    this.written.set(c, { of: { ...c }, minor, text });
+    return text;
+  }
+
+  write(nb: Notebook): string[] {
+    const minor = typeof nb.rest.nbformat_minor === 'number' ? nb.rest.nbformat_minor : 0;
+    const out: string[] = ['{'];
+    Object.keys({ ...nb.rest, cells: null })
+      .sort()
+      .forEach((key, i) => {
+        out.push(`${i ? ',' : ''}\n ${JSON.stringify(key)}: `);
+        if (key !== 'cells') return void out.push(...writeJson(sortKeys(nb.rest[key]), 1));
+        if (nb.cells.length === 0) return void out.push('[]');
+        nb.cells.forEach((c, k) => {
+          out.push(k ? ',\n  ' : '[\n  ');
+          for (const piece of this.cell(c, minor)) out.push(piece);
+        });
+        out.push('\n ]');
+      });
+    out.push('\n}\n');
+    return out;
+  }
 }
 
 /** 새 빈 셀. */

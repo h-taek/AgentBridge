@@ -2,6 +2,7 @@
 // expectedVersion null은 '없을 때만 만든다(있으면 conflict)'다(D4.1).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FileDoc, SAVE_DELAY_MS, SETTLE_LIMIT_MS, type DocFs } from './doc';
+import { joined } from './text';
 
 const PATH = '/ws/a/x.ts';
 const versionOf = (text: string) => `v:${text}`;
@@ -16,13 +17,14 @@ function fakeFs(initial: string) {
   /** 이 길이를 넘는 내용은 force 없이 읽으면 큰 파일이다(백엔드의 큰 파일 확인 기준을 줄인 것). */
   let largeAt = Infinity;
   const fs: DocFs = {
-    async read(path, force) {
+    async read(path, { force } = {}) {
       const text = files.get(path);
       if (text === undefined) throw { kind: 'not-found', message: 'gone' };
       if (text.length > largeAt && !force) return { content: null, version: `size:${text.length}`, binary: false, tooLarge: true };
-      return { content: text, version: versionOf(text), binary: false, tooLarge: false };
+      return { content: [text], version: versionOf(text), binary: false, tooLarge: false };
     },
-    async write(path, content, expected) {
+    async write(path, pieces, expected) {
+      const content = [...pieces].join('');
       const before = beforeWrite;
       beforeWrite = null;
       before?.();
@@ -63,10 +65,8 @@ async function openDoc(initial: string | null = 'a') {
   if (initial === null) disk.files.delete(PATH);
   const doc = new FileDoc(disk.fs, PATH);
   await doc.open();
-  // CodeMirror는 줄 끝을 모두 LF로 나눠 들고 있다(화면의 글은 늘 LF).
-  const lf = (t: string) => t.replace(/\r\n?/g, '\n');
-  let text = lf(doc.text);
-  doc.attach({ getText: () => text, setText: (t) => (text = lf(t)) });
+  let text = joined(doc.text);
+  doc.attach({ getText: () => [text], setText: (t) => (text = joined(t)) });
   const type = (t: string) => {
     text = t;
     doc.edited();
@@ -93,7 +93,10 @@ describe('saving', () => {
     const doc = new FileDoc(disk.fs, PATH);
     await doc.open();
     expect(doc.status().kind).toBe('tooLarge');
-    await doc.openAnyway();
+    const opened = doc.openAnyway();
+    // 읽는 동안 단추가 남으면, 여러 번 눌러 큰 파일을 겹쳐 읽다 메모리가 바닥난다.
+    expect(doc.status().kind).toBe('loading');
+    await opened;
     expect(doc.status().kind).toBe('ready');
     disk.files.set(PATH, 'abcdefghij');
     await doc.externalChange();
@@ -195,7 +198,7 @@ describe('saving', () => {
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
     expect(disk.files.get(PATH)).toBe('outside');
     expect(doc.band()).toBe(true);
-    expect(doc.theirs()).toBe('outside');
+    expect(joined(doc.theirs() as string[])).toBe('outside');
   });
 
   // 잡는 결함: 앱을 다시 켤 때 지워진 파일의 탭이 '열 수 없음'으로 막혀, 고쳐서 다시 만들 수 없다.
@@ -203,7 +206,7 @@ describe('saving', () => {
     const { doc, disk, type } = await openDoc(null);
     expect(doc.status().kind).toBe('ready');
     expect(doc.deleted()).toBe(true);
-    expect(doc.text).toBe('');
+    expect(joined(doc.text)).toBe('');
     type('new');
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
     expect(disk.files.get(PATH)).toBe('new');
@@ -251,6 +254,28 @@ describe('outside changes', () => {
     expect(doc.band()).toBe(false);
   });
 
+  // 잡는 결함: 계속 자라는 큰 로그를 열어 두면 알림마다 전체 읽기가 줄에 쌓여, 파일이 멈춘 뒤에도 끝없이 읽고 메모리가 는다. 묶느라 마지막
+  // 변경을 놓치면 옛 내용이 남는다.
+  it('folds the changes that arrive during a read into one more read', async () => {
+    const { doc, disk, text } = await openDoc('0');
+    const read = disk.fs.read;
+    let reads = 0;
+    disk.fs.read = async (path, force) => {
+      reads++;
+      const r = await read(path, force);
+      await new Promise((done) => setTimeout(done, 1000));
+      return r;
+    };
+    for (let i = 1; i <= 9; i++) {
+      disk.files.set(PATH, String(i));
+      void doc.externalChange();
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reads).toBe(2);
+    expect(text()).toBe('9');
+  });
+
   // 잡는 결함: 저장하지 않은 수정이 있는 탭이 바깥 변경을 덮어쓰거나(자동 저장이 이어진다) 내 수정을 버린다.
   it('stops saving and raises the band when the tab has edits', async () => {
     const { doc, disk, type, text } = await openDoc('a');
@@ -258,7 +283,7 @@ describe('outside changes', () => {
     disk.files.set(PATH, 'outside');
     await doc.externalChange();
     expect(doc.band()).toBe(true);
-    expect(doc.theirs()).toBe('outside');
+    expect(joined(doc.theirs() as string[])).toBe('outside');
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS * 3);
     type('mine2');
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS * 3);
@@ -355,11 +380,20 @@ describe('line endings', () => {
     expect(doc.band()).toBe(false);
   });
 
-  it('keeps a mixed file in the line ending most of it uses', async () => {
+  // 잡는 결함: 내 수정이 있는 채 바깥에서 바뀐 섞인 파일을 '내 버전 유지'로 덮을 때, 디스크의 줄 번호를 내 글에 그대로 대어 다른 줄의 줄 끝이 바뀐다.
+  it('fits the mixed line endings of the disk to my text when it takes over the file', async () => {
     const { doc, disk, type } = await openDoc('a\r\nb\r\nc\n');
-    type('a\nb\nc\nd');
-    await doc.flush();
-    expect(disk.writes.map((w) => w.content)).toEqual(['a\r\nb\r\nc\r\nd']);
+    type('new\na\nb\nc\n');
+    disk.files.set(PATH, 'a\r\nb\r\nc\nd\r\n');
+    await doc.externalChange();
+    expect(doc.band()).toBe(true);
+    await doc.keepMine();
+    expect(disk.writes.at(-1)!.content).toBe('new\r\na\r\nb\r\nc\r\n');
+    disk.files.set(PATH, 'x\r\na\nb\r\nc\r\n');
+    type('0\nx\na\nb\nc\n');
+    await doc.externalChange();
+    await doc.keepMine();
+    expect(disk.writes.at(-1)!.content).toBe('0\r\nx\r\na\nb\r\nc\r\n');
   });
 
   // 잡는 결함: 줄 끝 표기만 바뀐 바깥 변경(내용은 같다)이 내 수정이 있는 탭에 충돌 띠를 띄워 저장이 멈춘다.
@@ -372,6 +406,16 @@ describe('line endings', () => {
     await doc.flush();
     // 새 줄 끝(CRLF)으로, 바깥 변경 뒤의 version을 기준으로 쓴다.
     expect(disk.writes.map((w) => [w.content, w.expected])).toEqual([['a\r\nB\r\n', 'v:a\r\nb\r\n']]);
+  });
+
+  // 잡는 결함: 줄 끝만 바뀐 바깥 변경을 따라갈 때, 섞인 줄 끝을 위에 줄을 더 넣은 내 글의 엉뚱한 줄에 댄다.
+  it('fits newly mixed line endings to my unsaved text', async () => {
+    const { doc, disk, type } = await openDoc('a\nb\nc\n');
+    type('new\na\nb\nc\n');
+    disk.files.set(PATH, 'a\r\nb\nc\r\n');
+    await doc.externalChange();
+    await doc.flush();
+    expect(disk.writes.at(-1)!.content).toBe('new\r\na\r\nb\nc\r\n');
   });
 
   // 잡는 결함: 원격 연결이 끊긴 사이의 저장이 실패한 채 남아, 다시 붙어도 더 칠 때까지 원격 파일에 반영되지 않는다.

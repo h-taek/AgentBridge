@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { existsSync } from 'fs';
+import { dirname } from 'path';
 import type { SettingsPatch } from '@ergane/ui/protocol';
 import type { CoreApi } from '../core/coreApi';
 
@@ -38,6 +39,11 @@ export function readLegacySettings(): SettingsPatch {
  * 파일이 없을 때만 받는다)을 막는다.
  */
 export async function openSettingsFile(file: string, exists: (p: string) => boolean = existsSync): Promise<void> {
+  // 저장 루트는 core 설치만 만든다. 없을 때 여기서 저장하면 폴더가 생겨 core가 AgentBridge 데이터를 옮기지 않는다(spec/03 12.3절).
+  if (!exists(dirname(file))) {
+    void vscode.window.showWarningMessage(vscode.l10n.t('Ergane: Settings open after Ergane core starts.'));
+    return;
+  }
   const uri = vscode.Uri.file(file);
   await vscode.commands.executeCommand('vscode.open', exists(file) ? uri : uri.with({ scheme: 'untitled' }));
 }

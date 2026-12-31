@@ -5,7 +5,7 @@ import { call } from '../invoke';
 import { t } from '../i18n';
 import { confirm, openMenu, toast, type ConfirmLine } from '../overlays';
 import { pickRemoteFolder } from '../overlays/remote';
-import { findTab, isPinnedTab, sessionIdOf, sessionTitle } from '../state/actions';
+import { allTabs, allViews, findTab, isPinnedTab, sessionIdOf, sessionTitle, tabsOf } from '../state/actions';
 import type { Tab } from '../state/model';
 import { closeTabs, closeWorkspace, errorText, flushSave, openWorkspace, state } from '../state/store';
 import { getTabKind } from '../tabs/registry';
@@ -114,6 +114,25 @@ export async function settleBeforeClose(
   return false;
 }
 
+/** 그 프로젝트의 탭 전부(새 창의 것까지). */
+export const projectTabs = (path: string): Tab[] =>
+  allViews(state)
+    .filter((v) => v.path === path)
+    .flatMap(tabsOf);
+
+/** 묻지 않고 저장을 마친다. 저장하지 못한 수정의 이름을 돌려준다(없으면 빈 목록). */
+export async function saveWithoutAsking(tabs: readonly Tab[]): Promise<string[]> {
+  for (let i = 0; ; i++) {
+    const lines = await collectDiscardLines(tabs);
+    const failed = lines.map((l) => (typeof l === 'string' ? l : 'label' in l ? l.label : ''));
+    if (failed.length > 0 || !changedSinceDiscard(tabs)) return failed;
+    // 저장하는 동안 계속 친다.
+    if (i === RECHECK_LIMIT) {
+      return tabs.filter((tab) => changedSinceDiscard([tab])).map((tab) => getTabKind(tab.kind)?.title(tab as never) ?? tab.title);
+    }
+  }
+}
+
 /** 앱 설정 '닫기 전 확인'은 닫을 때마다 읽는다(spec/02 2.2절). 못 읽으면 켠 것으로 본다. */
 async function confirmEnabled(): Promise<boolean> {
   try {
@@ -149,17 +168,38 @@ export async function requestCloseTabs(tabIds: readonly string[]): Promise<boole
   return true;
 }
 
-/** 워크스페이스 탭을 닫는다(그 안의 탭을 모두 닫는 것과 같아 quitItem을 모아 묻는다). */
+/** 프로젝트와 함께 닫힐 새 창의 탭을 보이고 묻는다. */
+async function confirmWindows(tabs: readonly Tab[]): Promise<boolean> {
+  const choice = await confirm({
+    probe: 'overlay.close-windows',
+    title: t('shell.close.windowsTitle'),
+    list: tabs.map((tab) => ({ label: getTabKind(tab.kind)?.title(tab as never) || tab.title })),
+    actions: [
+      { id: 'cancel', label: t('shell.common.cancel') },
+      { id: 'close', label: t('shell.common.close'), primary: true },
+    ],
+  });
+  return choice === 'close';
+}
+
+/** 워크스페이스 탭을 닫는다(그 안의 탭과 새 창을 모두 닫는 것과 같아 quitItem을 모아 묻는다). */
 export async function requestCloseWorkspaces(paths: readonly string[]): Promise<boolean> {
   const targets = state.workspaces.filter((w) => paths.includes(w.path));
   if (targets.length === 0) return false;
-  const tabs = targets.flatMap((w) => Object.values(w.groups).flatMap((g) => g.tabs));
+  const closing = new Set(targets.map((w) => w.path));
+  const tabs = allViews(state)
+    .filter((v) => closing.has(v.path))
+    .flatMap(tabsOf);
   const enabled = await confirmEnabled();
   const working = enabled ? await collectQuitLines(tabs) : [];
   const seen = new Set(working.map(lineKey));
   const pinned = enabled ? pinnedLines(tabs).filter((l) => !seen.has(lineKey(l))) : [];
   const discards = await collectDiscardLines(tabs);
-  if (!(await confirmClosing([...working, ...pinned], discards, working.length === 0 && pinned.length > 0))) return false;
+  const lines = [...working, ...pinned];
+  // 함께 닫힐 새 창은 메인 창에서 보이지 않을 수 있다. 다른 물을 것이 없고 설정이 꺼져 있어도 알린다.
+  const windows = state.windows.filter((w) => closing.has(w.path)).flatMap(tabsOf);
+  if (lines.length === 0 && discards.length === 0 && windows.length > 0 && !(await confirmWindows(windows))) return false;
+  if (!(await confirmClosing(lines, discards, working.length === 0 && pinned.length > 0))) return false;
   const ending = await askRemoteEnd(tabs, enabled);
   if (!ending) return false;
   // 뿌리가 풀리기(closeWorkspace) 전에 그 뒤 수정까지 저장을 마친다.
@@ -221,7 +261,7 @@ export async function revealInFinder(path: string): Promise<void> {
  * 모아 저장을 마치고, 저장하지 못한 것이 있으면 묻는다. 창 상태를 저장한 뒤 문서를 다시 읽는다.
  */
 export async function reloadWindow(reload: () => void = () => location.reload()): Promise<void> {
-  const tabs = state.workspaces.flatMap((w) => Object.values(w.groups).flatMap((g) => g.tabs));
+  const tabs = allTabs(state);
   const discards = await collectDiscardLines(tabs);
   if (!(await confirmClosing([], discards))) return;
   if (!(await settleBeforeClose(tabs, discards))) return;

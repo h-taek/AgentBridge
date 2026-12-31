@@ -36,8 +36,8 @@
   outline: 1px solid rgba(255, 255, 255, 0.55);
   outline-offset: -1px;
 }
-/* 글을 쓰는 자리(편집기 본문)는 초점 테두리를 그리지 않는다(VS Code). WebKit은 마우스로 눌러도 contenteditable에 그린다. */
-.shell .cm-content:focus-visible {
+/* 글을 쓰는 자리(편집기 본문)는 초점 테두리를 그리지 않는다(VS Code). WebKit은 마우스로 눌러도 글 칸에 그린다. */
+.shell .monaco-editor :focus-visible {
   outline: none;
 }
 .ib {
@@ -558,6 +558,25 @@
   border-radius: 0;
 }
 
+/* 떼어 낸 새 창(목업 18): 제목 줄 · 탭 줄 · 내용. 제목 줄은 배율과 상관없이 28pt라 신호등(네이티브 단추) 높이와 맞는다. */
+.shell.detached {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: calc(28px / var(--zoom)) minmax(0, 1fr);
+}
+.wtitle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 calc(78px / var(--zoom));
+  font-size: 12.5px;
+  color: var(--dim);
+}
+.wtitle span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .center {
   position: relative;
   min-width: 0;
@@ -778,6 +797,24 @@
   color: var(--ink);
   background: var(--hover);
 }
+/* 탭 묶음 잠금. 탭 줄 오른쪽 끝(빈 곳 ::after 뒤)에 늘 보인다(목업 10). */
+.tab-lock {
+  order: 1;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 30px;
+  color: var(--dim2);
+  background: rgba(0, 0, 0, 0.12);
+  cursor: pointer;
+}
+.tab-lock.on {
+  color: var(--ink);
+}
+.tab-lock:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
 .tabbar::after {
   content: '';
   flex: 1;
@@ -897,7 +934,7 @@
   position: relative;
   min-height: 0;
 }
-/* 탭 몸체 층: 탭 영역 위에서 각 몸체가 자기 그룹 자리(.views)를 따라간다(Stage.tsx). 몸체는 자리 사각형 안에만 그려
+/* 탭 몸체 층: 탭 영역 위에서 각 몸체가 자기 그룹 자리(.views)를 따라간다(Bodies.tsx). 몸체는 자리 사각형 안에만 그려
    카드 테두리·꼬리·분할선을 가리지 않는다. 탭 끌기의 놓기 표시도 이 층에 그린다. */
 .bodies {
   position: absolute;

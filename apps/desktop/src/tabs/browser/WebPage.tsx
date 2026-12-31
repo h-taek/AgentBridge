@@ -24,6 +24,7 @@ import { AgentCursor } from './agent/AgentCursor';
 import { Summary } from './agent/SummaryLine';
 import { markOpened, markGone } from './live';
 import { acceptPick, acceptRect, webCandidates } from './viewerModel';
+import { onWindow, useWindow, windowIdOf, type AppWindow } from '../../ui/windows';
 import { zoom as appZoom } from '../../ui/zoomLevel';
 import { loadSiteZoom, siteOf, stepSiteZoom, zoomOf } from './siteZoom';
 
@@ -39,13 +40,16 @@ function cornersOf(el: HTMLElement): { radius: number; tail: boolean } {
 }
 
 /** 자리를 화면 화소에 맞춘다. 어긋나면 구멍 가장자리가 반쯤 칠해져 가는 선으로 보인다. */
-function snap(r: DOMRect): api.Bounds {
-  const k = window.devicePixelRatio || 1;
+function snap(win: AppWindow, r: DOMRect): api.Bounds {
+  const k = win.devicePixelRatio || 1;
   const at = (v: number) => Math.round(v * k) / k;
   const x = at(r.left);
   const y = at(r.top);
   return { x, y, width: at(r.left + r.width) - x, height: at(r.top + r.height) - y };
 }
+
+/** 닫는 중인 웹뷰. 같은 탭이 다른 종류의 페이지로 바뀌면 다 닫힌 뒤에 새로 만든다. */
+const closings = new Map<string, Promise<void>>();
 
 const STATE_POLL_MS = 1000;
 /** 자주 나는 연결 오류(NSURLErrorDomain)는 앱 언어의 문구로 보인다. 나머지는 웹 엔진의 문구(시스템 언어)다. */
@@ -92,6 +96,8 @@ export function WebPage(props: {
   const id = untrack(() => props.tabId);
   const firstUrl = untrack(() => props.loadUrl ?? props.url);
   let stage!: HTMLDivElement;
+  /** 이 탭이 놓인 창. */
+  const win = useWindow();
 
   const [web, setWeb] = createSignal<api.WebState>({ url: firstUrl, title: '', canGoBack: false, canGoForward: false, loading: true, progress: 0 });
   const [opened, setOpened] = createSignal(false);
@@ -112,6 +118,13 @@ export function WebPage(props: {
   let reportedTitle = '';
   let notifiedUrl: string | null = null;
   let lastBounds: api.Bounds | null = null;
+  /** 페이지가 한 번이라도 그려졌다. 그 전에는 빈 웹뷰가 보이지 않게 구멍을 내지 않는다. */
+  let painted = false;
+  /** 백엔드가 웹뷰를 보이게 했다. */
+  let raised = false;
+  /** 웹뷰가 붙어 있는 창과, 거기로 옮기는 일. */
+  let attached: AppWindow | null = null;
+  let moving: Promise<void> = Promise.resolve();
 
   const candidates = createMemo(() => props.candidates?.() ?? webCandidates(state.sessions[props.workspacePath] ?? []));
   // 사이트별 배율(spec/02 6.3절). 웹뷰 배율은 이동해도 남으므로 사이트가 바뀌거나 값이 바뀔 때만 다시 건다.
@@ -132,7 +145,7 @@ export function WebPage(props: {
     onSent: (session) => grant(id, { sessionId: session.sessionId }),
   });
 
-  const measure = (): api.Bounds => snap(stage.getBoundingClientRect());
+  const measure = (): api.Bounds => snap(untrack(win), stage.getBoundingClientRect());
 
   const shown = () => props.visible && opened() && !dead() && !failed() && !loadFail();
 
@@ -163,13 +176,14 @@ export function WebPage(props: {
     if (starting || disposed) return;
     starting = true;
     try {
-      const [script] = await Promise.all([worldScript(), api.subscribe()]);
+      const [script] = await Promise.all([worldScript(), api.subscribe(), closings.get(id)]);
       if (disposed) return;
       const measured = measure();
       const bounds = measured.width > 0 && measured.height > 0 ? measured : (lastBounds ?? { x: 0, y: 0, width: 1280, height: 800 });
       lastBounds = bounds;
       corners = cornersOf(stage);
-      await api.open({ id, url: reportedUrl, bounds, visible: props.visible, radius: corners.radius, worldScript: script, pageScript: pageScript() });
+      attached = untrack(win);
+      await api.open({ id, window: windowIdOf(attached), url: reportedUrl, bounds, visible: props.visible, radius: corners.radius, worldScript: script, pageScript: pageScript() });
       if (disposed) {
         void api.close(id).catch(() => undefined);
         return;
@@ -226,6 +240,10 @@ export function WebPage(props: {
           } else props.onNavigationFinished?.(e.url);
           void refresh();
           break;
+        case 'painted':
+          painted = true;
+          if (raised && lastBounds) setHole(win(), id, { ...lastBounds, ...corners });
+          break;
         case 'navStart':
           setLoadFail(null);
           setWeb((w) => ({ ...w, loading: true, progress: 0 }));
@@ -253,6 +271,7 @@ export function WebPage(props: {
           break;
         case 'dead':
           markGone(id);
+          painted = false;
           setDead(true);
           picker.setAgent(false);
           break;
@@ -277,19 +296,20 @@ export function WebPage(props: {
     // 숨은 동안에는 루프를 멈춘다. 하는 일 없이 돌기만 해도 화면에 터미널이 있으면 창을 프레임마다 다시 합성한다(research 13 20절).
     let raf = 0;
     const tick = () => {
-      raf = requestAnimationFrame(tick);
+      raf = win().requestAnimationFrame(tick);
       const b = measure();
       if (!lastBounds || b.x !== lastBounds.x || b.y !== lastBounds.y || b.width !== lastBounds.width || b.height !== lastBounds.height) {
         lastBounds = b;
         corners = cornersOf(stage);
         void api.setBounds(id, b, seq).catch(() => undefined);
       }
-      setHole(id, { ...b, ...corners });
+      if (raised && painted) setHole(win(), id, { ...b, ...corners });
     };
     createEffect(() => {
       if (!shown()) return;
-      raf = requestAnimationFrame(tick);
-      onCleanup(() => cancelAnimationFrame(raf));
+      const w = win();
+      raf = w.requestAnimationFrame(tick);
+      onCleanup(() => w.cancelAnimationFrame(raf));
     });
     // 상태 읽기: 보이는 동안 1초마다, 불러오는 동안은 0.1초마다.
     // eslint-disable-next-line solid/reactivity -- 타이머 처리기라 신호는 그 순간 값을 읽는다(추적할 일이 아니다).
@@ -308,12 +328,11 @@ export function WebPage(props: {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && props.visible && props.focused) picker.escape();
     };
-    document.addEventListener('keydown', onKey);
+    onWindow('keydown', onKey);
     onCleanup(() => {
       off();
       clearTimeout(poll);
       schedulePoll = () => undefined;
-      document.removeEventListener('keydown', onKey);
     });
   });
 
@@ -321,10 +340,14 @@ export function WebPage(props: {
     disposed = true;
     // 자리 잡기를 기다리던 실행이 닫힌 뒤에 구멍을 내지 않게 한다. 닫힌 탭의 구멍은 지울 곳이 없어 화면에 계속 남는다.
     ++seq;
-    clearHole(id);
+    raised = false;
     markGone(id);
     resetRecords(id);
-    void api.close(id).catch(() => undefined);
+    const closed = clearHole(id)
+      .then(() => api.close(id))
+      .catch(() => undefined)
+      .finally(() => closings.get(id) === closed && closings.delete(id));
+    closings.set(id, closed);
   });
 
   // 보임·가림. 이 실행 뒤에 다른 실행이 시작되면(빠른 탭 전환) 이 실행의 남은 일은 그만둔다 — 이미 숨긴 웹뷰를 뒤늦게 다시 보이지
@@ -332,21 +355,35 @@ export function WebPage(props: {
   createEffect(() => {
     const visible = shown();
     const live = !visible && isLive(id);
+    const w = win();
     const mine = ++seq;
+    raised = false;
     if (!opened()) return;
+    // 탭이 다른 창으로 옮겨 갔다. 웹뷰를 따라 옮긴다(페이지는 그대로다).
+    if (w !== attached) {
+      attached = w;
+      const { radius } = cornersOf(stage);
+      moving = Promise.all([moving, clearHole(id)]).then(() => api.move(id, windowIdOf(w), radius)).catch(() => undefined);
+    }
+    const ready = moving;
     if (!visible) {
-      clearHole(id);
-      void api.setVisible(id, false, live, mine).catch(() => undefined);
+      void Promise.all([ready, clearHole(id)])
+        .then(() => (mine === seq ? api.setVisible(id, false, live, mine) : undefined))
+        .catch(() => undefined);
       return;
     }
     void (async () => {
+      await ready;
+      if (mine !== seq) return;
       const b = measure();
       lastBounds = b;
       corners = cornersOf(stage);
       await api.setBounds(id, b, mine).catch(() => undefined);
       if (mine !== seq) return;
       await api.setVisible(id, true, false, mine).catch(() => undefined);
-      if (mine === seq) setHole(id, { ...b, ...corners });
+      if (mine !== seq) return;
+      raised = true;
+      if (painted) setHole(w, id, { ...b, ...corners });
     })();
   });
 

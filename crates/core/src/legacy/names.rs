@@ -32,6 +32,13 @@ pub const CLI_SKILL_DIR: &str = "agentbridge-cli";
 /// 표지 줄이 없던 판이 있어 앞머리 `name:`으로도 알아본다.
 pub const UNMARKED_SKILL_DIRS: [&str; 2] =
     ["agentbridge-orchestration", "agentbridge-memory-cleanup"];
+/// 옛 이름의 스킬 폴더 전부.
+pub const SKILL_DIRS: [&str; 4] = [
+    FIRST_SKILL_DIR,
+    CLI_SKILL_DIR,
+    UNMARKED_SKILL_DIRS[0],
+    UNMARKED_SKILL_DIRS[1],
+];
 pub const SKILL_VERSION_PREFIX: &str = "<!-- @agentbridge-skill-version ";
 
 pub const BRANCH_PREFIX: &str = "agentbridge/";

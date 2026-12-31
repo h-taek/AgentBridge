@@ -5,8 +5,14 @@ vi.mock('./dialog', () => ({ dialogOf: () => f.dialog, answerDialog: f.answerDia
 vi.mock('../api', () => ({ state: vi.fn().mockResolvedValue({ canGoBack: true, canGoForward: true }), onEvents: f.onEvents, input: f.input, shot: f.shot, call: f.apiCall, readFiles: f.readFiles, gif: f.gif, navigate: f.navigate, history: f.history }));
 vi.mock('@tauri-apps/api/path', () => ({ homeDir: f.homeDir }));
 vi.mock('../../../core/client', () => ({ request: f.request }));
-vi.mock('../../../state/actions', () => ({ findTab: f.findTab, newId: () => 'new' }));
-vi.mock('../../../state/store', () => ({ state: { workspaces: f.workspaces, sessions: f.sessions }, closeTab: vi.fn(), findSessionTab: f.findSessionTab, setTabData: f.setTabData, openTab: vi.fn(), focusTab: vi.fn() }));
+vi.mock('../../../state/actions', () => ({
+  findTab: f.findTab,
+  newId: () => 'new',
+  findWorkspace: (s: { workspaces: Array<{ path: string }> }, path: string) => s.workspaces.find((w) => w.path === path),
+  allViews: (s: { workspaces: object[]; windows: object[] }) => [...s.workspaces, ...s.windows],
+  tabsOf: (v: { groups: Record<string, { tabs: object[] }> }) => Object.values(v.groups).flatMap((g) => g.tabs),
+}));
+vi.mock('../../../state/store', () => ({ state: { workspaces: f.workspaces, windows: [], sessions: f.sessions }, closeTab: vi.fn(), findSessionTab: f.findSessionTab, setTabData: f.setTabData, openTab: vi.fn(), focusTab: vi.fn() }));
 vi.mock('../../../panels/files/roots', () => ({ rootsOf: (path: string) => [path] }));
 vi.mock('../live', () => ({ isOpened: () => true, whenOpened: f.whenOpened, markReplacing: f.markReplacing }));
 vi.mock('../open', () => ({ openAgentTab: f.openAgentTab }));
@@ -244,7 +250,7 @@ describe('브라우저 명령', () => {
     f.workspaces.push({ path: '/ws', workspaceId: 'w' });
     const result = await run('open', '/ws/index.html');
     expect(result.exitCode).toBe(0);
-    expect(f.openAgentTab).toHaveBeenCalledWith('/ws', 'g', '');
+    expect(f.openAgentTab).toHaveBeenCalledWith('/ws', '', 's');
     expect(f.setTabData).toHaveBeenCalledWith('new-tab', { address: '/ws/index.html' });
   });
   it('워크스페이스 HTML 탭도 웹뷰를 기다려 조작하고 기록으로 이동한다', async () => {

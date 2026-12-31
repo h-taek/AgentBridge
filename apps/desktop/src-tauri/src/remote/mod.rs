@@ -10,7 +10,6 @@ pub mod config;
 pub mod copy;
 pub mod host;
 pub mod identity;
-pub mod media;
 pub mod server;
 pub mod ssh;
 pub mod wire;
@@ -313,7 +312,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     connect_saved(app, me, data_root, &home)
 }
 
-/// 다른 기기의 앱이 들어오는 문을 연다.
+/// 다른 기기의 앱이 들어오는 문을 연다. 첫 실행이면 저장 루트가 생긴 뒤에 연다.
 fn open_door<R: Runtime>(
     app: &AppHandle<R>,
     me: &wire::Hello,
@@ -325,6 +324,7 @@ fn open_door<R: Runtime>(
     app.manage(hub.clone());
     let (root, home) = (root.to_path_buf(), home.to_path_buf());
     tauri::async_runtime::spawn(async move {
+        crate::core_link::root_made(&root).await;
         if let Err(e) = hub.open(&root, &home).await {
             tracing::warn!("desktop.sock을 열지 못했다: {e}");
         }

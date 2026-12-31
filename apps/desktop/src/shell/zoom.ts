@@ -1,8 +1,10 @@
-// 화면 배율(⌘= · ⌘− · ⌘0). 웹 브라우저처럼 메인 웹뷰 전체를 키우고 줄이며, 마지막 배율을 앱 설정에 두어 다음에 열 때도 그대로 쓴다.
+// 화면 배율(⌘= · ⌘− · ⌘0). 웹 브라우저처럼 앱 화면 전체(새 창 포함)를 키우고 줄이며, 마지막 배율을 앱 설정에 두어 다음에 열 때도 그대로 쓴다.
 // 브라우저 탭은 메인 웹뷰 위에 따로 뜬 웹뷰라, 그 자리(CSS 픽셀)를 창 좌표로 보낼 때 이 배율을 곱한다(tabs/browser/api.ts).
+import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { readAppSettings } from '../app_store/api';
 import { updateApp } from '../screens/settings/data';
+import { state } from '../state/store';
 import { setZoomLevel, zoom } from '../ui/zoomLevel';
 
 /** Chrome의 배율 단계 중 앱 화면에 쓸 만한 범위. */
@@ -22,9 +24,14 @@ export function clampZoom(value: unknown): number {
   return Math.max(ZOOM_STEPS[0], Math.min(ZOOM_STEPS[ZOOM_STEPS.length - 1], value));
 }
 
+/** 그 웹뷰에 지금 배율을 건다. 새 창을 열 때도 쓴다. */
+export const applyZoomTo = (label: string): Promise<void> =>
+  invoke<void>('plugin:webview|set_webview_zoom', { label, value: zoom() }).catch(() => undefined);
+
 async function apply(z: number): Promise<void> {
   await getCurrentWebview().setZoom(z);
   setZoomLevel(z);
+  await Promise.all(state.windows.map((w) => applyZoomTo(`win-${w.id}`)));
   // 네이티브 신호등 옆 자리처럼 배율과 상관없이 고정된 것에 맞출 때 CSS가 나눠 쓴다(theme.css --tl-*).
   document.documentElement.style.setProperty('--zoom', String(z));
 }

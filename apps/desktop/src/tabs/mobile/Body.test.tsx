@@ -35,7 +35,7 @@ vi.mock('./render', () => ({
 vi.mock('../../state/store', () => ({
   errorText: (e: unknown) => (e instanceof Error ? e.message : String(e)),
   setTabData: m.setTabData,
-  state: { workspaces: [] },
+  state: { workspaces: [], windows: [] },
 }));
 vi.mock('../../overlays', () => ({ openMenu: m.openMenu, toast: m.toast }));
 

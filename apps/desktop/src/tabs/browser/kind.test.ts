@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const m = vi.hoisted(() => ({
   openTab: vi.fn(),
   focusTab: vi.fn(),
-  state: { workspaces: [] as unknown[], focusPath: null as string | null },
+  state: { workspaces: [] as unknown[], windows: [] as unknown[], focusPath: null as string | null },
 }));
 vi.mock('../../state/store', () => ({ openTab: m.openTab, focusTab: m.focusTab, state: m.state }));
 vi.mock('../../core/client', () => ({ request: vi.fn(), on: () => () => undefined, onReady: () => () => undefined }));
@@ -45,6 +45,6 @@ describe('openFileInBrowser', () => {
     expect(m.openTab).not.toHaveBeenCalled();
 
     openFileInBrowser('/repo', '/repo/b.html');
-    expect(m.openTab).toHaveBeenCalledWith('/repo', expect.objectContaining({ kind: 'browser', data: { address: '/repo/b.html' } }));
+    expect(m.openTab).toHaveBeenCalledWith('/repo', expect.objectContaining({ kind: 'browser', data: { address: '/repo/b.html' } }), { groupId: undefined });
   });
 });

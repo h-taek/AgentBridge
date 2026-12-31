@@ -46,6 +46,8 @@ export interface CoreApi {
   on<M extends EventMethod>(method: M, handler: (params: EventParams<M>) => void): Disposable;
 
   host: { focus: Call<'host.focus'> };
+  /** `workspace.release`에 답한다. */
+  released: Call<'workspace.released'>;
   whatsNew: { take: Call<'whatsNew.take'> };
   session: {
     create(params: SessionCreateParams, opts?: SnapshotOptions<SessionCreateResult>): Promise<SessionCreateResult>;
@@ -113,6 +115,7 @@ export function createCoreApi(client: CoreClient): CoreApi {
     },
 
     host: { focus: call('host.focus') },
+    released: call('workspace.released'),
     whatsNew: { take: call('whatsNew.take') },
     session: {
       create: (params, opts) =>

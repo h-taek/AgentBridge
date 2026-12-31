@@ -315,6 +315,8 @@ fn closing_then_down(core: &FakeCore, method: &str, reason: &'static str) {
 struct Machine {
     sock: PathBuf,
     installed: String,
+    /// 설치본으로 띄운 core의 메시지 규약 세대(`CoreState::protocol`).
+    protocol: Option<u64>,
     installs: u32,
     spawns: u32,
     cores_started: u32,
@@ -332,6 +334,7 @@ impl M {
         M(Arc::new(Mutex::new(Machine {
             sock: sock.into(),
             installed: installed.into(),
+            protocol: None,
             installs: 0,
             spawns: 0,
             cores_started: 0,
@@ -451,8 +454,11 @@ impl LinkHost for TestHost {
         if self.m.core_up() {
             return exited_now(); // 잠금을 못 잡아 바로 끝남
         }
-        let installed = self.m.lock().installed.clone();
-        self.m.start_core(&installed);
+        let (installed, protocol) = {
+            let m = self.m.lock();
+            (m.installed.clone(), m.protocol)
+        };
+        self.m.start_core(&installed).lock().protocol = protocol;
         let (tx, exited) = oneshot::channel();
         self.m.lock().live.push(tx);
         ServeHandle {
@@ -469,6 +475,8 @@ const TIMING: Timing = Timing {
     core_running_retry: Duration::from_millis(50),
     request_timeout: Duration::from_millis(3000),
     slow_request_timeout: Duration::from_secs(120),
+    leave_limit: Duration::from_secs(30),
+    handover_limit: Duration::from_millis(200),
 };
 
 fn timing(f: impl FnOnce(&mut Timing)) -> Timing {
@@ -548,7 +556,10 @@ fn client(m: &M, version: &str, opts: Opts) -> Client {
         generation: AtomicU64::new(0),
     };
     c.generation.store(c.link.generation(), Ordering::SeqCst);
-    drop(c.link.set_workspaces(c.generation(), opts.workspaces));
+    drop(
+        c.link
+            .set_workspaces(c.generation(), opts.workspaces, vec![]),
+    );
     c
 }
 
@@ -584,6 +595,7 @@ impl Client {
         self.link.set_workspaces(
             self.generation(),
             paths.iter().map(|p| p.to_string()).collect(),
+            vec![],
         )
     }
 
@@ -825,7 +837,65 @@ async fn an_older_app_does_not_take_down_a_newer_core_of_another_generation_and_
         assert_eq!(update["coreVersion"], json!(theirs), "{mine}");
         assert!(!core.received().contains(&"core.replace".into()));
         assert_eq!(kind(c.request("core.ping", json!({})).await), "unavailable");
+
+        // 안내한 뒤에도 지켜보다가, 그 core가 내려가면 앱을 다시 켜지 않고 붙는다(spec/03 2.2절). 그사이 연 폴더도 보낸다.
+        assert!(c.link_set_workspaces(&["/w/late"]).await.is_err());
+        core.shutdown();
+        wait_for(|| c.ready(), "ready").await;
+        wait_for(
+            || {
+                c.msgs()
+                    .iter()
+                    .any(|m| m["type"] == "workspaces" && m.to_string().contains("/w/late"))
+            },
+            "목록 전달",
+        )
+        .await;
     }
+}
+
+// 잡는 결함: 앱을 껐다가 바로 켜 아직 내려가지 않은 옛 core를 만나면, 끝나는 중인 세션을 두고 교체를 묻거나
+// 업데이트 안내를 띄운다(spec/03 2.2절).
+#[tokio::test]
+async fn an_old_core_on_its_way_out_is_neither_asked_about_nor_announced() {
+    // 새 앱: 앞 앱의 세션이 끝나면 묻지 않고 바꾼다.
+    let (_d, sock) = setup();
+    let m = M::new(&sock, OLD);
+    let old = m.old_core(1);
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| old.count("hello") >= 1, "옛 core를 만남").await;
+    old.lock().running = 0;
+    wait_for(|| c.ready(), "ready").await;
+    assert!(c.confirm().is_empty());
+    assert_eq!(m.core().version, NEW);
+
+    // 옛 앱: 세대가 다른 새 core가 곧 내려가면 안내하지 않고 붙는다.
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    core.lock().protocol = Some(2);
+    let c = client(&m, OLD, Opts::default());
+    c.start();
+    wait_for(|| core.count("hello") >= 1, "새 core를 만남").await;
+    core.shutdown();
+    wait_for(|| c.ready(), "ready").await;
+    assert_eq!(c.count_state("update-needed"), 0);
+}
+
+// 잡는 결함: 설치본의 세대가 달라 붙을 수 없는데, 그 core가 내려갈 때마다 다시 띄우기를 끝없이 되풀이한다.
+#[tokio::test]
+async fn an_installed_core_this_app_cannot_join_is_started_only_once() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    m.lock().protocol = Some(2);
+    let c = client(&m, OLD, Opts::default());
+    c.start();
+    wait_for(|| c.count_state("update-needed") == 1, "업데이트 안내").await;
+    m.core().shutdown(); // 붙은 화면이 없어 띄운 core가 내려간다
+    m.lock().live.clear(); // 그 프로세스도 끝난다
+    sleep(500).await;
+    assert_eq!(c.spawn(), 1);
 }
 
 // 잡는 결함: 같은 세대의 더 새 core를 옛 화면이 쓰지 못하거나 내린다(spec/03 2.2절), 제품 버전을 hello에 싣지 않는다.
@@ -1666,6 +1736,33 @@ async fn an_answer_to_another_question_is_ignored() {
     wait_for(|| c.ready(), "교체 뒤 ready").await;
 }
 
+// 잡는 결함: 다시 붙어 목록을 또 보낼 때 앞서 답으로 받은 id를 싣지 않아, 그사이 지운 프로젝트를 core가 다시 만든다.
+#[tokio::test]
+async fn a_resent_workspace_list_carries_the_ids_already_answered() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let first = m.start_core(NEW);
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    c.link_set_workspaces(&["/a"]).await.unwrap();
+
+    first.shutdown();
+    let second = m.start_core(NEW);
+    let sent: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let s = Arc::clone(&sent);
+    second.handle_with("host.workspaces.set", move |p, tx, id| {
+        s.lock().unwrap().push(p.clone());
+        send(tx, &[ok(id, workspaces_result(p))]);
+        None
+    });
+    wait_for(|| c.ready_epochs().len() == 2, "다시 붙음").await;
+    assert_eq!(
+        *sent.lock().unwrap(),
+        [json!({ "workspaces": ["/a"], "known": ["ws-1"] })]
+    );
+}
+
 // 잡는 결함: 목록을 바꿀 때마다 그대로 보내 core가 낡은 목록을 늦게 받거나, 건너뛴 목록의 명령이 끝나지 않는다.
 #[tokio::test]
 async fn workspace_lists_sent_while_one_is_in_flight_collapse_to_the_last() {
@@ -1683,9 +1780,15 @@ async fn workspace_lists_sent_while_one_is_in_flight_collapse_to_the_last() {
     let c = client(&m, NEW, Opts::default());
     c.start();
     wait_for(|| c.ready(), "ready").await;
-    let a = c.link.set_workspaces(c.generation(), vec!["/a".into()]);
-    let b = c.link.set_workspaces(c.generation(), vec!["/b".into()]);
-    let last = c.link.set_workspaces(c.generation(), vec!["/c".into()]);
+    let a = c
+        .link
+        .set_workspaces(c.generation(), vec!["/a".into()], vec![]);
+    let b = c
+        .link
+        .set_workspaces(c.generation(), vec!["/b".into()], vec![]);
+    let last = c
+        .link
+        .set_workspaces(c.generation(), vec!["/c".into()], vec![]);
     let (a, b, last) = tokio::join!(a, b, last);
     assert_eq!(
         *lists.lock().unwrap(),
@@ -1984,12 +2087,15 @@ async fn a_slow_workspace_update_is_followed_only_after_it_completes() {
     assert_eq!(
         kind_of(
             c.link
-                .set_workspaces(c.generation(), vec!["/a".into()])
+                .set_workspaces(c.generation(), vec!["/a".into()], vec![])
                 .await
         ),
         "timeout"
     );
-    drop(c.link.set_workspaces(c.generation(), vec!["/b".into()]));
+    drop(
+        c.link
+            .set_workspaces(c.generation(), vec!["/b".into()], vec![]),
+    );
     sleep(100).await;
     assert_eq!(
         lists.lock().unwrap().len(),
@@ -2104,6 +2210,63 @@ async fn a_reloaded_document_reconnects_so_the_old_page_sessions_are_left() {
         c.msgs().iter().all(|m| m["reqId"] != json!(late)),
         "앞 문서의 요청 답은 새 채널에 가지 않는다"
     );
+}
+
+/// 세션 `s1`·`s2`에 붙은 문서를 다시 불러와 새 연결이 선 상태. 가짜 core의 `hosts`는 아직 떠나지 않은 화면이다.
+async fn reloaded_with_two_sessions(
+    leave_limit: Duration,
+) -> (tempfile::TempDir, FakeCore, Client) {
+    let (d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    core.handle_with("session.open", |_, _, _| {
+        Some(json!({ "snapshot": { "seq": 0, "dataBase64": "" }, "cols": 80, "rows": 24, "running": true }))
+    });
+    let c = client(
+        &m,
+        NEW,
+        Opts {
+            timing: timing(|t| t.leave_limit = leave_limit),
+            ..Opts::default()
+        },
+    );
+    c.start();
+    wait_for(|| c.ready(), "ready").await;
+    for s in ["s1", "s2"] {
+        c.request("session.open", json!({ "sessionId": s }))
+            .await
+            .unwrap();
+    }
+    c.reload();
+    wait_for(|| c.ready_epochs().contains(&2), "새 연결").await;
+    (d, core, c)
+}
+
+// 잡는 결함: 창을 다시 불러오면 새 문서가 세션을 다시 열기 전에 앞 연결이 떠나, core가 마지막 화면이 떠난 것으로 보고 도는 하니스와 셸을
+// 끝낸다. 모두 다시 연 뒤에는 앞 연결이 남아 떠난 화면이 세션을 계속 붙들지 않는다.
+#[tokio::test]
+async fn the_old_connection_leaves_only_after_the_new_document_reopened_its_sessions() {
+    let (_d, core, c) = reloaded_with_two_sessions(Duration::from_secs(30)).await;
+    c.request("session.open", json!({ "sessionId": "s1" }))
+        .await
+        .unwrap();
+    sleep(50).await;
+    assert_eq!(core.lock().hosts.len(), 2, "s2를 아직 다시 열지 않았다");
+    c.request("session.open", json!({ "sessionId": "s2" }))
+        .await
+        .unwrap();
+    wait_for(|| core.lock().hosts.len() == 1, "앞 연결이 떠남").await;
+}
+
+// 잡는 결함: 새 문서가 되살리지 않은 세션(닫힌 탭)을 앞 연결이 끝없이 붙들어 하니스와 셸이 화면 없이 계속 돈다.
+#[tokio::test]
+async fn the_old_connection_leaves_at_the_limit_when_a_session_is_not_reopened() {
+    let (_d, core, c) = reloaded_with_two_sessions(Duration::from_millis(300)).await;
+    c.request("session.open", json!({ "sessionId": "s1" }))
+        .await
+        .unwrap();
+    assert_eq!(core.lock().hosts.len(), 2);
+    wait_for(|| core.lock().hosts.len() == 1, "한도 뒤 앞 연결이 떠남").await;
 }
 
 // 잡는 결함: 다시 연(이어 연) 세션에서 앞 붙기의 큰 seq로 온 늦은 ack가 새 PTY의 출력을 그린 것으로 쳐, 화면이 못 그린 출력이
@@ -2414,7 +2577,11 @@ async fn commands_from_the_document_before_a_reload_are_dropped() {
     assert_eq!(stale.data, Some(json!({ "reason": "generation" })));
     assert!(c.link.subscribe(old, Arc::clone(&c.sink)).is_err());
     assert_eq!(
-        kind_of(c.link.set_workspaces(old, vec!["/old".into()]).await),
+        kind_of(
+            c.link
+                .set_workspaces(old, vec!["/old".into()], vec![])
+                .await
+        ),
         "unavailable"
     );
     c.start();

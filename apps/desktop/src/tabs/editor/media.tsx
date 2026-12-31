@@ -1,5 +1,5 @@
 // 편집기 탭의 미디어 보기(spec/02 6.3절): 그림 · 영상 · 소리 · PDF는 웹 엔진이 그대로 보인다(고치지 않는다). VS Code가 확장 없이
-// 기본으로 보이는 형식과 같다(research/15). 내용은 Tauri asset 프로토콜로 읽는다 — 웹 엔진이 디스크에서 바로 받고, 영상 · 소리는
+// 기본으로 보이는 형식과 같다(research/15). 내용은 미디어 프로토콜(src-tauri/src/media.rs)로 읽는다 — 영상 · 소리는
 // 범위 요청으로 필요한 부분만 받는다(spec/03 14절 '파일 내용이 가는 길'). 파일이 바뀌면(감시) 새 주소로 다시 받는다(mediaSrc).
 // - 그림 확대 · 축소는 VS Code 그림 미리보기(media-preview imagePreview.js)를 그대로 옮겼다: 처음엔 맞춤, 클릭 확대 · Option+클릭 축소
 //   (단계 zoomLevels), 핀치 · Option+스크롤은 한 번에 7.5%, 10%~2000%, 300% 이상은 픽셀 그대로, 확대 · 축소 때 화면 중심 유지.
@@ -8,6 +8,7 @@
 //   요소 아래에 캔버스를 깔고 프레임마다 그려 비쳐 보이게 한다. 재생 컨트롤은 영상 요소의 것을 그대로 쓴다.
 import { mediaSrc } from '../../core/mediaSrc';
 import { createEffect, createMemo, createSignal, Match, onCleanup, onMount, Show, Switch, untrack } from 'solid-js';
+import { onResize, onWindow, useWindow } from '../../ui/windows';
 import { t } from '../../i18n';
 import { openMenu } from '../../overlays';
 import { fsRead, onFsChanges } from '../../panels/files/api';
@@ -187,14 +188,8 @@ function ImageView(props: { path: string; src: string; zoom: ZoomControl; focuse
     altPressed = e.altKey;
     setZoomOutCursor(altPressed);
   };
-  onMount(() => {
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('keyup', onKey);
-  });
-  onCleanup(() => {
-    window.removeEventListener('keydown', onKey);
-    window.removeEventListener('keyup', onKey);
-  });
+  onWindow('keydown', onKey);
+  onWindow('keyup', onKey);
   // 탭이 초점을 잃으면 눌림 상태를 잊는다(VS Code setActive(false)).
   createEffect(() => {
     if (!props.focused) {
@@ -253,6 +248,7 @@ function ImageView(props: { path: string; src: string; zoom: ZoomControl; focuse
 function VideoView(props: { src: string; webm: boolean }) {
   let video!: HTMLVideoElement;
   let canvas: HTMLCanvasElement | undefined;
+  const win = useWindow();
   onMount(() => {
     if (!props.webm || !canvas) return;
     const c = canvas;
@@ -260,7 +256,7 @@ function VideoView(props: { src: string; webm: boolean }) {
     const draw = () => {
       if (!g || !video.videoWidth) return;
       const r = video.getBoundingClientRect();
-      const ratio = window.devicePixelRatio || 1;
+      const ratio = win().devicePixelRatio || 1;
       const w = Math.round(r.width * ratio);
       const h = Math.round(r.height * ratio);
       if (c.width !== w || c.height !== h) Object.assign(c, { width: w, height: h });
@@ -275,12 +271,8 @@ function VideoView(props: { src: string; webm: boolean }) {
     };
     video.requestVideoFrameCallback(loop);
     for (const ev of ['loadeddata', 'seeked', 'pause']) video.addEventListener(ev, draw);
-    const ro = new ResizeObserver(draw);
-    ro.observe(video);
-    onCleanup(() => {
-      stop = true;
-      ro.disconnect();
-    });
+    onResize(() => video, draw);
+    onCleanup(() => (stop = true));
   });
   return (
     <div class="media-video">
@@ -299,9 +291,11 @@ export function MediaView(props: { path: string; kind: MediaKind; zoom?: ZoomCon
     if (c.changes.some((x) => affects(x.path, props.path))) setRound((n) => n + 1);
   });
   onCleanup(off);
+  // 탭이 옮겨지면 같은 경로가 다시 온다. 주소를 새로 만들면 처음부터 다시 불러온다.
+  const path = createMemo(() => props.path);
   const src = createMemo(() => {
     round();
-    return mediaSrc(props.path);
+    return mediaSrc(path());
   });
   const zoom = untrack(() => props.zoom) ?? createZoomControl();
   return (

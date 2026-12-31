@@ -184,6 +184,10 @@ impl Jobs {
     }
 
     fn start(self: &Arc<Self>, core: &Core, ws: &str) {
+        // 지우는 중인 워크스페이스는 색인하지 않는다 — 색인 쓰기가 지운 폴더를 다시 만든다.
+        if core.workspace_deleting(ws) {
+            return;
+        }
         if let Some(t) = super::workspace_target(core, ws) {
             drop(self.request(core, t, false));
         }

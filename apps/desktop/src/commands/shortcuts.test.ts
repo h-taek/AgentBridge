@@ -1,4 +1,4 @@
-// spec/02 6.8절 단축키 표(열다섯)가 명령 등록부에 있고, 키 입력 하나가 그 명령 하나에만 묶이는지 본다.
+// spec/02 6.8절 단축키 표(열여섯)가 명령 등록부에 있고, 키 입력 하나가 그 명령 하나에만 묶이는지 본다.
 import { describe, expect, it } from 'vitest';
 import './all';
 import { allCommands, matches } from './registry';
@@ -21,6 +21,7 @@ const SPEC: { binding: string; code: string; key: string; mods: Mods; id: string
   { binding: 'Cmd+-', code: 'Minus', key: '-', mods: { cmd: true }, id: 'shell.zoomOut' },
   { binding: 'Cmd+0', code: 'Digit0', key: '0', mods: { cmd: true }, id: 'shell.zoomReset' },
   { binding: 'Shift+Cmd+P', code: 'KeyP', key: 'P', mods: { cmd: true, shift: true }, id: 'search.commands' },
+  { binding: 'Shift+Cmd+G', code: 'KeyG', key: 'G', mods: { cmd: true, shift: true }, id: 'search.path' },
   { binding: 'Ctrl+Tab', code: 'Tab', key: 'Tab', mods: { ctrl: true }, id: 'shell.nextWorkspace' },
   { binding: 'Shift+Ctrl+Tab', code: 'Tab', key: 'Tab', mods: { ctrl: true, shift: true }, id: 'shell.prevWorkspace' },
 ];
@@ -36,7 +37,7 @@ const event = (row: (typeof SPEC)[number]) => ({
 
 describe('단축키 등록부', () => {
   // 잡는 결함: 표의 단축키가 빠지거나 글자가 틀리거나(설정 단축키 목록에서도 빠진다), 표에 없는 단축키가 몰래 붙는다.
-  it('registers exactly the fifteen spec shortcuts', () => {
+  it('registers exactly the sixteen spec shortcuts', () => {
     const bound = allCommands()
       .map((c) => c.keybinding)
       .filter((b): b is string => !!b)
