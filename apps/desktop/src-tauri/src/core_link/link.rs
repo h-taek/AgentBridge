@@ -67,6 +67,9 @@ pub struct Timing {
     pub slow_request_timeout: Duration,
     /// 다시 불러온 문서가 앞 문서의 세션을 다시 열 때까지 앞 연결을 두는 한도.
     pub leave_limit: Duration,
+    /// 버전이 다른 core가 스스로 내려가기를 기다리는 한도. 지나면 업데이트를 안내하거나 교체를 묻는다.
+    /// core의 유예(5초, spec/03 2.1절)보다 길어야 한다.
+    pub handover_limit: Duration,
 }
 
 impl Default for Timing {
@@ -79,6 +82,7 @@ impl Default for Timing {
             request_timeout: Duration::from_secs(30),
             slow_request_timeout: Duration::from_secs(120),
             leave_limit: Duration::from_secs(30),
+            handover_limit: Duration::from_secs(7),
         }
     }
 }
@@ -282,6 +286,8 @@ struct State {
     loop_running: bool,
     /// 다른 화면이 교체 중이라 띄우지 않고 다시 붙어 보기만 하는 한도.
     passive_until: Option<Instant>,
+    /// 버전이 다른 core를 처음 만난 때부터 `handover_limit` 뒤. 그 core가 없어지거나 붙으면 지운다.
+    handover_until: Option<Instant>,
     /// 이 화면이 띄운 serve(기동 한도를 넘겨도 살아 있으면 다시 띄우지 않는다).
     serve: Option<u64>,
     serve_count: u64,
@@ -497,6 +503,7 @@ impl Link {
                 epoch: 0,
                 loop_running: false,
                 passive_until: None,
+                handover_until: None,
                 serve: None,
                 serve_count: 0,
                 serve_exited_at: None,
@@ -686,18 +693,20 @@ impl Link {
                 Phase::Disposed => {
                     let _ = tx.send(Err(disconnected()));
                 }
-                Phase::UpdateNeeded => {
-                    let _ = tx.send(Err(unavailable("화면을 업데이트해야 core에 붙는다")));
-                }
                 phase => {
                     let ws = &mut st.workspaces;
                     ws.latest = paths;
                     ws.known = known;
                     ws.generation += 1;
-                    ws.waiter_count += 1;
-                    id = ws.waiter_count;
-                    let generation = ws.generation;
-                    ws.waiters.push(WorkspacesWaiter { id, generation, tx });
+                    // 지금은 보낼 수 없다. 목록은 두었다가 core가 바뀌어 붙으면 보낸다.
+                    if phase == Phase::UpdateNeeded {
+                        let _ = tx.send(Err(unavailable("화면을 업데이트해야 core에 붙는다")));
+                    } else {
+                        ws.waiter_count += 1;
+                        id = ws.waiter_count;
+                        let generation = ws.generation;
+                        ws.waiters.push(WorkspacesWaiter { id, generation, tx });
+                    }
                     if phase == Phase::Failed {
                         self.kick(&mut st);
                     }
@@ -1636,6 +1645,9 @@ impl Link {
             if self.is_disposed() {
                 return;
             }
+            if stream.is_none() {
+                self.lock().handover_until = None;
+            }
             if stream.is_none() && self.host.remote().is_some() {
                 self.sleep(self.timing.retry).await;
                 continue;
@@ -1856,6 +1868,7 @@ impl Link {
             return Outcome::Retry;
         }
         st.passive_until = None;
+        st.handover_until = None;
         st.core_version = hello
             .get("coreVersion")
             .and_then(Value::as_str)
@@ -1888,17 +1901,39 @@ impl Link {
             .and_then(Value::as_str)
             .map(str::to_owned);
         let mine = self.lock().version.clone().unwrap_or_default();
-        if let Some(cv) = &core_version
-            && compare_versions(&mine, cv).is_lt()
-        {
-            self.close(serial);
-            let mut st = self.lock();
-            self.need_update(&mut st, core_version);
-            return Outcome::Stop;
-        }
+        let older = core_version
+            .as_ref()
+            .is_some_and(|cv| compare_versions(&mine, cv).is_lt());
         let mut running = field("runningSessions")
             .and_then(Value::as_u64)
             .unwrap_or(0);
+        // 앱을 껐다가 바로 켜면 앞 앱이 쓰던 core가 아직 내려가지 않았을 수 있다(2.1절의 유예, 앞 세션 끝내기).
+        // 사용자를 부를 일이면 그 core가 스스로 내려갈 시간을 먼저 준다. 이 화면이 띄운 core라면 다시 띄워도 같으므로 바로 간다.
+        let (own, waiting) = {
+            let mut st = self.lock();
+            let until = *st
+                .handover_until
+                .get_or_insert_with(|| Instant::now() + self.timing.handover_limit);
+            let own = st.serve.is_some();
+            (own, !own && Instant::now() < until)
+        };
+        if waiting && (older || running > 0) {
+            self.close(serial);
+            return Outcome::Retry;
+        }
+        if older {
+            {
+                let mut st = self.lock();
+                self.need_update(&mut st, core_version);
+            }
+            if own {
+                self.close(serial);
+                return Outcome::Stop;
+            }
+            // 다른 화면이 붙들고 있다. 그 core가 내려가면 이 연결이 닫히고 처음부터 다시 붙는다(spec/03 2.2절).
+            self.wait_closed(serial).await;
+            return Outcome::Retry;
+        }
         loop {
             if running > 0 {
                 let rx = {

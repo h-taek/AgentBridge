@@ -66,6 +66,11 @@ export interface Timing {
   requestTimeoutMs: number;
   /** 하니스를 띄우거나 실행하는 요청(SLOW_METHODS)의 시한. */
   slowRequestTimeoutMs: number;
+  /**
+   * 버전이 다른 core가 스스로 내려가기를 기다리는 한도. 지나면 업데이트를 안내하거나 교체를 묻는다.
+   * core의 유예(5초, spec/03 2.1절)보다 길어야 한다.
+   */
+  handoverLimitMs: number;
 }
 
 const DEFAULT_TIMING: Timing = {
@@ -75,6 +80,7 @@ const DEFAULT_TIMING: Timing = {
   coreRunningRetryMs: 1_000,
   requestTimeoutMs: 30_000,
   slowRequestTimeoutMs: 120_000,
+  handoverLimitMs: 7_000,
 };
 
 export interface CoreClientOptions {
@@ -344,6 +350,8 @@ export class CoreClient {
   private everConnected = false;
   /** 다른 화면이 교체 중이라 띄우지 않고 다시 붙어 보기만 하는 한도(시각, ms). */
   private passiveUntil: number | null = null;
+  /** 버전이 다른 core를 처음 만난 때부터 `handoverLimitMs` 뒤(시각, ms). 그 core가 없어지거나 붙으면 지운다. */
+  private handoverUntil: number | null = null;
   /** 이 화면이 띄운 serve(기동 한도를 넘겨도 살아 있으면 다시 띄우지 않는다). */
   private serve: ServeHandle | null = null;
   private serveExitedAt: number | null = null;
@@ -598,6 +606,7 @@ export class CoreClient {
       let step: Step | null = await this.open();
       if (this.disposed) return;
       if (!step) {
+        this.handoverUntil = null;
         // 다른 화면이 core를 바꾸는 중: 새 core는 그 화면이 띄우므로 설치도 띄우기도 하지 않고 다시 붙어 보기만 한다
         // (spec/03 2.2절 3단계). 한도 안에 못 붙으면 2.1절대로 띄운다.
         if (this.passiveUntil !== null && Date.now() < this.passiveUntil) {
@@ -735,6 +744,7 @@ export class CoreClient {
     }
     this.workspaceResults = workspaces;
     this.passiveUntil = null;
+    this.handoverUntil = null;
     this.setState('ready');
     const info: ConnectedInfo = {
       hostId: hello.hostId ?? '',
@@ -759,12 +769,26 @@ export class CoreClient {
   // 버전이 다른 core(spec/03 2.2절). 이 연결에서는 core.replace만 받는다.
   private async replace(conn: Connection, data: ErrorData | undefined): Promise<'retry' | 'stop'> {
     const coreVersion = data?.coreVersion ?? null;
-    if (coreVersion !== null && compareVersions(this.version!, coreVersion) < 0) {
-      conn.close();
-      this.needUpdate(coreVersion);
-      return 'stop';
-    }
+    const older = coreVersion !== null && compareVersions(this.version!, coreVersion) < 0;
     let running = data?.runningSessions ?? 0;
+    // 창을 닫았다가 바로 열면 앞 화면이 쓰던 core가 아직 내려가지 않았을 수 있다(2.1절의 유예, 앞 세션 끝내기).
+    // 사용자를 부를 일이면 그 core가 스스로 내려갈 시간을 먼저 준다. 이 화면이 띄운 core라면 다시 띄워도 같으므로 바로 간다.
+    this.handoverUntil ??= Date.now() + this.timing.handoverLimitMs;
+    const own = this.serve !== null;
+    if (!own && Date.now() < this.handoverUntil && (older || running > 0)) {
+      conn.close();
+      return 'retry';
+    }
+    if (older) {
+      this.needUpdate(coreVersion);
+      if (own) {
+        conn.close();
+        return 'stop';
+      }
+      // 다른 화면이 붙들고 있다. 그 core가 내려가면 이 연결이 닫히고 처음부터 다시 붙는다(spec/03 2.2절).
+      await conn.closed;
+      return 'retry';
+    }
     for (;;) {
       if (running > 0) {
         this.setState('waiting');

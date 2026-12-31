@@ -315,6 +315,8 @@ fn closing_then_down(core: &FakeCore, method: &str, reason: &'static str) {
 struct Machine {
     sock: PathBuf,
     installed: String,
+    /// 설치본으로 띄운 core의 메시지 규약 세대(`CoreState::protocol`).
+    protocol: Option<u64>,
     installs: u32,
     spawns: u32,
     cores_started: u32,
@@ -332,6 +334,7 @@ impl M {
         M(Arc::new(Mutex::new(Machine {
             sock: sock.into(),
             installed: installed.into(),
+            protocol: None,
             installs: 0,
             spawns: 0,
             cores_started: 0,
@@ -451,8 +454,11 @@ impl LinkHost for TestHost {
         if self.m.core_up() {
             return exited_now(); // 잠금을 못 잡아 바로 끝남
         }
-        let installed = self.m.lock().installed.clone();
-        self.m.start_core(&installed);
+        let (installed, protocol) = {
+            let m = self.m.lock();
+            (m.installed.clone(), m.protocol)
+        };
+        self.m.start_core(&installed).lock().protocol = protocol;
         let (tx, exited) = oneshot::channel();
         self.m.lock().live.push(tx);
         ServeHandle {
@@ -470,6 +476,7 @@ const TIMING: Timing = Timing {
     request_timeout: Duration::from_millis(3000),
     slow_request_timeout: Duration::from_secs(120),
     leave_limit: Duration::from_secs(30),
+    handover_limit: Duration::from_millis(200),
 };
 
 fn timing(f: impl FnOnce(&mut Timing)) -> Timing {
@@ -830,7 +837,65 @@ async fn an_older_app_does_not_take_down_a_newer_core_of_another_generation_and_
         assert_eq!(update["coreVersion"], json!(theirs), "{mine}");
         assert!(!core.received().contains(&"core.replace".into()));
         assert_eq!(kind(c.request("core.ping", json!({})).await), "unavailable");
+
+        // 안내한 뒤에도 지켜보다가, 그 core가 내려가면 앱을 다시 켜지 않고 붙는다(spec/03 2.2절). 그사이 연 폴더도 보낸다.
+        assert!(c.link_set_workspaces(&["/w/late"]).await.is_err());
+        core.shutdown();
+        wait_for(|| c.ready(), "ready").await;
+        wait_for(
+            || {
+                c.msgs()
+                    .iter()
+                    .any(|m| m["type"] == "workspaces" && m.to_string().contains("/w/late"))
+            },
+            "목록 전달",
+        )
+        .await;
     }
+}
+
+// 잡는 결함: 앱을 껐다가 바로 켜 아직 내려가지 않은 옛 core를 만나면, 끝나는 중인 세션을 두고 교체를 묻거나
+// 업데이트 안내를 띄운다(spec/03 2.2절).
+#[tokio::test]
+async fn an_old_core_on_its_way_out_is_neither_asked_about_nor_announced() {
+    // 새 앱: 앞 앱의 세션이 끝나면 묻지 않고 바꾼다.
+    let (_d, sock) = setup();
+    let m = M::new(&sock, OLD);
+    let old = m.old_core(1);
+    let c = client(&m, NEW, Opts::default());
+    c.start();
+    wait_for(|| old.count("hello") >= 1, "옛 core를 만남").await;
+    old.lock().running = 0;
+    wait_for(|| c.ready(), "ready").await;
+    assert!(c.confirm().is_empty());
+    assert_eq!(m.core().version, NEW);
+
+    // 옛 앱: 세대가 다른 새 core가 곧 내려가면 안내하지 않고 붙는다.
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    let core = m.start_core(NEW);
+    core.lock().protocol = Some(2);
+    let c = client(&m, OLD, Opts::default());
+    c.start();
+    wait_for(|| core.count("hello") >= 1, "새 core를 만남").await;
+    core.shutdown();
+    wait_for(|| c.ready(), "ready").await;
+    assert_eq!(c.count_state("update-needed"), 0);
+}
+
+// 잡는 결함: 설치본의 세대가 달라 붙을 수 없는데, 그 core가 내려갈 때마다 다시 띄우기를 끝없이 되풀이한다.
+#[tokio::test]
+async fn an_installed_core_this_app_cannot_join_is_started_only_once() {
+    let (_d, sock) = setup();
+    let m = M::new(&sock, NEW);
+    m.lock().protocol = Some(2);
+    let c = client(&m, OLD, Opts::default());
+    c.start();
+    wait_for(|| c.count_state("update-needed") == 1, "업데이트 안내").await;
+    m.core().shutdown(); // 붙은 화면이 없어 띄운 core가 내려간다
+    m.lock().live.clear(); // 그 프로세스도 끝난다
+    sleep(500).await;
+    assert_eq!(c.spawn(), 1);
 }
 
 // 잡는 결함: 같은 세대의 더 새 core를 옛 화면이 쓰지 못하거나 내린다(spec/03 2.2절), 제품 버전을 hello에 싣지 않는다.

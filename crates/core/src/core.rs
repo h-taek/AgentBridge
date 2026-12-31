@@ -518,6 +518,7 @@ pub(crate) struct CoreInner {
     deleting_workspaces: Mutex<HashSet<String>>,
     /// 지우기 전에 다른 화면의 답을 기다리는 상한.
     release_limit: Mutex<Duration>,
+    closing_tx: watch::Sender<bool>,
     stopped_tx: watch::Sender<bool>,
     pub(crate) lock: Mutex<Option<InstanceLock>>,
     pub(crate) accept_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -595,6 +596,7 @@ impl Core {
             registered_workspaces: Mutex::default(),
             deleting_workspaces: Mutex::default(),
             release_limit: Mutex::new(RELEASE_LIMIT),
+            closing_tx: watch::channel(false).0,
             stopped_tx: watch::channel(false).0,
             lock: Mutex::new(None),
             accept_task: Mutex::new(None),
@@ -746,6 +748,12 @@ impl Core {
     /// `core.replace`의 판정. 수명 잠금 안의 수(도는 세션 + 예약)만 본다. 맞으면 Closing으로 넘어간다.
     pub(crate) fn try_replace(&self, expected: u32) -> Result<(), CoreError> {
         self.0.life.lock().expect("life").try_replace(expected)
+    }
+
+    /// 내려가기를 시작할 때까지 기다린다. 기다리기만 하는 요청은 이때 끝낸다 — 그 요청이 내려가기를 늦추지 않게(spec/03 2.1절).
+    pub(crate) async fn closing(&self) {
+        let mut rx = self.0.closing_tx.subscribe();
+        let _ = rx.wait_for(|v| *v).await;
     }
 
     // ─── 연결 ───
@@ -1354,6 +1362,7 @@ impl Core {
     /// 잠금 놓기 → Stopped.
     pub(crate) async fn finish_shutdown(&self, reason: CloseReason) {
         self.emit_all(Event::CoreClosing(CoreClosingParams { reason }));
+        self.0.closing_tx.send_replace(true);
         let drained = tokio::time::timeout(DRAIN_LIMIT, async {
             loop {
                 // `Notified`는 만든 순간부터 `notify_waiters` 깨움을 받는다(tokio 1.54 sync/notify.rs 529줄).

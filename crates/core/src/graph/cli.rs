@@ -121,7 +121,11 @@ pub(super) async fn command(ctx: CliCtx, args: Vec<String>) -> CliRunResult {
     }
 
     let done = core.graph().request(core, t.clone(), true);
-    match tokio::time::timeout(WAIT, done).await {
+    let waited = tokio::select! {
+        r = tokio::time::timeout(WAIT, done) => r,
+        () = core.closing() => return reject("코드 그래프가 꺼져 있다."),
+    };
+    match waited {
         Ok(Ok(Ok(()))) => {}
         Ok(Ok(Err(Stop::Failed(why)))) => return reject(format!("코드를 색인하지 못했다: {why}")),
         // 껐거나, core가 내려간다.

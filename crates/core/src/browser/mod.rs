@@ -150,7 +150,12 @@ async fn command(ctx: CliCtx, args: Vec<String>, table: Table) -> CliRunResult {
     ) {
         return disconnected();
     }
-    match tokio::time::timeout(duration, rx).await {
+    // 내려가는 core는 화면의 `browser.result`를 받지 않으므로 기다려도 답이 오지 않는다.
+    let answered = tokio::select! {
+        r = tokio::time::timeout(duration, rx) => r,
+        () = ctx.core.closing() => return disconnected(),
+    };
+    match answered {
         Ok(Ok(r)) => CliRunResult {
             stdout: r.stdout + &note,
             stderr: r.stderr,
@@ -207,7 +212,7 @@ mod tests {
         contracts::fake::FakeViewerLookup,
         core::Core,
         paths::{HomeEnv, Paths},
-        protocol::ClientKind,
+        protocol::{ClientKind, CloseReason},
         registry::{ConnInfo, Ctx},
         server::conn::ConnShared,
     };
@@ -362,6 +367,24 @@ mod tests {
             (r.exit_code, r.stderr.as_str()),
             (2, "ergane: 데스크톱 앱 연결이 끊겼다.\n")
         );
+    }
+    // 잡는 결함: 내려가는 core가 받지 않을 브라우저 결과를 한도까지 기다려 내려가기가 늦어진다(spec/03 2.1절).
+    #[tokio::test]
+    async fn closing_core_ends_the_wait() {
+        let (tmp, core, viewers) = fixture();
+        let (_host, conn) = screen(&core, &viewers);
+        let task = start(&core, tmp.path(), "tabs");
+        event(&conn).await;
+        // 다른 수락 작업이 남아 있어 내려갈 때 할 일(표 비우기)은 아직 돌지 않는다.
+        let _held = core.reserve_spawn().unwrap();
+        let closing = core.clone();
+        let down = tokio::spawn(async move { closing.shutdown(CloseReason::Replace).await });
+        let r = tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(r.stderr, "ergane: 데스크톱 앱 연결이 끊겼다.\n");
+        down.abort();
     }
     // 잡는 결함: 다른 화면이나 모르는 요청의 결과가 기다리던 명령을 끝낸다.
     #[tokio::test]
