@@ -727,8 +727,16 @@ interface OpenOptions {
 /** 웹뷰가 가려진 채 뜰 때 기본 터미널 크기. 같은 칸에 잰 탭이 있으면 그 크기를 먼저 쓴다. */
 const DEFAULT_FIT: Size = { cols: 120, rows: 30 };
 
+/** 이 익스텐션이 되살리는 세션 탭의 웹뷰 종류. */
+const CHAT_VIEW = 'ergane.chat';
+/** 옛 이름(AgentBridge)의 세션 탭. 옛 익스텐션이 없을 때만 이어받는다. */
+const OLD_CHAT_VIEW = 'agentbridge.chat';
+let chatViews = [CHAT_VIEW];
+
 function isChatTab(tab: vscode.Tab): boolean {
-  return tab.input instanceof vscode.TabInputWebview && tab.input.viewType.includes('ergane.chat');
+  const { input } = tab;
+  // 탭의 종류 앞에는 VS Code가 붙인 말이 있다(`mainThreadWebview-ergane.chat`).
+  return input instanceof vscode.TabInputWebview && chatViews.some((v) => input.viewType === v || input.viewType.endsWith(`-${v}`));
 }
 
 function fileTabUri(tab: vscode.Tab): vscode.Uri | undefined {
@@ -921,7 +929,7 @@ export class ChatPanel implements TabView {
     preserveFocus: boolean,
   ): vscode.WebviewPanel {
     return vscode.window.createWebviewPanel(
-      'ergane.chat',
+      CHAT_VIEW,
       tabTitle(title),
       { viewColumn, preserveFocus },
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: ChatPanel.localRoots(assets) },
@@ -999,6 +1007,20 @@ export class ChatPanel implements TabView {
     } catch (err) {
       output.warn(`에디터 그룹 잠금 해제 실패: ${String(err)}`);
     }
+  }
+
+  // 옛 이름의 탭 가운데 이어받지 못한 것을 닫는다(spec/03 12.3절). 옛 익스텐션을 지웠으면 VS Code가 창을 켤 때 보이는 탭을
+  // '익스텐션 없음' 화면으로 먼저 채워 serializer를 부르지 않는다. `shown`은 켜질 때 보이던 탭이다. 뒤에 있던 탭은 앞으로 나올 때
+  // 이어받으므로 두어야 한다.
+  static async closeDeadOldTabs(shown: readonly vscode.Tab[]): Promise<void> {
+    const dead = vscode.window.tabGroups.all.flatMap((g) =>
+      g.tabs.filter(
+        (t) =>
+          shown.includes(t) &&
+          ![...ChatPanel.tracked].some((c) => c.panelOpen && c.panel.viewColumn === g.viewColumn && c.panel.title === t.label),
+      ),
+    );
+    if (dead.length > 0) await vscode.window.tabGroups.close(dead, true);
   }
 
   // 웹뷰가 읽는 로컬 리소스 — xterm 에셋(out/vendor)과 브랜드 에셋(media).
@@ -2318,8 +2340,9 @@ function timeAgo(iso: string): string {
   return relativeTimeAgo(iso, Date.now(), relativeTimeLabels((m) => vscode.l10n.t(m)));
 }
 
-/** 세션 탭 명령·serializer와 core 이벤트(spec/03 5.5절)를 잇는다. */
-export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreApi): void {
+/** 세션 탭 명령·serializer와 core 이벤트(spec/03 5.5절)를 잇는다. `takeOldTabs`면 옛 이름의 세션 탭도 이어받는다(12.3절). */
+export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreApi, takeOldTabs = false): void {
+  chatViews = takeOldTabs ? [CHAT_VIEW, OLD_CHAT_VIEW] : [CHAT_VIEW];
   const hub = new TabHub(api);
   env = { hub, assets: assetRootUri(context.extensionUri) };
 
@@ -2371,7 +2394,7 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
     const label = tabTitle(sessionLabel(item));
     const restored = vscode.window.tabGroups.all
       .flatMap((g) => g.tabs)
-      .some((t) => t.input instanceof vscode.TabInputWebview && t.input.viewType.includes('ergane.chat') && t.label === label);
+      .some((t) => isChatTab(t) && t.label === label);
     if (restored) hub.hold(item);
     else await showSession(item.sessionId, true, item);
   };
@@ -2411,6 +2434,18 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
     output.log(`New session [${harness}]: cwd=${folder}`);
     await ChatPanel.open({ harness, title: cliDisplayName(harness), preserveFocus: false, createIn: folder });
   };
+
+  if (takeOldTabs) {
+    const shown = vscode.window.tabGroups.all.flatMap(({ activeTab: t }) =>
+      t?.input instanceof vscode.TabInputWebview && t.input.viewType.endsWith(OLD_CHAT_VIEW) ? [t] : [],
+    );
+    const sub = api.onConnected(() => {
+      sub.dispose();
+      // 이어받는 중인 탭이 자리를 잡기를 기다린다.
+      setTimeout(() => void ChatPanel.closeDeadOldTabs(shown), 1000);
+    });
+    context.subscriptions.push(sub);
+  }
 
   context.subscriptions.push(
     ...hub.wire({
@@ -2493,15 +2528,17 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
 
     // 창을 다시 열 때 열려 있던 탭을 되살린다. 웹뷰가 서면 session.open으로 붙는다 — 살아 있으면 다시 붙고,
     // 끝났으면 core가 이어 연다(spec/03 7.4절). 그 사이 지워진 세션은 not-found로 탭을 닫는다.
-    vscode.window.registerWebviewPanelSerializer('ergane.chat', {
-      async deserializeWebviewPanel(panel: vscode.WebviewPanel, raw: unknown): Promise<void> {
-        const state = parseRestoreState(raw);
-        if (!state || getActivePanel(state.sessionId)) {
-          panel.dispose();
-          return;
-        }
-        ChatPanel.revive(panel, state);
-      },
-    }),
+    ...chatViews.map((view) =>
+      vscode.window.registerWebviewPanelSerializer(view, {
+        async deserializeWebviewPanel(panel: vscode.WebviewPanel, raw: unknown): Promise<void> {
+          const state = parseRestoreState(raw);
+          if (!state || getActivePanel(state.sessionId)) {
+            panel.dispose();
+            return;
+          }
+          ChatPanel.revive(panel, state);
+        },
+      }),
+    ),
   );
 }

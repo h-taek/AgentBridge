@@ -40,7 +40,8 @@
   "l10n": "./apps/extension/l10n",
   "main": "./apps/extension/out/extension.js",
   "activationEvents": [
-    "onWebviewPanel:ergane.chat"
+    "onWebviewPanel:ergane.chat",
+    "onWebviewPanel:agentbridge.chat"
   ],
   "contributes": {
     "viewsContainers": {

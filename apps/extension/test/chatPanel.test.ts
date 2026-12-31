@@ -1461,6 +1461,27 @@ describe('chatPanel', () => {
       };
     }
 
+    // 잡는 결함: 옛 이름의 탭을 정리하면서 이어받아 쓰는 대화 탭이나, 앞으로 나올 때 이어받을 탭까지 닫는다.
+    it('옛 이름의 탭은 켜질 때 보였는데 이어받지 못한 것만 닫는다', async () => {
+      const h = setupHost();
+      try {
+        const oldTab = (label: string): SimTab => {
+          const tab = { label, input: new vscode.TabInputWebview('mainThreadWebview-agentbridge.chat'), isActive: false, group: h.groups[0] };
+          h.groups[0].tabs.push(tab);
+          return tab;
+        };
+        const dead = oldTab('Claude');
+        oldTab('Claude'); // 뒤에 있던 탭
+        await ChatPanel.open({ sessionId: 's1', harness: 'codex', title: 'Taken', preserveFocus: false });
+        const closed: unknown[] = [];
+        (vscode.window.tabGroups as unknown as { close: unknown }).close = async (tabs: unknown[]) => void closed.push(...tabs);
+        await ChatPanel.closeDeadOldTabs([dead, h.createdPanels[0].tab] as unknown as vscode.Tab[]);
+        assert.deepEqual(closed.map((t) => t === dead), [true]);
+      } finally {
+        await h.cleanup();
+      }
+    });
+
     it('파일 칸을 보던 중 서브 탭 여럿이 동시에 열려도 오른쪽 새 칸 하나에 모이고, 새 칸만 잠근 뒤 보던 칸으로 포커스를 돌린다', async () => {
       const h = setupHost();
       try {

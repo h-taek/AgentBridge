@@ -96,7 +96,7 @@ export function activate(context: vscode.ExtensionContext): void {
     output.getOutputChannel(),
   );
 
-  registerSessionTabs(context, api);
+  registerSessionTabs(context, api, oldMain() === undefined);
   registerSidebar(context, api, join(loc.root, 'settings.json'));
 }
 
