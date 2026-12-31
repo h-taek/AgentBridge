@@ -84,7 +84,11 @@ impl Rig {
     }
 
     async fn remote_app(&self) -> Arc<Hub> {
-        let hub = Hub::new(hello("main"), None, Arc::default());
+        self.remote_app_as(hello("main")).await
+    }
+
+    async fn remote_app_as(&self, me: Hello) -> Arc<Hub> {
+        let hub = Hub::new(me, None, Arc::default());
         hub.open(self.dir.path(), self.dir.path()).await.unwrap();
         hub
     }
@@ -227,6 +231,24 @@ async fn the_same_machine_is_attached_once() {
     assert_eq!(
         (&v["reason"], &v["data"]["as"]),
         (&json!("same-device"), &json!("h"))
+    );
+}
+
+// 잡는 결함: 원격이 정식판의 미리 빌드일 때 옛 버전인 원격이 아니라 이 기기를 업데이트하라고 한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_version_mismatch_names_the_older_side() {
+    let rig = Rig::new();
+    let _hub = rig
+        .remote_app_as(Hello {
+            version: "1.0.0-dev.2".into(),
+            ..hello("remote")
+        })
+        .await;
+    rig.hosts.connect("h", true).unwrap();
+    let v = rig.state("offline");
+    assert_eq!(
+        (&v["reason"], &v["data"]["hostOlder"]),
+        (&json!("version"), &json!(true))
     );
 }
 

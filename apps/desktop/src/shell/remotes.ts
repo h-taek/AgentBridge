@@ -22,9 +22,8 @@ export function failureText(s: HostState): string | null {
     case 'same-device':
       return d.as ? t('remote.fail.same-device', [s.host, d.as]) : t('remote.fail.this-device', [s.host]);
     case 'version': {
-      const [theirs, mine] = [d.version || '?', d.mine ?? ''];
-      const older = theirs.localeCompare(mine, undefined, { numeric: true }) < 0 ? s.host : t('remote.thisDevice');
-      return t('remote.fail.version', [mine, s.host, theirs, older]);
+      const older = d.hostOlder ? s.host : t('remote.thisDevice');
+      return t('remote.fail.version', [d.mine ?? '', s.host, d.version || '?', older]);
     }
     default:
       return null;

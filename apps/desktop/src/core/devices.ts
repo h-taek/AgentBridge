@@ -14,7 +14,7 @@ export interface HostState {
   host: Device;
   state: 'connecting' | 'ready' | 'offline';
   reason?: string;
-  data?: { detail?: string; version?: string; mine?: string; as?: string } | null;
+  data?: { detail?: string; version?: string; mine?: string; hostOlder?: boolean; as?: string } | null;
   /** 저절로 다시 붙는 중이다. */
   retrying?: boolean;
   /** 사용자가 누른 연결이다. */

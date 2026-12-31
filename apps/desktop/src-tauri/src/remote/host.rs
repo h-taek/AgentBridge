@@ -477,10 +477,7 @@ impl Hosts {
         self.check_device(name, &id)?;
         let version = info["version"].as_str().unwrap_or_default();
         if version != self.set.me.version {
-            return Err(Reason {
-                data: json!({ "version": version, "mine": self.set.me.version }),
-                ..reason("version")
-            });
+            return Err(self.version_reason(version));
         }
 
         let root = if self.set.root.starts_with('/') {
@@ -500,10 +497,12 @@ impl Hosts {
             .await
             .map_err(|e| {
                 if e.kind == VERSION_MISMATCH {
-                    Reason {
-                        data: json!({ "version": e.data.as_ref().map(|d| &d["version"]), "mine": self.set.me.version }),
-                        ..reason("version")
-                    }
+                    self.version_reason(
+                        e.data
+                            .as_ref()
+                            .and_then(|d| d["version"].as_str())
+                            .unwrap_or_default(),
+                    )
                 } else {
                     fail(e)
                 }
@@ -579,6 +578,16 @@ impl Hosts {
             }
         }
         Err(reason("app-launch"))
+    }
+
+    /// 버전이 다르다. 어느 쪽을 업데이트해야 하는지(`hostOlder`)까지 정해 보낸다.
+    fn version_reason(&self, theirs: &str) -> Reason {
+        let mine = &self.set.me.version;
+        let older = crate::core_link::compare_versions(theirs, mine).is_lt();
+        Reason {
+            data: json!({ "version": theirs, "mine": mine, "hostOlder": older }),
+            ..reason("version")
+        }
     }
 
     fn check_device(&self, name: &str, id: &str) -> Result<(), Reason> {
