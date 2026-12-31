@@ -4,7 +4,7 @@
 
 <p align="center"><a href="https://github.com/h-taek/Ergane/blob/main/apps/extension/CHANGELOG.md">English</a></p>
 
-## [0.13.0] — 2026-12-16
+## [0.13.0] — 2026-12-31
 
 ### Added
 

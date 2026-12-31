@@ -4,7 +4,7 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 
 <p align="center"><a href="https://github.com/h-taek/Ergane/blob/main/apps/extension/CHANGELOG.ko.md">한국어</a></p>
 
-## [0.13.0] — 2026-12-16
+## [0.13.0] — 2026-12-31
 
 ### Added
 
