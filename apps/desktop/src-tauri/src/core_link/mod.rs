@@ -15,7 +15,7 @@ mod link;
 mod tests;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -187,6 +187,16 @@ impl LinkHost for RealHost {
 /// 이 앱이 붙는 core의 저장 루트. 연결을 만들기 전에도 안다.
 pub fn root_of<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     locate(app).ok().map(|loc| loc.root)
+}
+
+const ROOT_POLL: Duration = Duration::from_millis(200);
+
+/// 저장 루트가 생기기를 기다린다. 루트는 core를 설치하는 쪽만 만든다. 앱이 먼저 만들면 core가 이미 옮긴 것으로 보고
+/// AgentBridge 데이터를 옮기지 않는다(spec/03 12.3절). 루트 아래에 쓰는 것은 모두 이 뒤에 한다.
+pub async fn root_made(root: &Path) {
+    while !root.is_dir() {
+        tokio::time::sleep(ROOT_POLL).await;
+    }
 }
 
 fn locate<R: Runtime>(app: &AppHandle<R>) -> AppResult<Location> {
