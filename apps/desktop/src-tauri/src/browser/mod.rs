@@ -15,7 +15,7 @@
 //!   없음' 화면). 위임 알림은 WKWebView 포인터로 오므로 탭 웹뷰를 만들 때 포인터 → 라벨을 적어 둔다.
 //!
 //! 프런트로 가는 채널 메시지: `{ type: 'load', id, phase: 'started' | 'finished', url }`, `{ type: 'title', id, title }`,
-//! `{ type: 'world', id, msg }`, `{ type: 'dead', id }`, `{ type: 'navStart', id }`, `{ type: 'failed', id, domain, code, message, url }`.
+//! `{ type: 'world', id, msg }`, `{ type: 'painted', id }`, `{ type: 'dead', id }`, `{ type: 'navStart', id }`, `{ type: 'failed', id, domain, code, message, url }`.
 
 mod dialog;
 #[cfg(target_os = "macos")]
@@ -336,6 +336,14 @@ async fn browser_open<R: Runtime>(
             load_browser.emit(
                 json!({ "type": "load", "id": id, "phase": phase, "url": payload.url().as_str() }),
             );
+            // 새 문서가 그려지는 때를 알린다. 그릴 것이 없는 문서도 다 불러오면 한 번 그린다.
+            let paint_browser = load_browser.clone();
+            let id = id.to_string();
+            let _ = webview.with_webview(move |platform| {
+                native::after_paint(platform.inner(), move || {
+                    paint_browser.emit(json!({ "type": "painted", "id": id }));
+                });
+            });
         })
         .on_document_title_changed(move |webview, title| {
             if let Some(id) = id_of(webview.label()) {
@@ -343,10 +351,11 @@ async fn browser_open<R: Runtime>(
             }
         });
 
+    // 새 웹뷰는 앱 화면 위에 붙고 아래로 내리는 것은 다음 차례다. 제자리에 붙이면 그 사이 빈 웹뷰가 탭 자리를 덮은 장이 나온다.
     let webview = window
         .add_child(
             builder,
-            LogicalPosition::new(bounds.x, bounds.y),
+            LogicalPosition::new(PARKED_X, bounds.y),
             LogicalSize::new(bounds.width, bounds.height),
         )
         .map_err(tauri_error)?;
@@ -362,7 +371,10 @@ async fn browser_open<R: Runtime>(
     );
     // 앱 화면 아래로 옮긴다(layer.rs). 앱 화면이 그 자리 바탕에 구멍을 내고 위에 뜬 면을 그 위에 그린다.
     webview
-        .with_webview(|platform| layer::sink(platform.inner()))
+        .with_webview(move |platform| {
+            layer::sink(platform.inner());
+            stage::place(platform.inner(), bounds, None, 1.0);
+        })
         .map_err(tauri_error)?;
     if radius > 0.0 {
         webview
@@ -760,8 +772,9 @@ fn browser_move<R: Runtime>(
 
 fn move_to<R: Runtime>(webview: &Webview<R>, target: &Window<R>, radius: f64) -> AppResult<()> {
     if webview.window().label() != target.label() {
+        // 옮긴 웹뷰도 앱 화면 위에 붙으므로 창 밖 자리로 옮긴다(`browser_open`).
         webview
-            .with_webview(|platform| stage::remove(platform.inner()))
+            .with_webview(|platform| stage::lift(platform.inner(), PARKED_X))
             .map_err(tauri_error)?;
         webview.reparent(target).map_err(tauri_error)?;
         webview

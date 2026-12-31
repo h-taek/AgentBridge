@@ -5,11 +5,13 @@
 //   나머지 구멍 자리는 웹뷰가 받는다.
 //   메뉴 · 팝오버 · 확인 창 · 검색 창처럼 바깥을 누르면 닫히는 것이 떠 있는 동안은 창 전체를 앱 화면이 받는다.
 // - 흐림이 있는 면은 구멍과 겹치는 조각마다 흐림 판 자리를 알린다(CSS 흐림은 아래 웹뷰를 흐리지 못한다).
+// - 앱 화면과 웹뷰는 다른 프로세스가 그려 같은 장에 바뀌지 않는다. 구멍은 페이지가 그려진 뒤에 내고(WebPage), 웹뷰는 구멍이 닫힌 장이
+//   나온 뒤에 치운다(`clearHole`). 어기면 빈 웹뷰나 창 바탕이 구멍으로 한 장 비친다.
 // - 창(메인 창과 새 창)마다 따로 한다. 좌표는 모두 그 창의 것이다.
 // - 앱 화면의 입력 칸에 초점이 가면 키보드 초점을 앱 화면으로 돌린다(웹뷰를 누른 뒤에는 키가 웹뷰로 간다).
 import { invoke } from '@tauri-apps/api/core';
 import { overlayOpen } from '../../overlays';
-import { isTextField, windowIdOf, type AppWindow } from '../../ui/windows';
+import { everyWindow, isTextField, windowIdOf, type AppWindow } from '../../ui/windows';
 
 export interface Box {
   x: number;
@@ -90,12 +92,25 @@ function setVar(el: HTMLElement, name: string, value: string): void {
 
 interface Layer {
   holes: Map<string, Hole>;
+  /** 닫는 구멍. 닫힌 장이 나오면 `done`을 부르고 뺀다. `drawn`은 닫은 모습을 이미 그렸다는 뜻이다. */
+  closing: Map<string, { hole: Hole; drawn: boolean; closed: Promise<void>; done: () => void }>;
   schedule(): void;
+}
+
+/** 닫는 구멍 가운데 `which`가 고른 것을 끝낸다. */
+function finish(layer: Layer | undefined, which: (hole: Hole, drawn: boolean) => boolean): void {
+  for (const [id, { hole, drawn, done }] of layer?.closing ?? []) {
+    if (!which(hole, drawn)) continue;
+    layer!.closing.delete(id);
+    leaving.delete(id);
+    done();
+  }
 }
 
 function createLayer(win: AppWindow): Layer {
   const doc = win.document;
   const holes = new Map<string, Hole>();
+  const closing: Layer['closing'] = new Map();
   let raf = 0;
   let sent = '';
   let winPath = '';
@@ -157,37 +172,58 @@ function createLayer(win: AppWindow): Layer {
       sent = key;
       void invoke('browser_layer_set', { window: windowIdOf(win), hits, holes: shown, glass }).catch(() => undefined);
     }
+    const news = [...closing.values()].filter((c) => !c.drawn);
+    for (const c of news) c.drawn = true;
+    if (news.length > 0) win.requestAnimationFrame(() => finish(layer, (_, drawn) => drawn));
     if (list.length > 0) raf = win.requestAnimationFrame(frame);
   }
 
-  return {
+  const layer: Layer = {
     holes,
+    closing,
     schedule() {
+      // 가려졌거나 닫힌 창은 장을 그리지 않는다.
+      if (doc.hidden || win.closed) finish(layer, () => true);
       if (!raf) raf = win.requestAnimationFrame(frame);
     },
   };
+  doc.addEventListener('visibilitychange', () => doc.hidden && finish(layer, () => true));
+  return layer;
 }
 
 const layers = new WeakMap<AppWindow, Layer>();
 /** 구멍을 낸 탭 → 그 창. */
 const placed = new Map<string, AppWindow>();
+/** 구멍을 닫는 탭 → 그 층. */
+const leaving = new Map<string, Layer>();
+everyWindow((win) => () => finish(layers.get(win), () => true));
 
 /** 탭 웹뷰가 `win` 창의 이 자리(창 좌표)에 보인다. 보이는 동안 화면마다 부른다. */
 export function setHole(win: AppWindow, id: string, hole: Hole): void {
-  if (placed.get(id) !== win) clearHole(id);
+  if (placed.get(id) !== win) void clearHole(id);
   placed.set(id, win);
   let layer = layers.get(win);
   if (!layer) layers.set(win, (layer = createLayer(win)));
   const cur = layer.holes.get(id);
   if (!cur || cur.x !== hole.x || cur.y !== hole.y || cur.width !== hole.width || cur.height !== hole.height || cur.radius !== hole.radius || cur.tail !== hole.tail) {
     layer.holes.set(id, hole);
+    // 앞 탭이 있던 자리를 이 탭이 다 채웠으면 앞 구멍이 닫히기를 기다릴 것이 없다.
+    finish(layer, (old) => old.x >= hole.x && old.y >= hole.y && old.x + old.width <= hole.x + hole.width && old.y + old.height <= hole.y + hole.height);
   }
   layer.schedule();
 }
 
-/** 탭 웹뷰가 숨었거나 닫혔거나 다른 창으로 옮겨 간다. */
-export function clearHole(id: string): void {
+/** 탭 웹뷰가 숨거나 닫히거나 다른 창으로 옮겨 간다. 구멍이 닫힌 장이 나오면 끝난다. 웹뷰는 그 뒤에 치운다. */
+export function clearHole(id: string): Promise<void> {
   const layer = layers.get(placed.get(id)!);
   placed.delete(id);
-  if (layer?.holes.delete(id)) layer.schedule();
+  const hole = layer?.holes.get(id);
+  if (!layer || !hole) return leaving.get(id)?.closing.get(id)?.closed ?? Promise.resolve();
+  layer.holes.delete(id);
+  let done!: () => void;
+  const closed = new Promise<void>((resolve) => (done = resolve));
+  layer.closing.set(id, { hole, drawn: false, closed, done });
+  leaving.set(id, layer);
+  layer.schedule();
+  return closed;
 }

@@ -31,6 +31,8 @@ export type BrowserEvent =
   | { type: 'pressed'; id: string }
   /** 페이지가 탭 자리 안에 놓인 곳(창 좌표)과 보이는 배율(뷰포트 축소와 사이트별 배율을 합친 값). */
   | { type: 'layout'; id: string; x: number; y: number; zoom: number }
+  /** 새 문서의 첫 장이 그려졌다. 가려진 탭이면 다시 보일 때 온다. */
+  | { type: 'painted'; id: string }
   /** 메인 프레임 이동을 시작했다(진행 막대를 켠다). */
   | { type: 'navStart'; id: string }
   /** 메인 프레임 이동이 실패했다(취소는 오지 않는다). `message`는 웹 엔진의 오류 문구다. */

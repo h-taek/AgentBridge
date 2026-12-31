@@ -596,7 +596,8 @@ mod imp {
         }
     }
 
-    /// 탭 웹뷰를 감싸(stage.rs) 같은 부모 안에서 그 창의 앱 화면 바로 아래로 옮긴다.
+    /// 탭 웹뷰를 감싸(stage.rs) 같은 부모 안에서 그 창의 앱 화면 아래로 옮긴다. 다른 탭이 있으면 그 아래다: 앞 탭의 구멍이 아직 열려
+    /// 있을 때 새 웹뷰가 그 구멍으로 비치지 않는다.
     pub fn sink(tab: *mut c_void) {
         if tab.is_null() {
             return;
@@ -614,7 +615,7 @@ mod imp {
                 tracing::warn!("탭 웹뷰와 같은 부모에 앱 화면이 없어 아래로 옮기지 못했다");
                 return;
             };
-            stage::wrap(tab, parent, main);
+            stage::wrap(tab, parent, stage::lowest_in(parent).unwrap_or(main));
         }
     }
 

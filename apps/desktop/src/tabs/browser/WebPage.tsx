@@ -48,6 +48,9 @@ function snap(win: AppWindow, r: DOMRect): api.Bounds {
   return { x, y, width: at(r.left + r.width) - x, height: at(r.top + r.height) - y };
 }
 
+/** 닫는 중인 웹뷰. 같은 탭이 다른 종류의 페이지로 바뀌면 다 닫힌 뒤에 새로 만든다. */
+const closings = new Map<string, Promise<void>>();
+
 const STATE_POLL_MS = 1000;
 /** 자주 나는 연결 오류(NSURLErrorDomain)는 앱 언어의 문구로 보인다. 나머지는 웹 엔진의 문구(시스템 언어)다. */
 const KNOWN_FAILURES = new Set([-1001, -1003, -1004, -1005, -1009, -1200, -1202]);
@@ -115,6 +118,10 @@ export function WebPage(props: {
   let reportedTitle = '';
   let notifiedUrl: string | null = null;
   let lastBounds: api.Bounds | null = null;
+  /** 페이지가 한 번이라도 그려졌다. 그 전에는 빈 웹뷰가 보이지 않게 구멍을 내지 않는다. */
+  let painted = false;
+  /** 백엔드가 웹뷰를 보이게 했다. */
+  let raised = false;
   /** 웹뷰가 붙어 있는 창과, 거기로 옮기는 일. */
   let attached: AppWindow | null = null;
   let moving: Promise<void> = Promise.resolve();
@@ -169,7 +176,7 @@ export function WebPage(props: {
     if (starting || disposed) return;
     starting = true;
     try {
-      const [script] = await Promise.all([worldScript(), api.subscribe()]);
+      const [script] = await Promise.all([worldScript(), api.subscribe(), closings.get(id)]);
       if (disposed) return;
       const measured = measure();
       const bounds = measured.width > 0 && measured.height > 0 ? measured : (lastBounds ?? { x: 0, y: 0, width: 1280, height: 800 });
@@ -233,6 +240,10 @@ export function WebPage(props: {
           } else props.onNavigationFinished?.(e.url);
           void refresh();
           break;
+        case 'painted':
+          painted = true;
+          if (raised && lastBounds) setHole(win(), id, { ...lastBounds, ...corners });
+          break;
         case 'navStart':
           setLoadFail(null);
           setWeb((w) => ({ ...w, loading: true, progress: 0 }));
@@ -260,6 +271,7 @@ export function WebPage(props: {
           break;
         case 'dead':
           markGone(id);
+          painted = false;
           setDead(true);
           picker.setAgent(false);
           break;
@@ -291,7 +303,7 @@ export function WebPage(props: {
         corners = cornersOf(stage);
         void api.setBounds(id, b, seq).catch(() => undefined);
       }
-      setHole(win(), id, { ...b, ...corners });
+      if (raised && painted) setHole(win(), id, { ...b, ...corners });
     };
     createEffect(() => {
       if (!shown()) return;
@@ -328,10 +340,14 @@ export function WebPage(props: {
     disposed = true;
     // 자리 잡기를 기다리던 실행이 닫힌 뒤에 구멍을 내지 않게 한다. 닫힌 탭의 구멍은 지울 곳이 없어 화면에 계속 남는다.
     ++seq;
-    clearHole(id);
+    raised = false;
     markGone(id);
     resetRecords(id);
-    void api.close(id).catch(() => undefined);
+    const closed = clearHole(id)
+      .then(() => api.close(id))
+      .catch(() => undefined)
+      .finally(() => closings.get(id) === closed && closings.delete(id));
+    closings.set(id, closed);
   });
 
   // 보임·가림. 이 실행 뒤에 다른 실행이 시작되면(빠른 탭 전환) 이 실행의 남은 일은 그만둔다 — 이미 숨긴 웹뷰를 뒤늦게 다시 보이지
@@ -341,17 +357,19 @@ export function WebPage(props: {
     const live = !visible && isLive(id);
     const w = win();
     const mine = ++seq;
+    raised = false;
     if (!opened()) return;
     // 탭이 다른 창으로 옮겨 갔다. 웹뷰를 따라 옮긴다(페이지는 그대로다).
     if (w !== attached) {
       attached = w;
-      clearHole(id);
-      moving = api.move(id, windowIdOf(w), cornersOf(stage).radius).catch(() => undefined);
+      const { radius } = cornersOf(stage);
+      moving = Promise.all([moving, clearHole(id)]).then(() => api.move(id, windowIdOf(w), radius)).catch(() => undefined);
     }
     const ready = moving;
     if (!visible) {
-      clearHole(id);
-      void ready.then(() => api.setVisible(id, false, live, mine)).catch(() => undefined);
+      void Promise.all([ready, clearHole(id)])
+        .then(() => (mine === seq ? api.setVisible(id, false, live, mine) : undefined))
+        .catch(() => undefined);
       return;
     }
     void (async () => {
@@ -363,7 +381,9 @@ export function WebPage(props: {
       await api.setBounds(id, b, mine).catch(() => undefined);
       if (mine !== seq) return;
       await api.setVisible(id, true, false, mine).catch(() => undefined);
-      if (mine === seq) setHole(w, id, { ...b, ...corners });
+      if (mine !== seq) return;
+      raised = true;
+      if (painted) setHole(w, id, { ...b, ...corners });
     })();
   });
 
