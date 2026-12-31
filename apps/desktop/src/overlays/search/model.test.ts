@@ -22,7 +22,7 @@ import {
 
 const ws: WorkspaceInfo[] = [
   { path: '/w/a', workspaceId: 'wa', title: '01_Ergane' },
-  { path: '/w/b', workspaceId: 'wb', title: 'Treluma' },
+  { path: '/w/b', workspaceId: 'wb', title: 'Sample' },
 ];
 
 const item = (sessionId: string, extra: Partial<SessionListItem> = {}): SessionListItem => ({
@@ -81,7 +81,7 @@ describe('sessionRows', () => {
       'pty',
     );
     expect(rows.map((r) => [r.target, r.title, r.sub, r.when])).toEqual([
-      [{ kind: 'session', sessionId: 's2' }, 'PTY 크기 바뀜 재현', 'Treluma', '2026-12-15T00:00:00Z'],
+      [{ kind: 'session', sessionId: 's2' }, 'PTY 크기 바뀜 재현', 'Sample', '2026-12-15T00:00:00Z'],
       [{ kind: 'session', sessionId: 's1' }, 'refactor pty', '01_Ergane', '2026-12-10T00:00:00Z'],
     ]);
   });
