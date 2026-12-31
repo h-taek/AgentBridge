@@ -614,6 +614,8 @@ function groupFor(w: TabArea, tab: Tab, caller: string | null): Group {
 
 export interface OpenTabOptions {
   groupId?: string;
+  /** 이 탭 바로 뒤에 둔다. 없으면 그 칸에서 보던 탭 뒤다. */
+  after?: string;
   focus?: boolean;
   /** 이 탭을 연 세션. 그 세션의 탭이 있는 창에 연다. */
   opener?: string;
@@ -641,21 +643,21 @@ export function openTab(s: AppState, path: string, tab: Tab, opts: OpenTabOption
   // 짚은 칸에 열 때는 빈 칸 하나뿐이었을 때만 세션 칸으로 잠근다.
   if (picked && tab.kind === 'session' && Object.keys(w.groups).length === 1 && picked.tabs.length === 0) picked.locked = true;
   const g = picked ?? groupFor(w, tab, caller?.groupId ?? null);
-  const at = g.tabs.findIndex((t) => t.id === g.activeTabId);
+  const at = g.tabs.findIndex((t) => t.id === (opts.after ?? g.activeTabId));
   g.tabs.splice(at < 0 ? g.tabs.length : at + 1, 0, tab);
   if (focus) focusOn(n, w, g.id, tab.id);
   else if (g.activeTabId === null) g.activeTabId = tab.id;
   return n;
 }
 
-/** n(초안)에서 탭 하나를 뺀다. 빈 그룹은 이웃에 합친다(마지막 그룹은 남긴다). 탭이 하나도 남지 않은 새 창은 없앤다. */
-function takeTab(n: AppState, place: TabPlace): Tab {
+/** n(초안)에서 탭 하나를 뺀다. 보던 탭이면 같은 칸의 `next`, 없으면 이웃을 보인다. 빈 그룹은 이웃에 합친다(마지막 그룹은 남긴다). 탭이 하나도 남지 않은 새 창은 없앤다. */
+function takeTab(n: AppState, place: TabPlace, next?: string): Tab {
   const w = viewAt(n, place)!;
   const g = w.groups[place.groupId];
   const [tab] = g.tabs.splice(place.index, 1);
   // 마지막 세션 탭이 빠지면 남은 칸의 잠금을 푼다.
   if (tab.kind === 'session' && !Object.values(w.groups).some(holdsSession)) delete g.locked;
-  if (g.activeTabId === tab.id) g.activeTabId = (g.tabs[place.index] ?? g.tabs[place.index - 1])?.id ?? null;
+  if (g.activeTabId === tab.id) g.activeTabId = (g.tabs.find((t) => t.id === next) ?? g.tabs[place.index] ?? g.tabs[place.index - 1])?.id ?? null;
   if (g.tabs.length === 0) removeEmptyGroup(w, g.id);
   // 빈 칸 하나만 남으면 직접 잠근 것도 푼다.
   const left = Object.values(w.groups);
@@ -670,11 +672,11 @@ function dropWindow(n: AppState, id: string): void {
 }
 
 /** 탭 하나를 닫는다. beforeClose 확인은 store 몫이다. */
-export function closeTab(s: AppState, tabId: string): AppState {
+export function closeTab(s: AppState, tabId: string, next?: string): AppState {
   const place = findTab(s, tabId);
   if (!place) return s;
   const n = draft(s);
-  takeTab(n, place);
+  takeTab(n, place, next);
   return n;
 }
 
@@ -758,7 +760,7 @@ function removeEmptyGroup(w: TabArea, groupId: string): void {
 }
 
 export function closeTabs(s: AppState, tabIds: readonly string[]): AppState {
-  return tabIds.reduce(closeTab, s);
+  return tabIds.reduce((n, id) => closeTab(n, id), s);
 }
 
 export function focusTab(s: AppState, tabId: string): AppState {

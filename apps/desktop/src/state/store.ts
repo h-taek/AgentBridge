@@ -87,7 +87,7 @@ export const closeSplit = () => apply((s) => A.closeSplit(s));
 export const openTab = (path: string, tab: Tab, opts?: A.OpenTabOptions) =>
   apply((s) => A.openTab(s, path, tab, opts));
 /** 확인 없이 뺀다. 사용자가 닫는 길은 shell/closing의 requestCloseTabs다(beforeClose·모은 확인). */
-export const closeTab = (tabId: string) => apply((s) => A.closeTab(s, tabId));
+export const closeTab = (tabId: string, next?: string) => apply((s) => A.closeTab(s, tabId, next));
 export const closeTabs = (tabIds: readonly string[]) => apply((s) => A.closeTabs(s, tabIds));
 export const focusTab = (tabId: string) => apply((s) => A.focusTab(s, tabId));
 export const setTabData = (tabId: string, data: unknown) => apply((s) => A.setTabData(s, tabId, data));

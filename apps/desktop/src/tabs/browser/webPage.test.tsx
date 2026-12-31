@@ -17,6 +17,9 @@ const m = vi.hoisted(() => ({
   live: (() => false) as () => boolean,
   owner: undefined as { sessionId: string } | undefined,
   open: vi.fn(),
+  move: vi.fn(),
+  /** 페이지가 새 창으로 열어 웹뷰가 이미 있는 탭이다. */
+  born: false,
   closeView: vi.fn(),
   state: { sessions: {} as Record<string, unknown[]> },
   setDialog: null as null | ((v: object | undefined) => void),
@@ -33,6 +36,7 @@ const m = vi.hoisted(() => ({
 
 vi.mock('./api', () => ({
   subscribe: async () => undefined,
+  onAnyEvent: () => undefined,
   onEvents: (_id: string, fn: (e: unknown) => void) => {
     m.handler = fn;
     return () => undefined;
@@ -42,6 +46,13 @@ vi.mock('./api', () => ({
     if (m.paints) queueMicrotask(() => m.handler?.({ type: 'painted', id: 't-1' }));
     return m.open(o);
   },
+  isBorn: () => m.born,
+  takeBorn: () => {
+    const was = m.born;
+    m.born = false;
+    return was;
+  },
+  move: m.move,
   setBounds: async (_id: string, _b: unknown, seq: number) => {
     m.calls.push('bounds');
     m.seqs.push(['bounds', seq]);
@@ -118,6 +129,8 @@ beforeEach(() => {
   m.navigate.mockReset().mockResolvedValue(undefined);
   m.setPick.mockReset().mockResolvedValue(undefined);
   m.open.mockReset().mockResolvedValue(undefined);
+  m.move.mockReset().mockResolvedValue(undefined);
+  m.born = false;
   m.closeView.mockReset().mockResolvedValue(undefined);
   m.toast.mockReset();
   m.history.mockReset().mockResolvedValue(undefined);
@@ -142,6 +155,19 @@ describe('WebPage', () => {
     setVisible(true);
     await flush();
     expect(m.open).toHaveBeenCalledWith(expect.objectContaining({ id: 't-1', url: 'https://example.com/a', worldScript: 'WORLD', pageScript: 'PAGE' }));
+  });
+
+  // 잡는 결함: 페이지가 새 창으로 연 탭이 웹뷰를 또 만들어, 원래 페이지와 이어진 웹뷰가 화면에 나오지 않는다. 뒤에 열려도 바로 넘겨받는다.
+  it('takes over the webview of a page-opened tab instead of creating one', async () => {
+    setVisible(false);
+    m.born = true;
+    await mount();
+    expect(m.open).not.toHaveBeenCalled();
+    expect(m.calls).toEqual(['hide']);
+    setVisible(true);
+    await flush();
+    m.handler!({ type: 'painted', id: 't-1' });
+    expect(m.setHole).toHaveBeenCalled();
   });
 
   // 잡는 결함: 에이전트가 백그라운드에 연 탭의 웹뷰가 없어 곧바로 read·click을 할 수 없다.

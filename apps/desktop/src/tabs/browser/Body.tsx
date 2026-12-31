@@ -12,8 +12,9 @@ import { closeTab, focusTab, openFileTab, setTabData, errorText, state } from '.
 import { AddressBar } from './AddressBar';
 import { classifyAddress } from './address';
 import { FileViewer } from './FileViewer';
+import { linkedFile } from './popups';
 import { WebPage } from './WebPage';
-import { navigate } from './api';
+import { isBorn, navigate } from './api';
 import './browser.css';
 import { DialogBox } from './agent/DialogBox';
 import { createEffect } from 'solid-js';
@@ -37,6 +38,9 @@ export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visibl
     const c = target();
     return c.kind === 'web' && missingPort(device(), c.url) === null ? toLocal(device(), c.url) : null;
   };
+  /** 페이지가 새 창으로 연 탭은 주소가 정해지기 전에도 웹뷰가 있다. 주소는 페이지가 알려 온다. */
+  const popup = untrack(() => isBorn(props.tab.id));
+  const webUrl = createMemo<string>((prev) => pageUrl() ?? prev, 'about:blank');
   createEffect(() => {
     const c = target();
     const port = c.kind === 'web' ? missingPort(device(), c.url) : null;
@@ -118,13 +122,16 @@ export function BrowserBody(props: { tab: Tab & { data: BrowserTabData }; visibl
             }}
           />
         </Match>
-        <Match when={pageUrl()}>
+        <Match when={pageUrl() ?? popup}>
           <WebPage
             tabId={props.tab.id}
             workspacePath={workspacePath()}
-            url={pageUrl()!}
+            url={webUrl()}
             rescue={rescue}
             onNavigationStart={(url) => refreshPorts(device(), url)}
+            onNavigationFinished={(url) => {
+              void linkedFile(props.tab.id, url).then((file) => file !== null && setTabData(props.tab.id, { address: pathOf(file) }));
+            }}
             visible={props.visible}
             focused={props.focused}
             onSubmit={submit}

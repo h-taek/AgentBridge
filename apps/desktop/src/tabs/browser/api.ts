@@ -36,7 +36,11 @@ export type BrowserEvent =
   /** 메인 프레임 이동을 시작했다(진행 막대를 켠다). */
   | { type: 'navStart'; id: string }
   /** 메인 프레임 이동이 실패했다(취소는 오지 않는다). `message`는 웹 엔진의 오류 문구다. */
-  | { type: 'failed'; id: string; domain: string; code: number; message: string; url: string | null };
+  | { type: 'failed'; id: string; domain: string; code: number; message: string; url: string | null }
+  /** 이 탭의 페이지가 새 창을 열었다. 웹뷰(`popup`)는 이미 있다. */
+  | { type: 'popup'; id: string; popup: string; link: boolean }
+  /** 이 탭의 페이지가 자기 창을 닫았다(`window.close`). */
+  | { type: 'closed'; id: string };
 
 const listeners = new Set<(e: BrowserEvent) => void>();
 let subscribed: Promise<void> | null = null;
@@ -52,6 +56,17 @@ export function subscribe(): Promise<void> {
   })();
   return subscribed;
 }
+
+/** 모든 탭 웹뷰의 이벤트를 받는다. */
+export function onAnyEvent(fn: (e: BrowserEvent) => void): void {
+  listeners.add(fn);
+}
+
+/** 페이지가 새 창으로 열어 웹뷰가 이미 있는 탭. 탭 몸체가 넘겨받을 때까지 둔다. */
+const born = new Set<string>();
+export const markBorn = (id: string): void => void born.add(id);
+export const isBorn = (id: string): boolean => born.has(id);
+export const takeBorn = (id: string): boolean => born.delete(id);
 
 /** 이 탭 웹뷰의 이벤트만 받는다. 돌려받은 함수로 뗀다. */
 export function onEvents(id: string, fn: (e: BrowserEvent) => void): () => void {

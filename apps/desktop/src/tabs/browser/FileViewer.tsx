@@ -16,6 +16,11 @@ import { agentTabId } from './agent/owners';
 import { VIEWER_SITE } from './siteZoom';
 import { markGone } from './live';
 
+/** 뷰어를 연 탭마다, 그 뷰어 서버의 주소가 가리키는 워크스페이스 파일을 찾는 함수. */
+const viewers = new Map<string, (url: string) => Promise<string | null>>();
+/** `tabId` 탭의 뷰어 서버가 내보낸 페이지의 파일. 아니면 null. */
+export const viewerFile = (tabId: string, url: string): Promise<string | null> => viewers.get(tabId)?.(url) ?? Promise.resolve(null);
+
 async function fileExists(path: string): Promise<boolean> {
   const at = path.lastIndexOf('/');
   try { return (await fsList(path.slice(0, at) || '/')).some((e) => e.path === path); }
@@ -92,24 +97,27 @@ export function FileViewer(props: {
       setDetail(t('browser.serverFailed'));
     }
   }
+  /** 이 뷰어 서버가 내보낸 페이지의 파일. 아니면 null. */
+  async function fileOf(url: string): Promise<string | null> {
+    if (!viewerId || !src()) return null;
+    try {
+      const parsed = new URL(url);
+      if (parsed.origin !== new URL(src()!).origin) return null;
+      const result = await request('viewer.resolve', { viewerId, url: parsed.pathname }, device);
+      return registeredPath(result.file, await realRoot, rootNow);
+    } catch { return null; }
+  }
   async function confirmPage(url: string) {
     const id = viewerId;
     const nav = ++navigation;
     confirmed = -1;
-    if (!id || !src()) return;
-    let parsed: URL;
-    try { parsed = new URL(url); } catch { return; }
-    if (parsed.origin !== new URL(src()!).origin) return;
-    try {
-      const result = await request('viewer.resolve', { viewerId: id, url: parsed.pathname }, device);
-      const mapped = registeredPath(result.file, await realRoot, rootNow);
-      if (disposed || viewerId !== id || navigation !== nav) return;
-      confirmed = nav;
-      setViewingFile(true);
-      setPage(mapped);
-      reported = mapped;
-      props.onPage(mapped);
-    } catch { /* 서버가 내보내지 않은 페이지다. */ }
+    const mapped = await fileOf(url);
+    if (mapped === null || disposed || viewerId !== id || navigation !== nav) return;
+    confirmed = nav;
+    setViewingFile(true);
+    setPage(mapped);
+    reported = mapped;
+    props.onPage(mapped);
   }
   function pageChanged(url: string) {
     if (!src() || disposed) return;
@@ -148,7 +156,8 @@ export function FileViewer(props: {
     onCleanup(() => { offChanged(); offReady(); });
     void start(props.file, props.root);
   });
-  onCleanup(() => { disposed = true; ++generation; ++navigation; closeViewer(); });
+  viewers.set(untrack(() => props.tabId), fileOf);
+  onCleanup(() => { viewers.delete(props.tabId); disposed = true; ++generation; ++navigation; closeViewer(); });
   createEffect(on(() => props.file, (file) => {
     if (file === reported) return;
     reported = file;

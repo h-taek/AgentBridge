@@ -10,7 +10,7 @@ vi.mock('../../state/actions', () => ({ findTab: () => ({ path: '/repo' }) }));
 vi.mock('../../state/store', () => ({ state: {}, closeTab: vi.fn(), focusTab: vi.fn(), openFileTab: vi.fn(), setTabData: (...args: unknown[]) => m.update(...args) }));
 vi.mock('./FileViewer', () => ({ FileViewer: (props: unknown) => { m.viewer = props; onCleanup(m.removed); return <div data-probe="viewer" />; } }));
 vi.mock('./WebPage', () => ({ WebPage: () => <div data-probe="web" /> }));
-vi.mock('./api', () => ({ navigate: m.navigate }));
+vi.mock('./api', () => ({ navigate: m.navigate, isBorn: () => false }));
 const { BrowserBody } = await import('./Body');
 
 it('keeps the same viewer when its page leaves the server and returns', async () => {

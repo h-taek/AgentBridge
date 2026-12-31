@@ -183,7 +183,9 @@ export function WebPage(props: {
       lastBounds = bounds;
       corners = cornersOf(stage);
       attached = untrack(win);
-      await api.open({ id, window: windowIdOf(attached), url: reportedUrl, bounds, visible: props.visible, radius: corners.radius, worldScript: script, pageScript: pageScript() });
+      // 페이지가 새 창으로 연 탭은 웹뷰가 이미 있다. 넘겨받아 이 자리에 맞춘다.
+      if (api.takeBorn(id)) await api.move(id, windowIdOf(attached), corners.radius);
+      else await api.open({ id, window: windowIdOf(attached), url: reportedUrl, bounds, visible: props.visible, radius: corners.radius, worldScript: script, pageScript: pageScript() });
       if (disposed) {
         void api.close(id).catch(() => undefined);
         return;
@@ -221,7 +223,7 @@ export function WebPage(props: {
 
   // 처음 보일 때 만든다(앱을 다시 띄워 되살린 탭은 보이기 전에는 웹뷰를 만들지 않는다).
   createEffect(() => {
-    if ((props.visible || isAwake(id)) && !opened() && !failed()) void startOpen();
+    if ((props.visible || isAwake(id) || api.isBorn(id)) && !opened() && !failed()) void startOpen();
   });
 
   let poll: ReturnType<typeof setTimeout> | undefined;

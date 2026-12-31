@@ -22,6 +22,7 @@ import { formatConsole, formatNetwork } from '../page/format';
 import { presetViewport, setViewport, viewportOf, type ColorScheme } from '../viewport';
 import { agentTabId, grant, grantOpened, isCut, onCut, openerOf, ownerOf, tabFromAgentId, wake } from './owners';
 import { recordsOf, resetRecords } from './records';
+import { holderOf } from './session';
 import { setSummary } from './summary';
 import { answerDialog, dialogOf, onDialog, type BrowserDialog } from './dialog';
 
@@ -111,22 +112,17 @@ function tab(id: string, ctx: Context): string {
   if (!actual || !found || found.tab.kind !== 'browser') throw new Error(`${id} 탭이 없다.`);
   if (ownerOf(actual)?.sessionId === ctx.sessionId) return actual;
   if (isCut(actual, ctx.sessionId)) throw new Error(`${id}은 사용자가 조작을 끊은 탭이다. 이 세션은 다룰 수 없다.`);
-  if (inUse(actual)) throw new Error(`${id}은 다른 세션이 쓰는 중이다.`);
+  if (holderOf(actual)) throw new Error(`${id}은 다른 세션이 쓰는 중이다.`);
   if (found.path !== workspaceOf(ctx)?.path) throw new Error(`${id}은 이 세션이 다룰 수 있는 탭이 아니다.`);
   grant(actual, { sessionId: ctx.sessionId });
   return actual;
 }
 const workspaceOf = (ctx: Context) => state.workspaces.find((w) => w.workspaceId === ctx.workspaceId);
-/** 도는 세션이 쥔 탭. 끝난 세션의 탭은 쥔 세션이 없는 것으로 본다. */
-function inUse(tabId: string): boolean {
-  const owner = ownerOf(tabId)?.sessionId;
-  return owner !== undefined && Object.values(state.sessions).flat().some((s) => s.sessionId === owner && s.running);
-}
 /** `browser tabs`의 줄 끝에 붙는 탭의 처지. */
 function standing(tabId: string, sessionId: string): string {
   if (ownerOf(tabId)?.sessionId !== sessionId) {
     if (isCut(tabId, sessionId)) return '사용자가 조작을 끊은 탭';
-    if (inUse(tabId)) return '다른 세션이 쓰는 중';
+    if (holderOf(tabId)) return '다른 세션이 쓰는 중';
   }
   const opener = openerOf(tabId);
   if (!opener) return '사용자가 연 탭';

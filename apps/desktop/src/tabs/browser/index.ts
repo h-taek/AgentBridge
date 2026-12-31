@@ -4,6 +4,7 @@ import { startDialogEvents } from './agent/dialog';
 import { t } from '../../i18n';
 import { defineTabKind } from '../registry';
 import { BrowserBody, type BrowserTabData } from './Body';
+import { startPopups } from './popups';
 import { fileTitle } from './viewerModel';
 
 function hostOf(address: string): string {
@@ -16,6 +17,7 @@ function hostOf(address: string): string {
 
 void startDialogEvents().catch(() => undefined);
 startBrowserAgentEvents();
+startPopups();
 
 export default defineTabKind<BrowserTabData>({
   id: 'browser',
