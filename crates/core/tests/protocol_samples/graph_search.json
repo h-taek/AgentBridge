@@ -1,0 +1,25 @@
+{
+  "kind": "reply",
+  "type": "P.RequestResult<\"graph.search\">",
+  "line": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "result": [
+      {
+        "path": "a.ts"
+      }
+    ]
+  },
+  "integers": [],
+  "absent": [
+    [
+      "0",
+      "function"
+    ],
+    [
+      "0",
+      "line"
+    ]
+  ],
+  "nulls": []
+}

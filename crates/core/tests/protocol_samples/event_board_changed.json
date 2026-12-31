@@ -1,0 +1,15 @@
+{
+  "kind": "event",
+  "type": "P.Event",
+  "line": {
+    "method": "board.changed",
+    "jsonrpc": "2.0"
+  },
+  "integers": [],
+  "absent": [
+    [
+      "params"
+    ]
+  ],
+  "nulls": []
+}

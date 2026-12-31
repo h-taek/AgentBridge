@@ -1,0 +1,25 @@
+{
+  "kind": "request",
+  "type": "P.RequestParams<\"hook.event\">",
+  "line": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "method": "hook.event",
+    "params": {
+      "agent": "codex",
+      "event": "Stop",
+      "stdin": "{}",
+      "env": {
+        "CODEX_THREAD_ID": "t1"
+      }
+    }
+  },
+  "integers": [],
+  "absent": [
+    [
+      "env",
+      "ANTIGRAVITY_CONVERSATION_ID"
+    ]
+  ],
+  "nulls": []
+}

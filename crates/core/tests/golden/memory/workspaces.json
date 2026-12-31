@@ -1,0 +1,81 @@
+{
+  "repos": [
+    "repos/a",
+    "repos/b"
+  ],
+  "scenes": [
+    {
+      "name": "first",
+      "before": null,
+      "record": [
+        "<base>/repos/a"
+      ],
+      "after": "{\n  \"workspaces\": [\n    \"<base>/repos/a\"\n  ]\n}\n"
+    },
+    {
+      "name": "same-again",
+      "before": "{\n  \"workspaces\": [\n    \"<base>/repos/a\"\n  ]\n}\n",
+      "record": [
+        "<base>/repos/a"
+      ],
+      "after": "{\n  \"workspaces\": [\n    \"<base>/repos/a\"\n  ]\n}\n"
+    },
+    {
+      "name": "gone-removed",
+      "before": "{\n  \"workspaces\": [\n    \"<base>/gone\",\n    \"<base>/repos/a\"\n  ]\n}\n",
+      "record": [
+        "<base>/repos/a"
+      ],
+      "after": "{\n  \"workspaces\": [\n    \"<base>/repos/a\"\n  ]\n}\n"
+    },
+    {
+      "name": "two-clones",
+      "before": null,
+      "record": [
+        "<base>/repos/a",
+        "<base>/repos/b"
+      ],
+      "after": "{\n  \"workspaces\": [\n    \"<base>/repos/a\",\n    \"<base>/repos/b\"\n  ]\n}\n"
+    },
+    {
+      "name": "broken",
+      "before": "not json",
+      "record": [
+        "<base>/repos/a"
+      ],
+      "after": "{\n  \"workspaces\": [\n    \"<base>/repos/a\"\n  ]\n}\n"
+    },
+    {
+      "name": "not-array",
+      "before": "{\"workspaces\": \"x\"}",
+      "record": [
+        "<base>/repos/a"
+      ],
+      "after": "{\n  \"workspaces\": [\n    \"<base>/repos/a\"\n  ]\n}\n"
+    },
+    {
+      "name": "junk-entries",
+      "before": "{\"workspaces\":[\"\",5,\"<base>/repos/a\"]}",
+      "record": [
+        "<base>/repos/a"
+      ],
+      "after": "{\"workspaces\":[\"\",5,\"<base>/repos/a\"]}"
+    },
+    {
+      "name": "null-json",
+      "before": "null",
+      "record": [
+        "<base>/repos/a"
+      ],
+      "after": "{\n  \"workspaces\": [\n    \"<base>/repos/a\"\n  ]\n}\n"
+    },
+    {
+      "name": "compact-same",
+      "before": "{\"workspaces\":[\"<base>/repos/a\"],\"extra\":1}",
+      "record": [
+        "<base>/repos/a"
+      ],
+      "after": "{\"workspaces\":[\"<base>/repos/a\"],\"extra\":1}"
+    }
+  ]
+}

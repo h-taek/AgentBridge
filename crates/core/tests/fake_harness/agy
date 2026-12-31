@@ -1,0 +1,14 @@
+#!/bin/sh
+# 가짜 agy: 새 대화 id를 만들거나 `--conversation <id>`를 이어 한 턴(PreInvocation → transcript → Stop fullyIdle).
+. "$(dirname "$0")/common.sh"
+cid="$(arg_after --conversation "$@" || printf 'fake-agy-%s' "$$")"
+base="$HOME/.gemini/antigravity-cli"
+mkdir -p "$base/conversations" "$base/brain/$cid/.system_generated/logs"
+printf 'db' > "$base/conversations/$cid.db"
+t="$base/brain/$cid/.system_generated/logs/transcript_full.jsonl"
+n=$(cat "$t" 2>/dev/null | wc -l | tr -d ' ')
+hook agy PreInvocation "{\"conversationId\":\"$cid\"}"
+printf '%s\n' "{\"step_index\":$n,\"type\":\"USER_INPUT\",\"source\":\"USER_EXPLICIT\",\"content\":\"hi\"}" >> "$t"
+printf '%s\n' "{\"step_index\":$((n + 1)),\"type\":\"PLANNER_RESPONSE\",\"source\":\"MODEL\",\"content\":\"hello\"}" >> "$t"
+hook agy Stop "{\"conversationId\":\"$cid\",\"transcriptPath\":\"$t\",\"fullyIdle\":true}"
+stay

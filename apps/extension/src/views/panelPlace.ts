@@ -1,12 +1,22 @@
-// 닫기를 취소한 탭을 닫히기 직전 자리로 되살린다 (0.8.0 spec/02 §2).
+// 탭 자리 판정 — 새 세션 탭을 열 칸과 잠금·해제(spec/02 2.8절), 닫기 취소 뒤 되살리기(2.2절).
 //
-// 판정만 여기 둔다 — chatPanel은 node-pty를 물고 있어 그대로는 테스트에서 못 부른다(closeConfirm과
-// 같은 이유). 자리를 기록하고 IDE 명령을 보내는 자리는 chatPanel에 남는다.
+// 판정만 여기 두고, 자리를 기록하고 IDE 명령을 보내는 자리는 chatPanel에 둔다.
+
+interface TabSnapshot<U = unknown> {
+  label: string;
+  /** Ergane 세션 탭인가 (`ergane.chat`). */
+  chat: boolean;
+  /** 그 칸에서 지금 보이는 앞 탭인가. */
+  active?: boolean;
+  /** 파일 탭이면 그 파일의 URI. 파일이 아니면 없다. */
+  fileUri?: U;
+}
 
 // tabGroups.all을 그대로 옮긴 것. 그룹 순서가 곧 컬럼 순서다.
-export interface GroupSnapshot {
+export interface GroupSnapshot<U = unknown> {
   column: number | undefined;
-  tabs: { label: string; chat: boolean }[];
+  active?: boolean;
+  tabs: TabSnapshot<U>[];
 }
 
 export interface Spot {
@@ -33,7 +43,7 @@ export type RestorePlan =
   | { kind: 'fallback' };
 
 // 그룹 포커스 명령이 여덟째까지라 그 너머 자리는 다루지 않는다.
-export const MAX_RESTORE_COLUMN = 8;
+const MAX_RESTORE_COLUMN = 8;
 
 // 제목으로 찾는다. 같은 제목의 채팅 탭이 둘이면 앞의 것을 고른다.
 export function locate(groups: GroupSnapshot[], label: string): Spot | undefined {
@@ -60,83 +70,65 @@ export function planRestore(place: Place | undefined, groupCount: number): Resto
   return { kind: 'join', column: place.column, index: place.index };
 }
 
-// ─── 새 탭을 열 칸 (0.10.0 spec/04 §7) ────────────────────────────────
+// ─── 새 탭을 열 칸과 잠금·해제(spec/02 2.8절) ─────────────────────────
 //
-// 메인·서브를 가리지 않는 한 규칙이다. 탭 하나가 칸 하나를 차지하도록 편집 영역을 바둑판으로 나눈다:
-// 빈 칸 → 맨 오른쪽에 새 세로줄(최소 폭까지) → 줄 수가 가장 적은 세로줄 중 맨 오른쪽 아래(최소
-// 높이까지) → 맨 왼쪽 위 칸에 겹치기.
+// 메인·서브를 가리지 않고 한 칸에 모은다:
+//   1. Ergane 탭만 있는 칸(활성 칸 → 번호가 가장 작은 칸) → Ergane 탭이 섞인 칸(같은 순서). 잠금은 건드리지 않는다.
+//   2. Ergane 탭이 없고 빈 칸 하나뿐이면 그 칸에 열고 잠근다.
+//   3. 둘 다 아니면 오른쪽(설정이 down이면 아래)에 새 칸을 만들어 열고 잠근다.
 
-// 칸 하나의 최소 크기(터미널 열·행). research/05.
-export const PANE_MIN_COLS = 50;
-export const PANE_MIN_ROWS = 30;
-// 칸 번호로 다룰 수 있는 칸 수. 칸 포커스 명령이 여덟째까지다.
-export const MAX_PANES = 8;
+export type PlacePick =
+  | { kind: 'join'; column: number; lock: boolean }
+  | { kind: 'new'; direction: 'right' | 'down' };
 
-/** 편집 영역 바둑판. columns[i]는 왼쪽에서 i번째 세로줄의 칸 번호(viewColumn)를 위에서 아래 순서로. */
-export interface Grid {
-  columns: number[][];
-  /** 탭이 없는 칸 번호. */
-  empty: number[];
+function pickColumn(candidates: (GroupSnapshot & { column: number })[]): number {
+  const active = candidates.find((g) => g.active);
+  if (active) return active.column;
+  return candidates.reduce((a, b) => (a.column <= b.column ? a : b)).column;
 }
 
-/** 열린 AgentBridge 탭 하나가 알린 터미널 크기와 그 탭의 칸. 편집 영역 크기를 어림한다. */
-export interface PaneMeasure {
-  column: number;
-  cols: number;
-  rows: number;
+export function pickGroup(
+  groups: readonly GroupSnapshot[],
+  sideDirection: 'right' | 'down' = 'right',
+): PlacePick {
+  const valid = groups.filter((g): g is GroupSnapshot & { column: number } => g.column !== undefined);
+  const pure = valid.filter((g) => g.tabs.length > 0 && g.tabs.every((t) => t.chat));
+  if (pure.length > 0) return { kind: 'join', column: pickColumn(pure), lock: false };
+  const mixed = valid.filter((g) => g.tabs.some((t) => t.chat));
+  if (mixed.length > 0) return { kind: 'join', column: pickColumn(mixed), lock: false };
+  if (groups.length === 0) return { kind: 'join', column: 1, lock: true };
+  if (groups.length === 1 && valid.length === 1 && valid[0].tabs.length === 0) {
+    return { kind: 'join', column: valid[0].column, lock: true };
+  }
+  return { kind: 'new', direction: sideDirection };
 }
 
-export type TilePick =
-  // 그 칸에 탭으로 연다. empty면 빈 칸을 채운 것이다(그 칸은 이 탭만 갖게 된다).
-  | { kind: 'join'; column: number; empty: boolean }
-  // 이웃 칸에 포커스를 주고 그 오른쪽·아래에 새 칸을 끼운다. 새 칸은 이웃 + 1번이다.
-  | { kind: 'split'; neighbor: number; direction: 'right' | 'down' };
-
-interface LayoutNode {
-  groups?: LayoutNode[];
-}
+export type UnlockPlan<U = unknown> =
+  | { kind: 'none' }
+  | { kind: 'unlock-active' }
+  | { kind: 'unlock-uri'; uri: U };
 
 /**
- * vscode.getEditorLayout 결과를 세로줄 목록으로 바꾼다. 칸 번호는 레이아웃을 깊이 우선으로 훑은
- * 순서다(칸 포커스 명령과 같은 순서). 맨 위가 가로 배치(orientation 0)면 자식 하나가 세로줄 하나,
- * 세로 배치면 전체가 세로줄 하나다. 더 깊이 나뉜 칸은 그 세로줄의 칸으로 펼친다.
+ * Ergane 탭이 닫힌 뒤 잠금을 풀지 판정한다(spec/02 2.8절):
+ *   - 마지막 탭까지 닫혀 빈 칸 하나만 남았으면 그 활성 칸의 잠금을 푼다.
+ *   - 닫힌 칸에 Ergane 탭이 더 없고 파일 탭만 남았으며, 모든 칸의 앞 탭이 파일이면 그 파일 URI로 잠금을 푼다.
  */
-export function gridColumns(layout: { orientation?: number; groups?: LayoutNode[] } | undefined): number[][] {
-  const groups = layout?.groups ?? [];
-  let next = 1;
-  const take = (n: LayoutNode): number[] => (n.groups && n.groups.length > 0 ? n.groups.flatMap(take) : [next++]);
-  if (groups.length === 0) return [[1]];
-  return layout?.orientation === 1 ? [groups.flatMap(take)] : groups.map(take);
-}
-
-export function pickTile(grid: Grid, measure?: PaneMeasure): TilePick {
-  if (grid.empty.length > 0) return { kind: 'join', column: Math.min(...grid.empty), empty: true };
-  const cols = grid.columns.filter((c) => c.length > 0);
-  if (cols.length === 0) return { kind: 'join', column: 1, empty: true };
-  const first = cols[0][0];
-  const overlap: TilePick = { kind: 'join', column: first, empty: false };
-  const panes = cols.reduce((n, c) => n + c.length, 0);
-  if (panes >= MAX_PANES) return overlap;
-  const rightTop = cols[cols.length - 1][0];
-
-  // 편집 영역 크기를 모르면(AgentBridge 탭이 없거나 그 칸을 못 찾으면) 오른쪽에 붙인다.
-  const at = measure ? cols.findIndex((c) => c.includes(measure.column)) : -1;
-  if (!measure || at < 0) return { kind: 'split', neighbor: rightTop, direction: 'right' };
-
-  // 칸 크기를 고르게 맞추므로 전체 = 한 칸 × 칸 수다.
-  const totalCols = measure.cols * cols.length;
-  const totalRows = measure.rows * cols[at].length;
-  if (Math.floor(totalCols / (cols.length + 1)) >= PANE_MIN_COLS) {
-    return { kind: 'split', neighbor: rightTop, direction: 'right' };
+export function planUnlock<U>(
+  groups: readonly GroupSnapshot<U>[],
+  closedColumn: number | undefined,
+): UnlockPlan<U> {
+  if (groups.length === 1 && groups[0].tabs.length === 0) {
+    return { kind: 'unlock-active' };
   }
-  const fewest = Math.min(...cols.map((c) => c.length));
-  let target = -1;
-  cols.forEach((c, i) => {
-    if (c.length === fewest) target = i;
+  if (closedColumn === undefined) return { kind: 'none' };
+  const group = groups.find((g) => g.column === closedColumn);
+  if (!group || group.tabs.length === 0) return { kind: 'none' };
+  if (!group.tabs.every((t) => !t.chat && t.fileUri !== undefined)) return { kind: 'none' };
+  const allShowingFiles = groups.every((g) => {
+    const front = g.tabs.find((t) => t.active);
+    return front !== undefined && !front.chat && front.fileUri !== undefined;
   });
-  if (Math.floor(totalRows / (fewest + 1)) >= PANE_MIN_ROWS) {
-    const column = cols[target];
-    return { kind: 'split', neighbor: column[column.length - 1], direction: 'down' };
-  }
-  return overlap;
+  if (!allShowingFiles) return { kind: 'none' };
+  const front = group.tabs.find((t) => t.active) ?? group.tabs[0];
+  return { kind: 'unlock-uri', uri: front.fileUri! };
 }

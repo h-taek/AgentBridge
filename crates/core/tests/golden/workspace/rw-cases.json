@@ -1,0 +1,101 @@
+[
+  {
+    "name": "full-with-unknown-keys/updateMeta-title",
+    "workspaceId": "proj-ab12",
+    "input": "{\n  \"workspaceId\": \"proj-ab12\",\n  \"title\": \"프로젝트 😀\",\n  \"createdAt\": \"2025-12-01T00:00:00.000Z\",\n  \"updatedAt\": \"2025-12-02T00:00:00.000Z\",\n  \"workspacePath\": \"/golden/proj\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": \"abc\",\n      \"createdAt\": \"2025-12-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\",\n      \"title\": \"a b\\u0001\",\n      \"futureField\": {\n        \"nested\": [\n          1,\n          2.5,\n          null,\n          true\n        ]\n      }\n    },\n    {\n      \"sessionId\": \"22222222-2222-4222-8222-222222222222\",\n      \"model\": \"codex\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2025-12-01T00:00:01.000Z\",\n      \"closedAt\": \"2025-12-01T01:00:00.000Z\",\n      \"parentSessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"agentName\": \"sub\",\n      \"subModel\": \"m\",\n      \"subEffort\": \"low\",\n      \"lastChattedAt\": \"2025-12-01T00:30:00.000Z\",\n      \"cleanedAt\": \"2025-12-01T02:00:00.000Z\",\n      \"mergedAt\": \"x\",\n      \"roundKeptAt\": \"y\",\n      \"boardHiddenAt\": \"z\",\n      \"lastOpenedAt\": \"q\"\n    }\n  ],\n  \"primarySessionId\": \"11111111-1111-4111-8111-111111111111\",\n  \"compactionInProgress\": {\n    \"pid\": 4242,\n    \"startedAt\": 1767225600000\n  },\n  \"codexHookTrust\": \"trusted\",\n  \"folderMark\": {\n    \"dev\": \"16777234\",\n    \"ino\": \"12345678901234567\",\n    \"birthtimeNs\": \"1700000000123456789\"\n  },\n  \"futureTop\": {\n    \"a\": [],\n    \"b\": {}\n  }\n}",
+    "op": "updateMeta-title",
+    "error": null,
+    "output": "{\n  \"workspaceId\": \"proj-ab12\",\n  \"title\": \"바뀐 제목\",\n  \"createdAt\": \"2025-12-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-01-06T00:00:00.000Z\",\n  \"workspacePath\": \"/golden/proj\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": \"abc\",\n      \"createdAt\": \"2025-12-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\",\n      \"title\": \"a b\\u0001\",\n      \"futureField\": {\n        \"nested\": [\n          1,\n          2.5,\n          null,\n          true\n        ]\n      }\n    },\n    {\n      \"sessionId\": \"22222222-2222-4222-8222-222222222222\",\n      \"model\": \"codex\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2025-12-01T00:00:01.000Z\",\n      \"closedAt\": \"2025-12-01T01:00:00.000Z\",\n      \"parentSessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"agentName\": \"sub\",\n      \"subModel\": \"m\",\n      \"subEffort\": \"low\",\n      \"lastChattedAt\": \"2025-12-01T00:30:00.000Z\",\n      \"cleanedAt\": \"2025-12-01T02:00:00.000Z\",\n      \"mergedAt\": \"x\",\n      \"roundKeptAt\": \"y\",\n      \"boardHiddenAt\": \"z\",\n      \"lastOpenedAt\": \"q\"\n    }\n  ],\n  \"primarySessionId\": \"11111111-1111-4111-8111-111111111111\",\n  \"compactionInProgress\": {\n    \"pid\": 4242,\n    \"startedAt\": 1767225600000\n  },\n  \"codexHookTrust\": \"trusted\",\n  \"folderMark\": {\n    \"dev\": \"16777234\",\n    \"ino\": \"12345678901234567\",\n    \"birthtimeNs\": \"1700000000123456789\"\n  },\n  \"futureTop\": {\n    \"a\": [],\n    \"b\": {}\n  }\n}"
+  },
+  {
+    "name": "full-with-unknown-keys/updateMeta-folderMark",
+    "workspaceId": "proj-ab12",
+    "input": "{\n  \"workspaceId\": \"proj-ab12\",\n  \"title\": \"프로젝트 😀\",\n  \"createdAt\": \"2025-12-01T00:00:00.000Z\",\n  \"updatedAt\": \"2025-12-02T00:00:00.000Z\",\n  \"workspacePath\": \"/golden/proj\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": \"abc\",\n      \"createdAt\": \"2025-12-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\",\n      \"title\": \"a b\\u0001\",\n      \"futureField\": {\n        \"nested\": [\n          1,\n          2.5,\n          null,\n          true\n        ]\n      }\n    },\n    {\n      \"sessionId\": \"22222222-2222-4222-8222-222222222222\",\n      \"model\": \"codex\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2025-12-01T00:00:01.000Z\",\n      \"closedAt\": \"2025-12-01T01:00:00.000Z\",\n      \"parentSessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"agentName\": \"sub\",\n      \"subModel\": \"m\",\n      \"subEffort\": \"low\",\n      \"lastChattedAt\": \"2025-12-01T00:30:00.000Z\",\n      \"cleanedAt\": \"2025-12-01T02:00:00.000Z\",\n      \"mergedAt\": \"x\",\n      \"roundKeptAt\": \"y\",\n      \"boardHiddenAt\": \"z\",\n      \"lastOpenedAt\": \"q\"\n    }\n  ],\n  \"primarySessionId\": \"11111111-1111-4111-8111-111111111111\",\n  \"compactionInProgress\": {\n    \"pid\": 4242,\n    \"startedAt\": 1767225600000\n  },\n  \"codexHookTrust\": \"trusted\",\n  \"folderMark\": {\n    \"dev\": \"16777234\",\n    \"ino\": \"12345678901234567\",\n    \"birthtimeNs\": \"1700000000123456789\"\n  },\n  \"futureTop\": {\n    \"a\": [],\n    \"b\": {}\n  }\n}",
+    "op": "updateMeta-folderMark",
+    "error": null,
+    "output": "{\n  \"workspaceId\": \"proj-ab12\",\n  \"title\": \"프로젝트 😀\",\n  \"createdAt\": \"2025-12-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-01-06T00:00:00.000Z\",\n  \"workspacePath\": \"/golden/proj\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": \"abc\",\n      \"createdAt\": \"2025-12-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\",\n      \"title\": \"a b\\u0001\",\n      \"futureField\": {\n        \"nested\": [\n          1,\n          2.5,\n          null,\n          true\n        ]\n      }\n    },\n    {\n      \"sessionId\": \"22222222-2222-4222-8222-222222222222\",\n      \"model\": \"codex\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2025-12-01T00:00:01.000Z\",\n      \"closedAt\": \"2025-12-01T01:00:00.000Z\",\n      \"parentSessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"agentName\": \"sub\",\n      \"subModel\": \"m\",\n      \"subEffort\": \"low\",\n      \"lastChattedAt\": \"2025-12-01T00:30:00.000Z\",\n      \"cleanedAt\": \"2025-12-01T02:00:00.000Z\",\n      \"mergedAt\": \"x\",\n      \"roundKeptAt\": \"y\",\n      \"boardHiddenAt\": \"z\",\n      \"lastOpenedAt\": \"q\"\n    }\n  ],\n  \"primarySessionId\": \"11111111-1111-4111-8111-111111111111\",\n  \"compactionInProgress\": {\n    \"pid\": 4242,\n    \"startedAt\": 1767225600000\n  },\n  \"codexHookTrust\": \"trusted\",\n  \"folderMark\": {\n    \"dev\": \"1\",\n    \"ino\": \"2\",\n    \"birthtimeNs\": \"3\"\n  },\n  \"futureTop\": {\n    \"a\": [],\n    \"b\": {}\n  }\n}"
+  },
+  {
+    "name": "full-with-unknown-keys/updateSession",
+    "workspaceId": "proj-ab12",
+    "input": "{\n  \"workspaceId\": \"proj-ab12\",\n  \"title\": \"프로젝트 😀\",\n  \"createdAt\": \"2025-12-01T00:00:00.000Z\",\n  \"updatedAt\": \"2025-12-02T00:00:00.000Z\",\n  \"workspacePath\": \"/golden/proj\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": \"abc\",\n      \"createdAt\": \"2025-12-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\",\n      \"title\": \"a b\\u0001\",\n      \"futureField\": {\n        \"nested\": [\n          1,\n          2.5,\n          null,\n          true\n        ]\n      }\n    },\n    {\n      \"sessionId\": \"22222222-2222-4222-8222-222222222222\",\n      \"model\": \"codex\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2025-12-01T00:00:01.000Z\",\n      \"closedAt\": \"2025-12-01T01:00:00.000Z\",\n      \"parentSessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"agentName\": \"sub\",\n      \"subModel\": \"m\",\n      \"subEffort\": \"low\",\n      \"lastChattedAt\": \"2025-12-01T00:30:00.000Z\",\n      \"cleanedAt\": \"2025-12-01T02:00:00.000Z\",\n      \"mergedAt\": \"x\",\n      \"roundKeptAt\": \"y\",\n      \"boardHiddenAt\": \"z\",\n      \"lastOpenedAt\": \"q\"\n    }\n  ],\n  \"primarySessionId\": \"11111111-1111-4111-8111-111111111111\",\n  \"compactionInProgress\": {\n    \"pid\": 4242,\n    \"startedAt\": 1767225600000\n  },\n  \"codexHookTrust\": \"trusted\",\n  \"folderMark\": {\n    \"dev\": \"16777234\",\n    \"ino\": \"12345678901234567\",\n    \"birthtimeNs\": \"1700000000123456789\"\n  },\n  \"futureTop\": {\n    \"a\": [],\n    \"b\": {}\n  }\n}",
+    "op": "updateSession",
+    "error": null,
+    "output": "{\n  \"workspaceId\": \"proj-ab12\",\n  \"title\": \"프로젝트 😀\",\n  \"createdAt\": \"2025-12-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-01-06T00:00:00.000Z\",\n  \"workspacePath\": \"/golden/proj\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": \"abc\",\n      \"createdAt\": \"2025-12-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\",\n      \"futureField\": {\n        \"nested\": [\n          1,\n          2.5,\n          null,\n          true\n        ]\n      },\n      \"lastChattedAt\": \"2026-01-05T00:00:00.000Z\"\n    },\n    {\n      \"sessionId\": \"22222222-2222-4222-8222-222222222222\",\n      \"model\": \"codex\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2025-12-01T00:00:01.000Z\",\n      \"closedAt\": \"2025-12-01T01:00:00.000Z\",\n      \"parentSessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"agentName\": \"sub\",\n      \"subModel\": \"m\",\n      \"subEffort\": \"low\",\n      \"lastChattedAt\": \"2025-12-01T00:30:00.000Z\",\n      \"cleanedAt\": \"2025-12-01T02:00:00.000Z\",\n      \"mergedAt\": \"x\",\n      \"roundKeptAt\": \"y\",\n      \"boardHiddenAt\": \"z\",\n      \"lastOpenedAt\": \"q\"\n    }\n  ],\n  \"primarySessionId\": \"11111111-1111-4111-8111-111111111111\",\n  \"compactionInProgress\": {\n    \"pid\": 4242,\n    \"startedAt\": 1767225600000\n  },\n  \"codexHookTrust\": \"trusted\",\n  \"folderMark\": {\n    \"dev\": \"16777234\",\n    \"ino\": \"12345678901234567\",\n    \"birthtimeNs\": \"1700000000123456789\"\n  },\n  \"futureTop\": {\n    \"a\": [],\n    \"b\": {}\n  }\n}"
+  },
+  {
+    "name": "minimal-missing-defaults/updateMeta-title",
+    "workspaceId": "min-0001",
+    "input": "{\n  \"workspaceId\": \"min-0001\",\n  \"title\": \"t\",\n  \"createdAt\": \"2025-01-01T00:00:00.000Z\",\n  \"updatedAt\": \"2025-01-01T00:00:00.000Z\",\n  \"workspacePath\": \"/golden/min\"\n}",
+    "op": "updateMeta-title",
+    "error": null,
+    "output": "{\n  \"workspaceId\": \"min-0001\",\n  \"title\": \"바뀐 제목\",\n  \"createdAt\": \"2025-01-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-01-06T00:00:00.000Z\",\n  \"workspacePath\": \"/golden/min\",\n  \"sessions\": [],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null\n}"
+  },
+  {
+    "name": "minimal-missing-defaults/updateMeta-folderMark",
+    "workspaceId": "min-0001",
+    "input": "{\n  \"workspaceId\": \"min-0001\",\n  \"title\": \"t\",\n  \"createdAt\": \"2025-01-01T00:00:00.000Z\",\n  \"updatedAt\": \"2025-01-01T00:00:00.000Z\",\n  \"workspacePath\": \"/golden/min\"\n}",
+    "op": "updateMeta-folderMark",
+    "error": null,
+    "output": "{\n  \"workspaceId\": \"min-0001\",\n  \"title\": \"t\",\n  \"createdAt\": \"2025-01-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-01-06T00:00:00.000Z\",\n  \"workspacePath\": \"/golden/min\",\n  \"sessions\": [],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"1\",\n    \"ino\": \"2\",\n    \"birthtimeNs\": \"3\"\n  }\n}"
+  },
+  {
+    "name": "minimal-missing-defaults/updateSession",
+    "workspaceId": "min-0001",
+    "input": "{\n  \"workspaceId\": \"min-0001\",\n  \"title\": \"t\",\n  \"createdAt\": \"2025-01-01T00:00:00.000Z\",\n  \"updatedAt\": \"2025-01-01T00:00:00.000Z\",\n  \"workspacePath\": \"/golden/min\"\n}",
+    "op": "updateSession",
+    "error": "session not found: 11111111-1111-4111-8111-111111111111",
+    "output": "{\n  \"workspaceId\": \"min-0001\",\n  \"title\": \"t\",\n  \"createdAt\": \"2025-01-01T00:00:00.000Z\",\n  \"updatedAt\": \"2025-01-01T00:00:00.000Z\",\n  \"workspacePath\": \"/golden/min\"\n}"
+  },
+  {
+    "name": "null-primary-and-trailing-newline/updateMeta-title",
+    "workspaceId": "nl-0001",
+    "input": "{\n  \"workspaceId\": \"nl-0001\",\n  \"title\": \"t\",\n  \"createdAt\": \"c\",\n  \"updatedAt\": \"u\",\n  \"workspacePath\": \"/p\",\n  \"sessions\": [],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null\n}\n",
+    "op": "updateMeta-title",
+    "error": null,
+    "output": "{\n  \"workspaceId\": \"nl-0001\",\n  \"title\": \"바뀐 제목\",\n  \"createdAt\": \"c\",\n  \"updatedAt\": \"2026-01-06T00:00:00.000Z\",\n  \"workspacePath\": \"/p\",\n  \"sessions\": [],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null\n}"
+  },
+  {
+    "name": "null-primary-and-trailing-newline/updateMeta-folderMark",
+    "workspaceId": "nl-0001",
+    "input": "{\n  \"workspaceId\": \"nl-0001\",\n  \"title\": \"t\",\n  \"createdAt\": \"c\",\n  \"updatedAt\": \"u\",\n  \"workspacePath\": \"/p\",\n  \"sessions\": [],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null\n}\n",
+    "op": "updateMeta-folderMark",
+    "error": null,
+    "output": "{\n  \"workspaceId\": \"nl-0001\",\n  \"title\": \"t\",\n  \"createdAt\": \"c\",\n  \"updatedAt\": \"2026-01-06T00:00:00.000Z\",\n  \"workspacePath\": \"/p\",\n  \"sessions\": [],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"1\",\n    \"ino\": \"2\",\n    \"birthtimeNs\": \"3\"\n  }\n}"
+  },
+  {
+    "name": "null-primary-and-trailing-newline/updateSession",
+    "workspaceId": "nl-0001",
+    "input": "{\n  \"workspaceId\": \"nl-0001\",\n  \"title\": \"t\",\n  \"createdAt\": \"c\",\n  \"updatedAt\": \"u\",\n  \"workspacePath\": \"/p\",\n  \"sessions\": [],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null\n}\n",
+    "op": "updateSession",
+    "error": "session not found: 11111111-1111-4111-8111-111111111111",
+    "output": "{\n  \"workspaceId\": \"nl-0001\",\n  \"title\": \"t\",\n  \"createdAt\": \"c\",\n  \"updatedAt\": \"u\",\n  \"workspacePath\": \"/p\",\n  \"sessions\": [],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null\n}\n"
+  },
+  {
+    "name": "legacy-empty-object",
+    "workspaceId": "legacy-0001",
+    "input": "{}",
+    "legacySessions": "[{\"sessionId\":\"11111111-1111-4111-8111-111111111111\",\"model\":\"claude\",\"name\":\"옛 세션\",\"createdAt\":\"2025-06-01T00:00:00.000Z\",\"lastActiveAt\":\"2025-06-02T00:00:00.000Z\",\"active\":true,\"modelSessionId\":\"old-1\"},{\"sessionId\":\"22222222-2222-4222-8222-222222222222\",\"model\":\"codex\",\"createdAt\":\"2025-06-01T01:00:00.000Z\",\"active\":false},{\"sessionId\":\"not-a-uuid\",\"model\":\"claude\"},{\"sessionId\":\"33333333-3333-4333-8333-333333333333\"},\"junk\"]",
+    "op": "load",
+    "error": null,
+    "output": "{\n  \"workspaceId\": \"legacy-0001\",\n  \"title\": \"Workspace legacy-0\",\n  \"createdAt\": \"2025-06-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-01-06T00:00:00.000Z\",\n  \"workspacePath\": \"\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": \"old-1\",\n      \"createdAt\": \"2025-06-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"title\": \"옛 세션\",\n      \"kind\": \"cli\",\n      \"lastChattedAt\": \"2025-06-02T00:00:00.000Z\"\n    },\n    {\n      \"sessionId\": \"22222222-2222-4222-8222-222222222222\",\n      \"model\": \"codex\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2025-06-01T01:00:00.000Z\",\n      \"closedAt\": \"2026-01-06T00:00:00.000Z\",\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": \"11111111-1111-4111-8111-111111111111\",\n  \"compactionInProgress\": null\n}"
+  },
+  {
+    "name": "legacy-empty-no-sessions-file",
+    "workspaceId": "legacy-0001",
+    "input": "{}",
+    "legacySessions": null,
+    "op": "load",
+    "error": null,
+    "output": "{\n  \"workspaceId\": \"legacy-0001\",\n  \"title\": \"Workspace legacy-0\",\n  \"createdAt\": \"2026-01-06T00:00:00.000Z\",\n  \"updatedAt\": \"2026-01-06T00:00:00.000Z\",\n  \"workspacePath\": \"\",\n  \"sessions\": [],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null\n}"
+  },
+  {
+    "name": "legacy-with-title-path",
+    "workspaceId": "legacy-0001",
+    "input": "{\"title\":\"제목\",\"workspacePath\":\"/golden/legacy\",\"codexHookTrust\":\"pending\",\"folderMark\":{\"dev\":\"1\",\"ino\":\"2\",\"birthtimeNs\":\"3\"}}",
+    "legacySessions": "[{\"sessionId\":\"11111111-1111-4111-8111-111111111111\",\"model\":\"claude\",\"name\":\"옛 세션\",\"createdAt\":\"2025-06-01T00:00:00.000Z\",\"lastActiveAt\":\"2025-06-02T00:00:00.000Z\",\"active\":true,\"modelSessionId\":\"old-1\"},{\"sessionId\":\"22222222-2222-4222-8222-222222222222\",\"model\":\"codex\",\"createdAt\":\"2025-06-01T01:00:00.000Z\",\"active\":false},{\"sessionId\":\"not-a-uuid\",\"model\":\"claude\"},{\"sessionId\":\"33333333-3333-4333-8333-333333333333\"},\"junk\"]",
+    "op": "load",
+    "error": null,
+    "output": "{\n  \"workspaceId\": \"legacy-0001\",\n  \"title\": \"제목\",\n  \"createdAt\": \"2025-06-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-01-06T00:00:00.000Z\",\n  \"workspacePath\": \"/golden/legacy\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": \"old-1\",\n      \"createdAt\": \"2025-06-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"title\": \"옛 세션\",\n      \"kind\": \"cli\",\n      \"lastChattedAt\": \"2025-06-02T00:00:00.000Z\"\n    },\n    {\n      \"sessionId\": \"22222222-2222-4222-8222-222222222222\",\n      \"model\": \"codex\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2025-06-01T01:00:00.000Z\",\n      \"closedAt\": \"2026-01-06T00:00:00.000Z\",\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": \"11111111-1111-4111-8111-111111111111\",\n  \"compactionInProgress\": null,\n  \"codexHookTrust\": \"pending\"\n}"
+  }
+]

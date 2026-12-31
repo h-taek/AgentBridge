@@ -1,0 +1,92 @@
+[
+  {
+    "path": "/Users/golden",
+    "home": "/Users/golden",
+    "blocked": "~"
+  },
+  {
+    "path": "/Users/golden/.codex",
+    "home": "/Users/golden",
+    "blocked": "~/.codex"
+  },
+  {
+    "path": "/Users/golden/.codex/x/y",
+    "home": "/Users/golden",
+    "blocked": "~/.codex"
+  },
+  {
+    "path": "/Users/golden/.agents",
+    "home": "/Users/golden",
+    "blocked": "~/.agents"
+  },
+  {
+    "path": "/Users/golden/.gemini/a",
+    "home": "/Users/golden",
+    "blocked": "~/.gemini"
+  },
+  {
+    "path": "/Users/golden/.claude",
+    "home": "/Users/golden",
+    "blocked": "~/.claude"
+  },
+  {
+    "path": "/Users/golden/.claude/projects",
+    "home": "/Users/golden",
+    "blocked": "~/.claude"
+  },
+  {
+    "path": "/Users/golden/.antigravity",
+    "home": "/Users/golden",
+    "blocked": "~/.antigravity"
+  },
+  {
+    "path": "/Users/golden/.antigravity-ide/z",
+    "home": "/Users/golden",
+    "blocked": "~/.antigravity-ide"
+  },
+  {
+    "path": "/Users/golden/.antigravitycli",
+    "home": "/Users/golden",
+    "blocked": "~/.antigravitycli"
+  },
+  {
+    "path": "/Users/golden/.codexish",
+    "home": "/Users/golden",
+    "blocked": null
+  },
+  {
+    "path": "/Users/golden/proj",
+    "home": "/Users/golden",
+    "blocked": null
+  },
+  {
+    "path": "/Users/golden/proj/.codex",
+    "home": "/Users/golden",
+    "blocked": null
+  },
+  {
+    "path": "/Users/goldenx/.codex",
+    "home": "/Users/golden",
+    "blocked": null
+  },
+  {
+    "path": "/elsewhere/.codex",
+    "home": "/Users/golden",
+    "blocked": null
+  },
+  {
+    "path": "/Users",
+    "home": "/Users/golden",
+    "blocked": null
+  },
+  {
+    "path": "/Users/golden/./.codex",
+    "home": "/Users/golden",
+    "blocked": "~/.codex"
+  },
+  {
+    "path": "/Users/golden/a/../.claude",
+    "home": "/Users/golden",
+    "blocked": "~/.claude"
+  }
+]

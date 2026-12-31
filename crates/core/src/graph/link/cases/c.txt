@@ -1,0 +1,307 @@
+#### `if (c) LOG(x);`의 대문자 이름은 꾸밈 매크로가 아니라 부르는 것이다
+== a.c
+#define MY_CHECK(x) ((x) > 0)
+void LOG_ERROR(int x) {}
+void run(int cond, int x) {
+    if (cond)
+        LOG_ERROR(x);
+    if (cond) MY_CHECK(x);
+}
+== b.cpp
+struct Foo { void work() {} };
+void run() {
+    Foo MY_OBJ(1);
+    MY_OBJ.work();
+}
+== 기대
+a.c:run -> a.c:1, a.c:2
+b.cpp:run -> b.cpp:1
+
+#### 넣은 머리말에 선언한 함수는 정의가 하나뿐이면 확실하다
+== app.h
+void style_apply(int a);
+char *grid_make(void);
+== far.c
+void hidden(void) {}
+== grid.c
+#include "app.h"
+char *grid_make(void) { return 0; }
+== main.c
+#include "app.h"
+void run(void) { style_apply(1); grid_make(); hidden(); }
+== style.c
+#include "app.h"
+void style_apply(int a) {}
+== 기대
+main.c:run -> far.c:1?, grid.c:2, style.c:2
+
+#### 여러 문법으로 묶은 이름은 바깥의 같은 이름이 아니다
+== a.c
+typedef struct A { void (*run)(void); } A;
+typedef struct B { void (*run)(void); } B;
+void helper(void) {}
+void t06(int x) { void (*helper[2])(void); helper(); }
+== 기대
+a.c:t06 !> a.c:3
+
+#### 버리는 매크로 인자
+== t.c
+#define IGNORE(x) 0
+#define USE(x) (x)
+int leaf(void) { return 2; }
+int drop_it(void) { return IGNORE(leaf()); }
+int keep_it(void) { return USE(leaf()); }
+== 기대
+t.c:drop_it !> t.c:3
+t.c:keep_it +> t.c:3
+
+#### 구조체와 같은 이름의 함수·괄호 캐스트
+== s.h
+struct stat_it { int a; };
+typedef unsigned long big_t;
+typedef struct stat_it *ref_t;
+int stat_it(int fd, struct stat_it *out);
+== s.c
+#include "s.h"
+int stat_it(int fd, struct stat_it *out) { return 0; }
+== m.c
+#include "s.h"
+void m1(void) { struct stat_it b; stat_it(1, &b); }
+void m2(int x) { big_t y = (big_t)(x); (void)y; }
+void m3(void) { ref_t (*getter)(int); (void)getter; }
+== 기대
+m.c:m1 => s.c:2
+m.c:m2 ->
+m.c:m3 ->
+
+#### __attribute__ 안
+== a.c
+char *format(char *fmt, ...) { return fmt; }
+void fatal(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void other(void) {}
+== 기대
+a.c: ->
+
+#### 플랫폼 폴더
+== include/api.h
+void api_close(int h);
+== src/unix/core.c
+#include "../../include/api.h"
+void api_close(int h) {}
+== src/win/core.c
+#include "../../include/api.h"
+void api_close(int h) {}
+== test/t.c
+#include "../include/api.h"
+void t(void) { api_close(1); }
+== 기대
+test/t.c:t => src/unix/core.c:2, src/win/core.c:2
+
+#### 문법마다 하나씩
+== a.c
+#include <stdlib.h>
+typedef struct item { int n; struct item *next; void (*cb)(int); } item_t;
+typedef void (*handler)(int);
+static void own(int x) {}
+static void other(int x) {}
+item_t *mk(void) { return malloc(1); }
+int (*getf(void))(int) { return 0; }
+void direct(void) { own(1); }
+void fp(void) { void (*f)(int) = own; f(1); }
+void fpt(void) { handler f = own; f(1); }
+void fpa(void) { handler f = &own; (*f)(1); }
+void fld(void) { item_t it; it.cb = own; it.cb(1); }
+void desig(void) { item_t it = { .cb = own }; it.cb(1); }
+void arrf(void) { handler hs[] = { own, other }; hs[0](1); }
+void pass(handler h) { h(1); }
+void usepass(void) { pass(own); }
+void tern(int c) { (c ? own : other)(1); }
+void sz(void) { int x = sizeof(item_t); own(sizeof x); }
+void mac(void) { if (1) own(2); else other(2); }
+void cast(void) { ((item_t *)mk())->n = 1; }
+void comma(void) { own(1), other(2); }
+void sw(int k) { switch (k) { case 1: own(1); break; default: other(1); } }
+void lbl(void) { goto x; x: own(1); }
+int knr(a) int a; { own(a); return 1; }
+== 기대
+a.c:direct +> a.c:4
+a.c:fp +> a.c:4
+a.c:fpt +> a.c:4
+a.c:fpa +> a.c:4
+a.c:fld +> a.c:4
+a.c:desig +> a.c:4
+a.c:pass +> a.c:4
+a.c:tern +> a.c:4, a.c:5
+a.c:sz +> a.c:4
+a.c:mac +> a.c:4, a.c:5
+a.c:cast +> a.c:6
+a.c:comma +> a.c:4, a.c:5
+a.c:sw +> a.c:4, a.c:5
+a.c:lbl +> a.c:4
+a.c:knr +> a.c:4
+
+#### 매크로를 앞에 붙인 생성자
+== a.h
+struct V { int data() const { return 1; } };
+struct B {
+  int* data;
+  FMT_CONSTEXPR20 B()
+      : data(alloc(3)) {}
+  FMT_CONSTEXPR20 ~B() { drop(data); }
+  int n() { return 1; }
+};
+int go(B& b) { return b.n(); }
+== 기대
+a.h: !> a.h:1
+a.h:B !> a.h:1
+a.h:go => a.h:7
+
+#### 매크로가 버린 인자와 글자 속 이름
+== a.c
+#define FIRST(a,b) a
+#define DROP(x) "x"
+void f(void){}
+void g(void){}
+void call(void){FIRST(f(),g());}
+void str(void){(void)DROP(f());}
+== 기대
+a.c:call => a.c:1, a.c:3
+a.c:str => a.c:2
+
+#### 차례로 채운 구조체
+== a.c
+void f(void){}
+struct S {void (*cb)(void);};
+struct S s={f};
+void call(void){s.cb();}
+== 기대
+a.c:call => a.c:1
+
+#### static 전방 선언
+== a.c
+static int parse(void);
+DEFINE_PARSER(parse)
+void a(void){ parse(); }
+== b.c
+int parse(void){ return 0; }
+== 기대
+a.c:a !> b.c:1
+
+#### 속성을 붙인 클래스
+== a.h
+#define MY_API_
+class MY_API_ [[nodiscard]] Res { public: bool Passed() const { return true; } };
+class MY_API_ [[nodiscard]] Info {
+ public:
+  const Res* result() const { return &r_; }
+ private:
+  Res r_;
+};
+bool ok(const Info* i) { return i->result()->Passed(); }
+== 기대
+a.h:ok => a.h:2, a.h:5
+
+#### 바탕 클래스의 생성자를 고른다
+== a.h
+namespace n {
+class Base { public:
+  Base(int a) {}
+  Base(const char* s, int b) {}
+};
+template <class T> class Box { public: Box(T t) {} };
+}
+class Own { public: Own(int a) {} };
+class Kid : public n::Base { public:
+  Kid() : n::Base("x", 1), own_(2) {}
+  Own own_;
+};
+class Two : public n::Box<int> { public: Two() : n::Box<int>(1) {} };
+== 기대
+a.h:Kid => a.h:4, a.h:8
+a.h:Two => a.h:6
+
+#### 다른 구현 파일의 매크로
+== b.h
+void f(void);
+== b.c
+#include "b.h"
+#ifdef NDEBUG
+#define chk(e) (void)(e)
+#endif
+void f(void) { chk(1); }
+== a.c
+#include <chk.h>
+#include "b.h"
+void g(void) { chk(1); }
+== 기대
+a.c:g =>
+b.c:f => b.c:3
+
+#### 조건 안에서만 정한 매크로는 표준 함수를 가린 것일 수 있다
+== b.h
+#ifndef B_H
+#define B_H
+#ifdef _WIN32
+#define connect(a) my_connect(a)
+#endif
+#ifndef likely
+#define likely(x) (x)
+#endif
+#ifdef DEBUG
+#define LOG(x) puts(x)
+#else
+#define LOG(x)
+#endif
+#define PLAIN(x) (x)
+#endif
+== a.c
+#include "b.h"
+void f(void) { connect(1); }
+void g(void) { likely(1); }
+void h(void) { LOG(1); }
+void i(void) { PLAIN(1); }
+== 기대
+a.c:f -> b.h:4?
+a.c:g => b.h:7
+a.c:h => b.h:10, b.h:12
+a.c:i => b.h:14
+
+#### 이름이 같은 함수가 다른 프로그램에도 있다
+== lib/all.h
+int write_int(int n);
+== lib/gen.c
+#include "all.h"
+int write_int(int n) { return n; }
+== app/java.c
+#include "../lib/all.h"
+int f(void) { return write_int(1); }
+== app/demo.c
+int write_int(int n) { return n + 1; }
+int main(void) { return write_int(2); }
+== 기대
+app/java.c:f => lib/gen.c:2
+
+#### 형 변환 뒤에 적은 매크로
+== a.c
+struct chain { int n; };
+#define MY_SPACE(c) ((c)->n)
+long f(struct chain *c) {
+  long n = (long) MY_SPACE(c);
+  return n;
+}
+== 기대
+a.c:f => a.c:2
+
+#### 다른 파일에 넣는 조각에서 부른 것
+== util.h
+static inline int extract(int v, int s) { return v >> s; }
+== other/util.c
+int extract(int v, int s) { return v; }
+== decode.inc.c
+static int decode(int insn) { return extract(insn, 1) + own(insn); }
+== tr.c
+#include "util.h"
+static int own(int x) { return x; }
+#include "decode.inc.c"
+== 기대
+decode.inc.c:decode => tr.c:2, util.h:1

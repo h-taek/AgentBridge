@@ -1,0 +1,12 @@
+#!/bin/sh
+# 가짜 claude: --session-id/--resume의 id로 한 턴(UserPromptSubmit → transcript → Stop).
+. "$(dirname "$0")/common.sh"
+sid="$(arg_after --session-id "$@" || arg_after --resume "$@")"
+dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/-fake"
+mkdir -p "$dir"
+t="$dir/$sid.jsonl"
+hook claude UserPromptSubmit "{\"session_id\":\"$sid\",\"prompt\":\"hi\"}"
+printf '%s\n' "{\"type\":\"user\",\"promptSource\":\"typed\",\"uuid\":\"u-$$\",\"timestamp\":\"2026-12-16T00:00:00.000Z\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}" >> "$t"
+printf '%s\n' "{\"type\":\"assistant\",\"timestamp\":\"2026-12-16T00:00:01.000Z\",\"message\":{\"role\":\"assistant\",\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"hello\"}]}}" >> "$t"
+hook claude Stop "{\"session_id\":\"$sid\",\"transcript_path\":\"$t\"}"
+stay

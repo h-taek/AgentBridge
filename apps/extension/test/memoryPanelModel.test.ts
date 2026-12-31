@@ -7,7 +7,8 @@ import {
   collapseCommand,
   orderMemoryRows,
   isProfileDocPath,
-  shouldRefreshOnProfileFileChange,
+  toArchiveCard,
+  toHookBadgeItems,
 } from '../src/views/memoryPanelModel';
 
 describe('orderMemoryRows', () => {
@@ -53,7 +54,7 @@ describe('collapseCommand', () => {
 });
 
 describe('isProfileDocPath', () => {
-  const docsDir = '/tmp/agentbridge/global/profiles/default/docs';
+  const docsDir = '/tmp/ergane/global/profiles/default/docs';
 
   it('프로필 docs 아래 .md 파일만 허용한다', () => {
     assert.equal(isProfileDocPath(docsDir, `${docsDir}/conventions/no-emoji.md`), true);
@@ -65,7 +66,7 @@ describe('isProfileDocPath', () => {
   });
 
   it('프로필 폴더 바깥(폴더 맨 위 index.md 포함), 상위 탈출(..), 비-md 파일은 거른다', () => {
-    assert.equal(isProfileDocPath(docsDir, '/tmp/agentbridge/global/profiles/default/index.md'), false);
+    assert.equal(isProfileDocPath(docsDir, '/tmp/ergane/global/profiles/default/index.md'), false);
     assert.equal(isProfileDocPath(docsDir, `${docsDir}/../index.md`), false);
     assert.equal(isProfileDocPath(docsDir, `${docsDir}/../../other.md`), false);
     assert.equal(isProfileDocPath(docsDir, `${docsDir}/conventions/note.txt`), false);
@@ -74,10 +75,27 @@ describe('isProfileDocPath', () => {
   });
 });
 
-describe('shouldRefreshOnProfileFileChange', () => {
-  it('.md 변경만 참이다 — 원자적 쓰기의 임시 파일과 빈 경로는 거른다', () => {
-    assert.equal(shouldRefreshOnProfileFileChange('projects/repo/docs/build.md'), true);
-    assert.equal(shouldRefreshOnProfileFileChange('profiles/default/docs/no-emoji.md.123.tmp'), false);
-    assert.equal(shouldRefreshOnProfileFileChange(null), false);
+describe('toArchiveCard · toHookBadgeItems', () => {
+  const snapshot = {
+    name: 'compressed_1.jsonl', archivedAt: '2026-09-01T00:00:00.000Z', turnCount: 3,
+    ir: {
+      contextId: 'c', meta: { createdAt: 'a', updatedAt: '2026-08-31T00:00:00.000Z', lastModel: 'claude', workspacePath: '/r' },
+      intent: { goal: '목표 하나' },
+      decisions: [{}, {}], files: [{}], commands: [], tests: [{}], pending: [{}, {}, {}],
+    },
+  } as unknown as Parameters<typeof toArchiveCard>[0];
+
+  it('스냅샷 한 장을 목표·갱신 시각·항목 수로 줄인다', () => {
+    assert.deepEqual(toArchiveCard(snapshot), {
+      intentGoal: '목표 하나',
+      updatedAt: '2026-08-31T00:00:00.000Z',
+      counts: { decisions: 2, files: 1, commands: 0, tests: 1, pending: 3 },
+    });
+  });
+
+  it('훅 문제는 웹뷰가 읽는 model 필드로 옮긴다', () => {
+    assert.deepEqual(toHookBadgeItems([{ harness: 'codex', kind: 'install', reason: '설치 실패' }]), [
+      { model: 'codex', reason: '설치 실패' },
+    ]);
   });
 });

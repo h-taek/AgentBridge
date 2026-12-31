@@ -1,16 +1,9 @@
 import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
-import { getSessions, type SessionMeta } from '../core/sessionRegistry';
-import * as workspaceStore from '../core/workspaceStore';
-import { whenWorkspaceReady } from '../core/workspaceReady';
-import {
-  readSessionActivityInputs,
-  computeSessionActivity,
-  type SessionActivity,
-} from '@agentbridge/core';
-import { buildSessionRows, needsTwistColumn, type SessionRowView } from './sessionsViewModel';
-import type { UsageStore } from '../core/usage/usageStore';
-import { buildUsageStrip, type UsageStripView } from './usageViewModel';
+import type { CoreApi } from '../core/coreApi';
+import { buildSessionRows, needsTwistColumn, relativeTimeLabels, type SessionRowView } from './sessionsViewModel';
+import { toSessionEntries, type SessionEntry } from './sessionTreeModel';
+import { buildUsageStrip, toUsageMap, type UsageMap, type UsageStripView } from './usageViewModel';
 
 // 세션 목록. 0.6.0에서 기본 트리를 웹뷰로 바꿨다 — 사용량 줄을 헤더 바로 아래 한 줄로 두려면
 // 이 자리가 우리가 그릴 수 있는 면이어야 했다. 별도 뷰로 두면 섹션 하나가 늘고, 확장은 뷰의
@@ -19,34 +12,61 @@ import { buildUsageStrip, type UsageStripView } from './usageViewModel';
 // 트리가 공짜로 해주던 것(접기, 우클릭, 키보드)은 여기서 직접 만든다. 판정은 전부
 // sessionsViewModel·usageViewModel에 있고 이 파일의 스크립트는 받은 것을 그리기만 한다 —
 // 웹뷰 스크립트는 tsc가 보지 않기 때문이다.
+//
+// 목록은 core의 session.list를 받아 그린다. 다시 받는 때는 sessions.changed·붙을 때·뷰가 보일 때뿐이다(폴링 없음).
 
 const COLLAPSED_KEY = 'sessionsView.collapsed';
 
 export interface SessionsViewActions {
-  open(session: SessionMeta): void;
-  rename(session: SessionMeta): void;
-  delete(session: SessionMeta): void;
+  open(session: SessionEntry): void;
+  rename(session: SessionEntry): void;
+  delete(session: SessionEntry): void;
+  setPinned(session: SessionEntry, pinned: boolean): void;
 }
 
 export class SessionsViewProvider implements vscode.WebviewViewProvider {
-  static readonly viewType = 'agentbridge.sessions';
+  static readonly viewType = 'ergane.sessions';
 
   private view: vscode.WebviewView | undefined;
-  private sessions: SessionMeta[] = [];
+  private sessions: SessionEntry[] = [];
+  private canPin = false;
   private rows: SessionRowView[] = [];
+  private usage: UsageMap = {};
   private selected: string | undefined;
   private width = 320;
-  private lastSnapshot: string | undefined;
 
   constructor(
     private readonly assets: vscode.Uri,
-    private readonly usage: UsageStore,
+    private readonly api: CoreApi,
     private readonly storage: vscode.Memento,
     private readonly actions: SessionsViewActions,
   ) {}
 
   get visible(): boolean {
     return this.view?.visible ?? false;
+  }
+
+  /** 이 창이 보는 워크스페이스의 세션 목록(명령이 id로 세션을 찾는 근거). */
+  getSessions(): readonly SessionEntry[] {
+    return this.sessions;
+  }
+
+  /**
+   * core 이벤트를 받아 다시 그리게 이어 붙인다.
+   * @param tabActivated 세션 탭이 활성화될 때(chatPanelEvents) — 그 행을 고르고 보이는 자리로 끌어온다.
+   */
+  subscribe(tabActivated?: vscode.Event<{ sessionId: string }>): vscode.Disposable[] {
+    return [
+      ...(tabActivated ? [tabActivated(({ sessionId }) => this.select(sessionId))] : []),
+      this.api.on('sessions.changed', ({ workspaceId }) => {
+        if (workspaceId === this.api.workspace()?.workspaceId) void this.refresh();
+      }),
+      this.api.on('usage.changed', () => void this.loadUsage()),
+      this.api.onConnected(() => {
+        void this.refresh();
+        void this.loadUsage();
+      }),
+    ];
   }
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
@@ -61,7 +81,7 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
       switch (msg.type) {
         case 'ready':
           void this.refresh();
-          void this.usage.refresh();
+          void this.loadUsage(true);
           break;
         case 'width':
           if (typeof msg.width === 'number') {
@@ -78,6 +98,9 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
         case 'delete':
           this.withSession(msg.id, (s) => this.actions.delete(s));
           break;
+        case 'pin':
+          this.withSession(msg.id, (s) => this.actions.setPinned(s, !s.pinnedAt));
+          break;
         case 'toggle':
           if (msg.id) void this.toggle(msg.id);
           break;
@@ -86,15 +109,20 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
       }
     });
 
+    // 폐기된 웹뷰 핸들을 쥐고 있지 않는다 — 새 웹뷰가 이미 붙었으면 그것은 건드리지 않는다.
+    webviewView.onDidDispose(() => {
+      if (this.view === webviewView) this.view = undefined;
+    });
+
     webviewView.onDidChangeVisibility(() => {
       if (webviewView.visible) {
         void this.refresh();
-        void this.usage.refresh();
+        void this.loadUsage(true);
       }
     });
   }
 
-  private withSession(id: string | undefined, run: (s: SessionMeta) => void): void {
+  private withSession(id: string | undefined, run: (s: SessionEntry) => void): void {
     const session = this.sessions.find((s) => s.sessionId === id);
     if (session) run(session);
   }
@@ -108,7 +136,8 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
     if (next.has(sessionId)) next.delete(sessionId);
     else next.add(sessionId);
     await this.storage.update(COLLAPSED_KEY, [...next]);
-    await this.refresh();
+    this.rebuild();
+    this.post();
   }
 
   /** 채팅 탭이 활성화되면 그 행을 고르고 보이는 자리로 끌어온다 (트리의 reveal 대체). */
@@ -117,63 +146,50 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
     void this.view?.webview.postMessage({ type: 'select', id: sessionId });
   }
 
+  /** 새로고침 명령: 세션 목록과 사용량을 모두 다시 받는다(사용량은 강제 갱신). */
+  async refreshAll(): Promise<void> {
+    await Promise.all([this.refresh(), this.loadUsage(true)]);
+  }
+
   async refresh(): Promise<void> {
-    await this.compute();
-    this.lastSnapshot = this.snapshot();
-    this.post();
-  }
-
-  /**
-   * 4초 폴링 전용. 행 데이터가 지난번과 같으면 다시 그리지 않는다.
-   * timeAgo는 매 렌더 달라지므로 스냅샷에서 뺀다 — 트리 때와 같은 규칙이다.
-   */
-  async refreshIfChanged(): Promise<void> {
-    if (!this.visible) return;
-    await this.compute();
-    const snapshot = this.snapshot();
-    if (snapshot === this.lastSnapshot) return;
-    this.lastSnapshot = snapshot;
-    this.post();
-  }
-
-  private snapshot(): string {
-    return JSON.stringify(
-      this.rows.map((r) => [r.sessionId, r.kind, r.name, r.iconKey, r.depth, r.collapsed, r.hasChildren]),
-    );
-  }
-
-  private async compute(): Promise<void> {
-    const folderUri = vscode.workspace.workspaceFolders?.[0]?.uri;
-    if (!folderUri) {
+    const ws = this.api.workspace();
+    if (!ws?.workspaceId) {
       this.sessions = [];
       this.rows = [];
+      this.post();
       return;
     }
-    await whenWorkspaceReady(); // 이어받기보다 먼저 새 워크스페이스를 만들지 않는다
-    const wid = workspaceStore.getOrCreateWorkspaceId(folderUri.fsPath);
-    const wsDir = workspaceStore.getWorkspacePath(wid);
-    this.sessions = await getSessions(wid);
+    try {
+      // 설정이 바뀌면 core가 sessions.changed도 보낸다.
+      const [items, settings] = await Promise.all([this.api.session.list({ workspaceId: ws.workspaceId }), this.api.settings.get({})]);
+      this.sessions = toSessionEntries(items);
+      this.canPin = settings.values['experimental.coordinator'];
+    } catch {
+      return; // 붙지 못했으면 다시 붙을 때(onConnected) 새로 받는다
+    }
+    this.rebuild();
+    this.post();
+  }
 
-    const activities = new Map<string, SessionActivity>();
-    await Promise.all(
-      this.sessions.map(async (s) => {
-        activities.set(s.sessionId, await this.computeActivity(s, wsDir));
-      }),
-    );
-
+  private rebuild(): void {
     this.rows = buildSessionRows({
       sessions: this.sessions,
-      activityOf: (id) => activities.get(id) ?? 'idle',
+      activityOf: (id) => this.sessions.find((s) => s.sessionId === id)?.activity ?? 'idle',
       collapsed: this.collapsed(),
+      canPin: this.canPin,
       now: Date.now(),
+      timeLabels: relativeTimeLabels((m) => vscode.l10n.t(m)),
     });
   }
 
-  private async computeActivity(session: SessionMeta, wsDir: string): Promise<SessionActivity> {
-    if (!session.active) return 'idle'; // 닫힘은 파일을 읽을 것도 없다
-    const inputs = await readSessionActivityInputs(wsDir, session.sessionId);
-    const viewedAt = session.lastOpenedAt ? new Date(session.lastOpenedAt).getTime() : undefined;
-    return computeSessionActivity({ ...inputs, viewedAt }, Date.now());
+  private async loadUsage(refresh = false): Promise<void> {
+    try {
+      const r = refresh ? await this.api.usage.refresh({}) : await this.api.usage.get({});
+      this.usage = toUsageMap(r.snapshots);
+      this.renderUsage();
+    } catch {
+      /* 붙지 못했으면 다시 붙을 때 받는다 */
+    }
   }
 
   private post(): void {
@@ -183,8 +199,10 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
       twistColumn: needsTwistColumn(this.rows),
       selected: this.selected ?? null,
       labels: {
-        rename: vscode.l10n.t('Rename Session'),
-        remove: vscode.l10n.t('Delete Session'),
+        rename: vscode.l10n.t('Rename session'),
+        remove: vscode.l10n.t('Delete session'),
+        pin: vscode.l10n.t('Pin'),
+        unpin: vscode.l10n.t('Unpin'),
       },
     });
     this.renderUsage();
@@ -192,7 +210,7 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
 
   renderUsage(): void {
     if (!this.view) return;
-    const strip = buildUsageStrip(this.usage.getAll(), this.width, Date.now());
+    const strip = buildUsageStrip(this.usage, this.width, Date.now());
     void this.view.webview.postMessage({
       type: 'usage',
       strip,
@@ -264,6 +282,12 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
     content:''; position:absolute; left:17px; top:0; bottom:0;
     border-left:1px solid var(--vscode-tree-indentGuidesStroke, rgba(128,128,128,.3));
   }
+  /* 오케스트레이터의 서브. */
+  .row.child.deep { padding-left:36px; }
+  .row.child.deep::after {
+    content:''; position:absolute; left:33px; top:0; bottom:0;
+    border-left:1px solid var(--vscode-tree-indentGuidesStroke, rgba(128,128,128,.3));
+  }
   .row:hover { background: var(--vscode-list-hoverBackground); }
   .row.selected { background: var(--vscode-list-inactiveSelectionBackground); }
   .row:focus-visible { outline:1px solid var(--vscode-focusBorder); outline-offset:-1px; }
@@ -285,13 +309,18 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
     flex-shrink:0;
     font-size:11px; color: var(--vscode-descriptionForeground);
   }
+  /* 고정된 행의 핀. 시간 대신 행 오른쪽 끝에 둔다. */
+  .ago svg { width:13px; height:13px; display:block; }
+  .ago:has(svg) { margin-left:auto; }
+  .ago:has(svg) + .acts { margin-left:0; }
   .acts { display:none; margin-left:auto; padding-left:8px; flex-shrink:0; gap:2px; }
   .row:hover .acts, .row:focus-within .acts { display:inline-flex; }
   .acts button {
     background:none; border:none; padding:2px; border-radius:4px; cursor:pointer;
     color: var(--vscode-icon-foreground); display:inline-flex;
   }
-  .acts button:hover { background: var(--vscode-toolbar-hoverBackground); }
+  .acts button:disabled { opacity:.4; cursor:default; }
+  .acts button:hover:enabled { background: var(--vscode-toolbar-hoverBackground); }
   .acts svg { width:14px; height:14px; }
   .acts button:first-child svg { width:13.3px; height:13.3px; }
 
@@ -317,7 +346,8 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
   }
   #menu.open { display:block; }
   #menu div { padding:4px 10px; border-radius:4px; cursor:pointer; font-size:12px; }
-  #menu div:hover { background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground)); }
+  #menu div.off { opacity:.5; cursor:default; }
+  #menu div:not(.off):hover { background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground)); }
 </style>
 </head>
 <body>
@@ -328,13 +358,26 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
 <script nonce="${nonce}">
 (function () {
   const api = acquireVsCodeApi();
-  const DOTS = ${JSON.stringify(dots.toString())};
+  // 밝은 테마 점은 dots/light/에 같은 이름으로 있다.
+  const dotSrc = (key) => {
+    const c = document.body.classList;
+    const light = c.contains('vscode-light') || c.contains('vscode-high-contrast-light');
+    return ${JSON.stringify(dots.toString())} + (light ? '/light/' : '/') + key;
+  };
+  new MutationObserver(() => {
+    for (const img of document.querySelectorAll('img.dot')) img.src = dotSrc(img.dataset.key);
+  }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   const usageEl = document.getElementById('usage');
   const listEl = document.getElementById('list');
   const menuEl = document.getElementById('menu');
   const tipEl = document.getElementById('tip');
   let selected = null;
-  let labels = { rename: 'Rename', remove: 'Delete' };
+  let labels = ${JSON.stringify({
+    rename: vscode.l10n.t('Rename session'),
+    remove: vscode.l10n.t('Delete session'),
+    pin: vscode.l10n.t('Pin'),
+    unpin: vscode.l10n.t('Unpin'),
+  })};
 
   const svg = (d, w) =>
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + (w || 2) +
@@ -343,6 +386,8 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
   const CHEVRON_DOWN = svg('<path d="M6 9l6 6 6-6"/>', 1.65);
   const EDIT = svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>', 1.8);
   const TRASH = svg('<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/>', 1.8);
+
+  const PIN = svg('<path d="M9 4h6l-1 6 3 3H7l3-3z"/><path d="M12 16v5"/>', 1.65).replace('fill="none"', 'fill="currentColor"');
 
   function showTip(el, lines) {
     if (!lines || !lines.length) return;
@@ -394,7 +439,7 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
     listEl.replaceChildren();
     for (const r of rows) {
       const row = document.createElement('div');
-      row.className = 'row' + (r.depth === 1 ? ' child' : '') + (r.sessionId === selected ? ' selected' : '');
+      row.className = 'row' + (r.depth > 0 ? ' child' : '') + (r.depth > 1 ? ' deep' : '') + (r.sessionId === selected ? ' selected' : '');
       row.dataset.id = r.sessionId;
       row.tabIndex = 0;
 
@@ -410,7 +455,8 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
 
       const dot = document.createElement('img');
       dot.className = 'dot';
-      dot.src = DOTS + '/' + r.iconKey;
+      dot.dataset.key = r.iconKey;
+      dot.src = dotSrc(r.iconKey);
 
       const name = document.createElement('span');
       name.className = 'name';
@@ -418,7 +464,8 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
 
       const ago = document.createElement('span');
       ago.className = 'ago';
-      ago.textContent = r.timeAgo;
+      if (r.pinned) ago.innerHTML = PIN;
+      else ago.textContent = r.timeAgo;
 
       const acts = document.createElement('span');
       acts.className = 'acts';
@@ -426,6 +473,7 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
         const b = document.createElement('button');
         b.innerHTML = icon;
         b.title = title;
+        b.disabled = kind === 'delete' && r.pinned;
         b.addEventListener('click', (e) => {
           e.stopPropagation();
           api.postMessage({ type: kind, id: r.sessionId });
@@ -436,7 +484,7 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
       row.append(twist, dot, name, ago, acts);
       row.addEventListener('click', () => open(r.sessionId));
       row.addEventListener('keydown', (e) => onKey(e, r));
-      row.addEventListener('contextmenu', (e) => showMenu(e, r.sessionId));
+      row.addEventListener('contextmenu', (e) => showMenu(e, r));
       listEl.appendChild(row);
     }
   }
@@ -459,15 +507,21 @@ export class SessionsViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  function showMenu(e, id) {
+  function showMenu(e, r) {
     e.preventDefault();
     menuEl.replaceChildren();
-    for (const [kind, label] of [['rename', labels.rename], ['delete', labels.remove]]) {
+    const pin = r.canPin ? [['pin', r.pinned ? labels.unpin : labels.pin]] : [];
+    for (const [kind, label] of [...pin, ['rename', labels.rename], ['delete', labels.remove]]) {
       const item = document.createElement('div');
       item.textContent = label;
+      if (kind === 'delete' && r.pinned) {
+        item.className = 'off';
+        menuEl.appendChild(item);
+        continue;
+      }
       item.addEventListener('click', () => {
         menuEl.classList.remove('open');
-        api.postMessage({ type: kind, id: id });
+        api.postMessage({ type: kind, id: r.sessionId });
       });
       menuEl.appendChild(item);
     }

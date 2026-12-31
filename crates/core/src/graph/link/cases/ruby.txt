@@ -1,0 +1,736 @@
+#### 블록이 받는 값의 타입을 안다
+== a.rb
+class Car
+  def drive
+  end
+end
+class Bike
+  def drive
+  end
+end
+def one
+  c = [Car.new]
+  c.each { |x| x.drive }
+end
+== 기대
+a.rb:one -> a.rb:1, a.rb:2
+
+#### 클래스 메서드 안의 `new`는 자기 클래스를 만든다
+== m.rb
+class Box
+  def self.read
+    box = new
+    box.read
+  end
+  def read
+  end
+end
+== 기대
+m.rb:read -> m.rb:1, m.rb:6
+
+#### 클래스 메서드에서 앞에 아무것도 없이 부른 것은 클래스 메서드다
+== m.rb
+class Box
+  def self.pick
+  end
+  def pick
+  end
+  def self.run
+    pick()
+  end
+end
+== 기대
+m.rb:run -> m.rb:2
+
+#### `describe` 블록에 섞은 모듈은 그 블록에서만 보인다
+== spec/a_spec.rb
+require_relative "helpers"
+describe "x" do
+  include Helpers
+  it("y") { make_app }
+end
+describe "z" do
+  it("y") { make_app }
+end
+== spec/helpers.rb
+module Helpers
+  def make_app
+  end
+end
+== spec/other.rb
+module Other
+  def make_app
+  end
+end
+== 기대
+spec/a_spec.rb@4 +> spec/helpers.rb:2
+
+#### 같은 줄의 블록
+== t.rb
+module M
+  def inner; end
+end
+describe('a') { include M }; describe('b') { inner }
+== 기대
+t.rb: !> t.rb:2
+
+#### 갈래 안의 for
+== a.rb
+class A
+  def run; end
+end
+class B
+  def run; end
+end
+def t(cond)
+  a = A.new
+  if cond
+    for a in [B.new]
+    end
+  end
+  a.run
+end
+== 기대
+a.rb:t +> a.rb:2, a.rb:5
+
+#### prepend와 extend
+== a.rb
+module MPrep
+  def clash; end
+end
+class WithPrep
+  prepend MPrep
+  def clash; end
+end
+module MExt
+  def clash; end
+end
+module MInc
+  def clash; end
+end
+class C
+  extend MExt
+  include MInc
+end
+def prep; WithPrep.new.clash; end
+def inst; C.new.clash; end
+def cls; C.clash; end
+== 기대
+a.rb:prep +> a.rb:2
+a.rb:inst +> a.rb:12
+a.rb:cls => a.rb:9
+
+#### yield와 다른 인자
+== a.rb
+class A
+  def run; end
+end
+class B
+  def run; end
+end
+class Maker
+  def both(fn)
+    fn.call(B.new)
+    yield A.new
+  end
+end
+def t
+  m = Maker.new
+  p = ->(z) {}
+  m.both(p) { |x| x.run }
+end
+== 기대
+a.rb:t !> a.rb:5
+a.rb:t +> a.rb:2
+
+#### map 블록·심볼·self.new·조건
+== a.rb
+class A
+  def only_a; end
+end
+class B
+  def only_b; end
+end
+class N
+  def only_a; end
+  def only_b; end
+end
+class CustomNew
+  def self.new; B.new; end
+end
+class CondTest
+  def ready; true; end
+  def go
+    if ready
+      1
+    end
+  end
+end
+def map1
+  ys = [A.new].map { |x| B.new }
+  ys.each { |y| y.only_b }
+end
+def sym
+  [A.new].map(&:only_a)
+end
+def custom
+  CustomNew.new.only_b
+end
+== 기대
+a.rb:map1 +> a.rb:5
+a.rb:sym +> a.rb:2
+a.rb:custom +> a.rb:5
+a.rb:go +> a.rb:15
+
+#### 밖에서 붙인 클래스 메서드
+== a.rb
+class A; end
+def A.top; end
+def t; A.top; end
+== 기대
+a.rb:t => a.rb:2
+
+#### 타입 자체와 값
+== a.rb
+class A
+  def self.f; end
+  def f; end
+  def t; f; end
+  def self.s; f; end
+  def u; self.class.f; end
+end
+def c; A.f; end
+def d; a = A.new; a.f; end
+== 기대
+a.rb:t => a.rb:3
+a.rb:s => a.rb:2
+a.rb:u => a.rb:2
+a.rb:c => a.rb:2
+a.rb:d +> a.rb:3
+a.rb:d !> a.rb:2
+
+#### 문법마다 하나씩
+== a.rb
+class A
+  attr_reader :item
+  attr_accessor :other
+  def initialize; @item = B2.new; end
+  def run; end
+  def nxt; self; end
+  def self.make; new; end
+  class << self
+    def sing; A.new; end
+  end
+  def call; end
+  def [](i); self; end
+  def each; yield self; end
+  def opt(a: nil); end
+  def pred?; true; end
+  def bang!; end
+  def usecond; run if pred?; end
+  def bare; run; end
+  def bare2
+    x = nxt
+    x.run
+  end
+  def ifbare
+    if nxt
+      1
+    end
+  end
+  def unlessb; return unless nxt; end
+  def andb; nxt && 1; end
+  def interp; "#{nxt}"; end
+  def tern; nxt ? 1 : 2; end
+  def arr; [nxt]; end
+  def hsh; { a: nxt }; end
+  def caseb; case nxt when 1 then 2 end; end
+  def selfm; self.run; end
+  def privm; hid; end
+  alias_method :aliased, :run
+  private
+  def hid; end
+end
+class B2
+  def go; end
+end
+class Sub < A
+  def run; super; end
+  def nxt; super(); end
+end
+module Mix
+  def mixed; end
+end
+class C
+  include Mix
+end
+S = Struct.new(:a) do
+  def strm; end
+end
+def item(a = A.new); a.item.go; end
+def chain; A.make.nxt.run; end
+def singl; A.sing.run; end
+def safe; a = A.new; a&.run; end
+def orx; @a ||= A.new; @a.run; end
+def tern(c); a = c ? A.new : A.new; a.run; end
+def ifv(c); a = if c then A.new else A.new end; a.run; end
+def ark; [A.new].each { |x| x.run }; end
+def ark2; [A.new].map(&:nxt).each(&:run); end
+def ark3; [A.new].first.run; end
+def idx; [A.new][0].run; end
+def hsh1; h = { a: A.new }; h[:a].run; end
+def prc; f = ->(x) { x.run }; f.call(A.new); end
+def prc2; f = proc { A.new.run }; f.call; end
+def callo; A.new.(); end
+def meth; m = A.new.method(:run); m.call; end
+def snd; A.new.send(:run); end
+def psnd; A.new.public_send(:run); end
+def mlt; a, b = A.new, 1; a.run; end
+def tapx; A.new.tap { |x| x.run }; end
+def dox; A.new.each do |x| x.run end; end
+def resc; a = A.new rescue nil; a.run; end
+def beg; a = begin; A.new; end; a.run; end
+def mixx; C.new.mixed; end
+def strc; S.new(1).strm; end
+def cas(x); case x when A then x.run end; end
+def isa(x); x.run if x.is_a?(A); end
+def kw; A.new.opt(a: 1); end
+def noarg; A.new.bang!; end
+def noparen; own A.new; end
+def own(a); a.run; end
+def alis; A.new.aliased; end
+def top; ::A.new.run; end
+== 기대
+a.rb:usecond +> a.rb:15, a.rb:5
+a.rb:bare +> a.rb:5
+a.rb:bare2 +> a.rb:5
+a.rb:ifbare +> a.rb:6
+a.rb:unlessb +> a.rb:6
+a.rb:andb +> a.rb:6
+a.rb:interp +> a.rb:6
+a.rb:tern +> a.rb:6
+a.rb:arr +> a.rb:6
+a.rb:hsh +> a.rb:6
+a.rb:caseb +> a.rb:6
+a.rb:selfm +> a.rb:5
+a.rb:privm +> a.rb:39
+a.rb:item +> a.rb:42
+a.rb:chain +> a.rb:5, a.rb:7
+a.rb:singl +> a.rb:5, a.rb:9
+a.rb:safe +> a.rb:5
+a.rb:orx +> a.rb:5
+a.rb:ifv +> a.rb:5
+a.rb:ark +> a.rb:5
+a.rb:ark2 +> a.rb:5
+a.rb:ark3 +> a.rb:5
+a.rb:idx +> a.rb:5
+a.rb:hsh1 +> a.rb:5
+a.rb:prc2 +> a.rb:5
+a.rb:callo +> a.rb:11
+a.rb:snd +> a.rb:5
+a.rb:psnd +> a.rb:5
+a.rb:mlt +> a.rb:5
+a.rb:tapx +> a.rb:5
+a.rb:dox +> a.rb:5
+a.rb:resc +> a.rb:5
+a.rb:beg +> a.rb:5
+a.rb:mixx +> a.rb:49
+a.rb:strc +> a.rb:55
+a.rb:cas +> a.rb:5
+a.rb:isa +> a.rb:5
+a.rb:kw +> a.rb:14
+a.rb:noarg +> a.rb:16
+a.rb:noparen +> a.rb:87
+a.rb:own +> a.rb:5
+a.rb:alis +> a.rb:5
+a.rb:top +> a.rb:5
+
+#### attr_reader와 included로 붙인 메서드
+== lib/doc.rb
+module Jek
+  class Document
+    def path2; end
+  end
+  class Excerpt
+    def path2; end
+  end
+  class Renderer
+    attr_reader :document
+    def initialize(document)
+      @document = document
+    end
+    def run
+      document.path2
+    end
+  end
+  class Conf
+    def pool; end
+  end
+  class Caps
+    attr_reader :config
+    def initialize; @config = Conf.new; end
+    def go; config.pool; end
+  end
+  def self.start
+    Renderer.new(Document.new).run
+  end
+end
+== lib/job.rb
+module Side
+  module Job
+    def self.included(base)
+      base.extend(ClassMethods)
+    end
+    module ClassMethods
+      def queue_as(q); end
+    end
+    def logger2; end
+  end
+end
+== app/x.rb
+class MyJob
+  include Side::Job
+  queue_as :foo
+  def perform; logger2; end
+end
+== 기대
+lib/doc.rb:run +> lib/doc.rb:3
+lib/doc.rb:go +> lib/doc.rb:18
+app/x.rb:MyJob +> lib/job.rb:7
+app/x.rb:perform +> lib/job.rb:9
+
+#### attr만 있는 이름은 짐작하지 않는다
+== a.rb
+module Mid
+  attr_accessor :config
+  def pool; config.pool2; end
+end
+== b.rb
+class Ad
+  def config; end
+end
+== 기대
+a.rb:pool !> b.rb:2
+
+#### 언어가 만든 읽기 함수와 넘긴 인자
+== c.rb
+module Comp
+  attr_reader :config
+  def hx(ex)
+    config.handle(ex)
+  end
+end
+class R
+  attr_reader :doc
+  def initialize(doc)
+    @doc = doc
+  end
+  def run
+    doc.trig(1)
+  end
+end
+class Doc
+  def trig(x); end
+  def rr; R.new(self); end
+end
+== r.rb
+class CC
+  def config
+    @client.x
+  end
+end
+== 기대
+c.rb:hx !> r.rb:2
+c.rb:run => c.rb:17
+
+#### 연산자
+== a.rb
+class A
+  def +(b); b; end
+  def [](i); i; end
+  def <=>(o); 0; end
+  def -@; self; end
+end
+def plus; a = A.new; a + 1; end
+def idx; a = A.new; a[1]; end
+def cmp; a = A.new; a <=> a; end
+def neg; a = A.new; -a; end
+def non(x); x + 1; x[2]; [1][0]; end
+== 기대
+a.rb:plus +> a.rb:2
+a.rb:idx +> a.rb:3
+a.rb:cmp +> a.rb:4
+a.rb:neg +> a.rb:5
+a.rb:non ->
+
+#### 맨 바깥의 이름만 적은 호출
+== a.rb
+def setup; end
+def main
+  setup
+end
+main
+== 기대
+a.rb:main => a.rb:1
+a.rb: => a.rb:2
+
+#### 맨 바깥의 상수
+== a.rb
+class Logger; end
+module Outer
+ class Logger; end
+ module Only; end
+ def self.one; ::Logger.new; end
+ def self.two; ::Only.new; end
+end
+== 기대
+a.rb:one => a.rb:1
+a.rb:two =>
+
+#### 별칭은 그때의 메서드다
+== a.rb
+class D
+ def f; 1; end
+ alias old f
+ alias_method :older, :f
+ def f; 2; end
+ def go; f; end
+ def one; old; end
+ def two; older; end
+end
+== 기대
+a.rb:go => a.rb:5
+a.rb:one => a.rb:2
+a.rb:two => a.rb:2
+
+#### 섞은 모듈의 싱글턴 메서드
+== a.rb
+module Api
+ module CM
+  def get; end
+ end
+ def self.included(base)
+  base.extend(CM)
+ end
+ def self.get; end
+end
+class User
+ include Api
+end
+module Solo
+ def self.hit; end
+end
+class Other
+ include Solo
+end
+def go
+ User.get
+end
+def none
+ Other.hit
+end
+== 기대
+a.rb:go => a.rb:3
+a.rb:none =>
+
+#### send로 섞은 모듈
+== a.rb
+module Shell
+ def shell; end
+end
+module Base
+ def self.included(base)
+  base.send :include, Shell
+ end
+end
+class T; include Base; end
+class R < T
+ def go; shell; end
+end
+== 기대
+a.rb:go => a.rb:2
+
+#### 맨 앞이 ::인 클래스
+== a.rb
+class Box
+  class Jar
+    def initialize; end
+  end
+  class ::Http::Jar
+    def other; end
+  end
+  def go
+    Jar.new.other
+  end
+end
+def out
+  Box::Jar.new
+end
+== 기대
+a.rb:out => a.rb:2
+a.rb:go => a.rb:2
+
+#### 블록 안에 적은 메서드
+== helper.rb
+RSpec.configure do |config|
+  def capture(s)
+  end
+end
+== a_spec.rb
+describe "x" do
+  it "y" do
+    capture(:out)
+  end
+end
+== 기대
+a_spec.rb: -> helper.rb:2?
+
+#### 표준 클래스를 다시 열어 붙인 메서드
+== a.rb
+class Array
+  def foo_a; end
+end
+class Hash
+  def foo_b; end
+end
+class String
+  def foo_c; end
+end
+class Object
+  def foo_d; end
+end
+def a
+  [1].foo_a
+end
+def b
+  { x: 1 }.foo_b
+end
+def c
+  "x".foo_c
+end
+def d
+  "x".foo_d
+end
+== 기대
+a.rb:a => a.rb:2
+a.rb:b => a.rb:5
+a.rb:c => a.rb:8
+a.rb:d => a.rb:11
+
+#### 맨 바깥 클래스를 다시 열어 붙인 것을 물려받는다
+== a.rb
+class Mech
+  module Im
+    def add(a); end
+  end
+  class Jar < ::HTTP::Jar
+    def save; end
+  end
+  class ::HTTP::Jar
+    prepend Im
+    def two; end
+  end
+end
+def go
+  j = Mech::Jar.new
+  j.add(1)
+  j.two
+end
+== 기대
+a.rb:go => a.rb:10, a.rb:3, a.rb:5
+
+#### 클래스 이름 앞에 바깥을 붙여 적은 클래스
+== lib/m.rb
+class Mech
+  class Err < StandardError
+  end
+end
+require 'm/page'
+== lib/m/page.rb
+class Mech::Page < Mech::Err
+  def initialize(a); end
+  def go; end
+end
+== lib/m/agent.rb
+class Mech::Http::Agent
+  def a
+    raise Mech::Page.new(1)
+  end
+  def b
+    Mech::Page.new(1).go
+  end
+end
+== test/t.rb
+class T
+  def d
+    Mech::Page.new(3).go
+  end
+end
+== 기대
+lib/m/agent.rb:a => lib/m/page.rb:1
+lib/m/agent.rb:b => lib/m/page.rb:1, lib/m/page.rb:3
+test/t.rb:d => lib/m/page.rb:1, lib/m/page.rb:3
+
+#### 바깥 클래스의 이름이 다른 파일에도 있다
+== lib/m.rb
+class Mech
+  VERSION = 1
+  def self.start
+    Mech::Page.new
+  end
+end
+== lib/m/version.rb
+class Mech
+  V = 2
+end
+== lib/m/page.rb
+class Mech::Page
+  def go; end
+end
+== lib/m/http.rb
+module Mech::Http
+end
+== lib/m/http/agent.rb
+class Mech::Http::Agent
+  def b
+    Mech::Page.new.go
+  end
+end
+== 기대
+lib/m.rb:start => lib/m/page.rb:1
+lib/m/http/agent.rb:b => lib/m/page.rb:1, lib/m/page.rb:2
+
+#### 안쪽 모듈에서 바깥 모듈의 이름을 줄여 부른다
+== a.rb
+module Parser
+  module Source
+    class Map
+      class Variable < Map
+        def initialize(a); end
+      end
+      def initialize(e); end
+      def x; end
+    end
+  end
+end
+== b.rb
+module Rb
+  class Comp
+    include ::Parser
+    Map = ::Parser::Source::Map
+    Variable = Map::Variable
+    def a
+      Map.new(1).x
+    end
+    def b
+      Variable.new(1).x
+    end
+    def c
+      Source::Map.new(1).x
+    end
+  end
+end
+== 기대
+b.rb:a => a.rb:3, a.rb:8
+b.rb:b => a.rb:4, a.rb:8
+b.rb:c => a.rb:3, a.rb:8

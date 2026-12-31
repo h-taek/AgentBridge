@@ -1,0 +1,96 @@
+{
+  "names": [
+    {
+      "raw": "screenshot.png",
+      "name": "screenshot.png"
+    },
+    {
+      "raw": "a/b/screenshot.png",
+      "name": "screenshot.png"
+    },
+    {
+      "raw": "../../etc/passwd",
+      "name": "passwd"
+    },
+    {
+      "raw": ".gitignore",
+      "name": "gitignore"
+    },
+    {
+      "raw": "",
+      "name": "file"
+    },
+    {
+      "raw": "  --a  b--.txt",
+      "name": "a b.txt"
+    },
+    {
+      "raw": "a\u0001bc.PNG",
+      "name": "abc.PNG"
+    },
+    {
+      "raw": "x.averyveryverylongextension",
+      "name": "x.averyveryverylon"
+    },
+    {
+      "raw": "한글 이름.png",
+      "name": "한글 이름.png"
+    },
+    {
+      "raw": "name.",
+      "name": "name"
+    },
+    {
+      "raw": "...",
+      "name": "file"
+    },
+    {
+      "raw": "a.b.c.tar.gz",
+      "name": "a.b.c.tar.gz"
+    },
+    {
+      "raw": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀.png",
+      "name": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀.png"
+    },
+    {
+      "raw": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.txt",
+      "name": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.txt"
+    },
+    {
+      "raw": "tab\tin name.md",
+      "name": "tabin name.md"
+    },
+    {
+      "raw": "nb sp.txt",
+      "name": "nb sp.txt"
+    },
+    {
+      "raw": "　lead.txt",
+      "name": "lead.txt"
+    },
+    {
+      "raw": "dir/",
+      "name": "dir"
+    },
+    {
+      "raw": ".hidden.txt",
+      "name": "hidden.txt"
+    },
+    {
+      "raw": "a. ",
+      "name": "a. "
+    },
+    {
+      "raw": "-.png",
+      "name": "file.png"
+    },
+    {
+      "raw": " .png",
+      "name": "file.png"
+    },
+    {
+      "raw": "x.😀😀😀😀😀😀😀😀😀😀",
+      "name": "x.😀😀😀😀😀😀😀😀"
+    }
+  ]
+}

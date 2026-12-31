@@ -1,0 +1,37 @@
+[
+  {
+    "input": "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-x\n+y\ndiff --git a/한글.txt b/한글.txt\n--- a/한글.txt\n+++ b/한글.txt\n@@ -1 +1 @@\n-가\n+나나나나\ndiff --git a/c.txt b/c.txt\n--- a/c.txt\n+++ b/c.txt\n@@ -1 +1 @@\n-1\n+2\n",
+    "limit": 10000,
+    "patch": "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-x\n+y\ndiff --git a/한글.txt b/한글.txt\n--- a/한글.txt\n+++ b/한글.txt\n@@ -1 +1 @@\n-가\n+나나나나\ndiff --git a/c.txt b/c.txt\n--- a/c.txt\n+++ b/c.txt\n@@ -1 +1 @@\n-1\n+2\n",
+    "omitted": []
+  },
+  {
+    "input": "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-x\n+y\ndiff --git a/한글.txt b/한글.txt\n--- a/한글.txt\n+++ b/한글.txt\n@@ -1 +1 @@\n-가\n+나나나나\ndiff --git a/c.txt b/c.txt\n--- a/c.txt\n+++ b/c.txt\n@@ -1 +1 @@\n-1\n+2\n",
+    "limit": 60,
+    "patch": "",
+    "omitted": [
+      "a.txt",
+      "한글.txt",
+      "c.txt"
+    ]
+  },
+  {
+    "input": "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-x\n+y\ndiff --git a/한글.txt b/한글.txt\n--- a/한글.txt\n+++ b/한글.txt\n@@ -1 +1 @@\n-가\n+나나나나\ndiff --git a/c.txt b/c.txt\n--- a/c.txt\n+++ b/c.txt\n@@ -1 +1 @@\n-1\n+2\n",
+    "limit": 120,
+    "patch": "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-x\n+y",
+    "omitted": [
+      "한글.txt",
+      "c.txt"
+    ]
+  },
+  {
+    "input": "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-x\n+y\ndiff --git a/한글.txt b/한글.txt\n--- a/한글.txt\n+++ b/한글.txt\n@@ -1 +1 @@\n-가\n+나나나나\ndiff --git a/c.txt b/c.txt\n--- a/c.txt\n+++ b/c.txt\n@@ -1 +1 @@\n-1\n+2\n",
+    "limit": 5,
+    "patch": "",
+    "omitted": [
+      "a.txt",
+      "한글.txt",
+      "c.txt"
+    ]
+  }
+]

@@ -1,0 +1,144 @@
+{
+  "root": "/ws",
+  "cases": [
+    {
+      "url": "/docs/a.html",
+      "path": "/ws/docs/a.html"
+    },
+    {
+      "url": "/../etc/passwd",
+      "path": null
+    },
+    {
+      "url": "/docs/../../etc/passwd",
+      "path": null
+    },
+    {
+      "url": "/%2e%2e/etc/passwd",
+      "path": null
+    },
+    {
+      "url": "/%2E%2E/etc/passwd",
+      "path": null
+    },
+    {
+      "url": "/..%2fetc/passwd",
+      "path": null
+    },
+    {
+      "url": "/.git/config",
+      "path": null
+    },
+    {
+      "url": "/.env",
+      "path": null
+    },
+    {
+      "url": "/a/.claude/settings.json",
+      "path": null
+    },
+    {
+      "url": "/node_modules/x/index.js",
+      "path": null
+    },
+    {
+      "url": "/a/node_modules/x.js",
+      "path": null
+    },
+    {
+      "url": "/a.html?v=1#top",
+      "path": "/ws/a.html"
+    },
+    {
+      "url": "/a%20b/%ED%95%9C%EA%B8%80.html",
+      "path": "/ws/a b/한글.html"
+    },
+    {
+      "url": "/a%ZZ.html",
+      "path": null
+    },
+    {
+      "url": "/a%00.html",
+      "path": null
+    },
+    {
+      "url": "/x/./y/../z.css",
+      "path": "/ws/x/z.css"
+    },
+    {
+      "url": "/",
+      "path": "/ws"
+    },
+    {
+      "url": "",
+      "path": "/ws"
+    },
+    {
+      "url": "//double//slash.html",
+      "path": "/ws/double/slash.html"
+    },
+    {
+      "url": "/%2e/a.html",
+      "path": "/ws/a.html"
+    },
+    {
+      "url": "/a/%2e%2e/b.html",
+      "path": "/ws/b.html"
+    },
+    {
+      "url": "/%E2%82%AC.css",
+      "path": "/ws/€.css"
+    },
+    {
+      "url": "/bad%C3%28.html",
+      "path": null
+    }
+  ],
+  "servedCases": [
+    {
+      "url": "/docs/a.html",
+      "served": [
+        "/ws/docs/a.html",
+        "/ws/a%20b/한글.html",
+        "/ws/x/z.css"
+      ],
+      "file": "/ws/docs/a.html"
+    },
+    {
+      "url": "/a%20b/%ED%95%9C%EA%B8%80.html",
+      "served": [
+        "/ws/docs/a.html",
+        "/ws/a%20b/한글.html",
+        "/ws/x/z.css"
+      ],
+      "file": null
+    },
+    {
+      "url": "/x/z.css",
+      "served": [
+        "/ws/docs/a.html",
+        "/ws/a%20b/한글.html",
+        "/ws/x/z.css"
+      ],
+      "file": null
+    },
+    {
+      "url": "/docs/b.html",
+      "served": [
+        "/ws/docs/a.html",
+        "/ws/a%20b/한글.html",
+        "/ws/x/z.css"
+      ],
+      "file": null
+    },
+    {
+      "url": "/../ws/docs/a.html?x",
+      "served": [
+        "/ws/docs/a.html",
+        "/ws/a%20b/한글.html",
+        "/ws/x/z.css"
+      ],
+      "file": null
+    }
+  ]
+}

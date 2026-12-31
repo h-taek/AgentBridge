@@ -1,0 +1,21 @@
+{
+  "kind": "event",
+  "type": "P.Event",
+  "line": {
+    "method": "session.output",
+    "params": {
+      "sessionId": "s1",
+      "seq": 42,
+      "dataBase64": "aGk="
+    },
+    "jsonrpc": "2.0"
+  },
+  "integers": [
+    [
+      "params",
+      "seq"
+    ]
+  ],
+  "absent": [],
+  "nulls": []
+}

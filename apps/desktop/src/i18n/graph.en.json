@@ -1,0 +1,11 @@
+{
+  "title": "Code graph",
+  "close": "Close",
+  "search": "Search",
+  "search.placeholder": "File or function name",
+  "search.count": "{0} matching files",
+  "fit": "Fit to screen",
+  "indexing": "Indexing code",
+  "empty": "No files",
+  "error": "Couldn’t load the code graph: {0}"
+}

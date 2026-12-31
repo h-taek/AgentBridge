@@ -1,0 +1,18 @@
+{
+  "prevChange": "Previous change",
+  "nextChange": "Next change",
+  "split": "Side by side",
+  "addNote": "Add note",
+  "notePlaceholder": "Describe the change",
+  "sessionPick": "Send note to",
+  "noSession": "No running sessions",
+  "cancel": "Cancel",
+  "send": "Send",
+  "sessionClosed": "The session isn’t running.",
+  "binary": "Binary files can’t be displayed.",
+  "tooLarge": "The file is larger than 500 MB. Opening it may be slow or use a lot of memory.",
+  "loadFailed": "Couldn’t load the diff: {0}",
+  "noChange": "No changes",
+  "selectionLost": "The file changed and the selected line no longer exists. Your note is kept.",
+  "lostNote": "The selected line no longer exists. Select another line to move this note there:"
+}

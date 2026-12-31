@@ -1,0 +1,7 @@
+dist/
+node_modules/
+# core 실행 파일과 제3자 고지는 scripts/build-core.mjs·build-notice.mjs가 만든다
+src-tauri/target/
+src-tauri/bin/
+src-tauri/resources/NOTICE
+src-tauri/gen/

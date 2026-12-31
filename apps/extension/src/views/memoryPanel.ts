@@ -1,22 +1,18 @@
 import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
-import { promises as fs } from 'fs';
+import type { Ir } from '@ergane/ui/protocol';
+import type { CoreApi } from '../core/coreApi';
+import { CoreRequestError } from '../core/coreClient';
 import * as output from '../log/output';
-import * as workspaceStore from '../core/workspaceStore';
-import { whenWorkspaceReady } from '../core/workspaceReady';
-import { readIR } from '@agentbridge/core';
-import { readAllTurns, listArchives } from '../core/turnsStore';
-import { runManualCompaction, resetMemory } from '../core/compactionScheduler';
-import { getHookDisabledReasons } from '../core/hookStatusStore';
-import type { CliKind, IR } from '../shared/types';
-import { collapseCommand } from './memoryPanelModel';
+import type { CliKind } from '../shared/types';
+import { collapseCommand, toArchiveCard, toHookBadgeItems } from './memoryPanelModel';
 import type { ProfileSection } from './profilePanel';
 
 // 탭 선택과 접힌 섹션 목록이 사는 자리.
 const UI_STATE_KEY = 'memoryPanel.ui';
 
 export class MemoryPanelProvider implements vscode.WebviewViewProvider {
-  static readonly viewType = 'agentbridge.memoryPanel';
+  static readonly viewType = 'ergane.memoryPanel';
 
   private view: vscode.WebviewView | undefined;
 
@@ -27,9 +23,24 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
   // 열리게 하려면 접기를 우리가 쥐어야 한다. VS Code는 뷰를 접는 API를 주지 않는다.
   private readonly profile: ProfileSection;
 
-  constructor(storage: vscode.Memento, profile: ProfileSection) {
+  constructor(storage: vscode.Memento, profile: ProfileSection, private readonly api: CoreApi) {
     this.storage = storage;
     this.profile = profile;
+  }
+
+  /** core 이벤트를 받아 다시 그리게 이어 붙인다. 훅 꺼짐 표시는 context.get의 hooks로 오므로 hooks.changed도 같은 길이다. */
+  subscribe(): vscode.Disposable[] {
+    return [
+      this.api.on('context.changed', ({ workspaceId }) => {
+        if (workspaceId === this.api.workspace()?.workspaceId) void this.sendIR();
+      }),
+      this.api.on('hooks.changed', () => void this.sendIR()),
+      this.api.on('memory.changed', () => this.profile.refresh()),
+      this.api.onConnected(() => {
+        void this.sendIR();
+        this.profile.refresh();
+      }),
+    ];
   }
 
   private readUiState(): { tab: string; collapsed: string[]; ltmOpen: boolean } {
@@ -77,55 +88,37 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
     webviewView.onDidChangeVisibility(() => {
       if (webviewView.visible) void this.sendIR();
     });
-  }
-
-  notifyIRUpdated(): void {
-    output.log(`memoryPanel: notifyIRUpdated called (view=${!!this.view})`);
-    void this.sendIR();
-  }
-
-  private async getWorkspaceId(): Promise<string | null> {
-    const folderUri = vscode.workspace.workspaceFolders?.[0]?.uri;
-    if (!folderUri) return null;
-    await whenWorkspaceReady(); // 이어받기보다 먼저 새 워크스페이스를 만들지 않는다
-    return workspaceStore.getOrCreateWorkspaceId(folderUri.fsPath);
-  }
-
-  private async loadIR(workspaceId: string): Promise<IR | null> {
-    // core readIR로 위임 — 손상(meta 누락) ir.json 방어 검증을 core와 공유 (V-14).
-    return readIR(workspaceStore.getWorkspacePath(workspaceId));
+    webviewView.onDidDispose(() => {
+      this.profile.detach(webviewView);
+      if (this.view === webviewView) this.view = undefined;
+    });
   }
 
   private async sendIR(): Promise<void> {
-    const wid = await this.getWorkspaceId();
-    if (!wid) {
-      this.postMessage({ type: 'ir:data', ir: null, turns: [], archives: [], ui: this.readUiState() });
+    const workspaceId = this.api.workspace()?.workspaceId;
+    const empty = () => this.postMessage({ type: 'ir:data', ir: null, turns: [], archives: [], ui: this.readUiState() });
+    if (!workspaceId) {
+      empty();
       return;
     }
-    const [ir, turns, allArchives] = await Promise.all([this.loadIR(wid), readAllTurns(wid), listArchives(wid)]);
-
-    let displayIR = ir;
-    let archives = allArchives;
-    if (!displayIR && allArchives.length > 0) {
-      const latest = allArchives[0];
-      try {
-        const raw = await fs.readFile(latest.archivePath, 'utf8');
-        const firstLine = raw.split('\n')[0];
-        const meta = JSON.parse(firstLine) as { ir?: IR };
-        if (meta.ir) displayIR = meta.ir as IR;
-      } catch { /* fall through */ }
-      archives = allArchives.slice(1);
+    let ctx;
+    try {
+      ctx = await this.api.context.get({ workspaceId });
+    } catch (err) {
+      // 다른 화면에서 지운 프로젝트면 남은 맥락이 없다.
+      if (err instanceof CoreRequestError && err.kind === 'not-found') empty();
+      else output.warn(`memoryPanel: context.get failed — ${err instanceof Error ? err.message : String(err)}`);
+      return;
     }
-
-    const hookDisabled = getHookDisabledReasons(wid);
-    output.log(`memoryPanel: sendIR — wid=${wid}, turnCount=${turns.length}, hasIR=${!!displayIR}, archives=${archives.length}, hookDisabled=${hookDisabled.length}, hasView=${!!this.view}`);
+    // IR이 없어 최신 스냅샷의 IR을 보이는 경우, 그 스냅샷은 '이전 스냅샷' 목록에서 뺀다.
+    const snapshots = ctx.irSource === 'snapshot' ? ctx.snapshots.slice(1) : ctx.snapshots;
     this.postMessage({
       type: 'ir:data',
-      ir: displayIR ? withCommandHeads(displayIR) : null,
-      // 개수만 보내던 것을 본문까지 보낸다 (0.5.0 B-10). 최신이 위로 온다.
-      turns: turns.slice().reverse(),
-      archives,
-      hookDisabled,
+      ir: ctx.ir ? withCommandHeads(ctx.ir) : null,
+      // core가 최신이 앞이 되게 준다.
+      turns: ctx.turns,
+      archives: snapshots.map(toArchiveCard),
+      hookDisabled: toHookBadgeItems(ctx.hooks),
       ui: this.readUiState(),
     });
   }
@@ -139,82 +132,87 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
   }
 
   private async handleRefine(): Promise<void> {
-    const wid = await this.getWorkspaceId();
-    if (!wid) {
-      vscode.window.showWarningMessage(vscode.l10n.t('AgentBridge: No workspace open.'));
+    const workspaceId = this.api.workspace()?.workspaceId;
+    if (!workspaceId) {
+      vscode.window.showWarningMessage(vscode.l10n.t('Ergane: No folder is open.'));
       return;
     }
 
-    const folderUri = vscode.workspace.workspaceFolders?.[0]?.uri;
-    const workspacePath = folderUri?.fsPath ?? '';
-
-    // activeModel은 직전 IR의 lastModel 기준(없으면 claude). 정제 파이프라인 본체
-    // (inFlight/disk lock · refine · IR write · 2-phase archive · ir:updated emit)는
-    // core runManual이 담당 — 자동 compaction과 동일 경로로 통일, 호스트 중복 제거 (V-13).
-    const currentIR = await this.loadIR(wid);
-    const activeModel: CliKind = (currentIR?.meta.lastModel as CliKind) ?? 'claude';
-
     this.postMessage({ type: 'ir:refining', active: true });
+    const startedAt = Date.now();
+    let timedOut = false;
     try {
-      const result = await runManualCompaction(wid, activeModel, workspacePath, 60_000);
-      if (result.ok) {
-        vscode.window.showInformationMessage(vscode.l10n.t('AgentBridge: Refined ({0}ms)', result.durationMs));
-      } else {
-        vscode.window.showWarningMessage(vscode.l10n.t('AgentBridge: Refine failed — {0}', result.error ?? vscode.l10n.t('unknown error')));
+      // 요약 하니스 고르기·정제·IR 쓰기는 core가 한다(spec/03 8절). 실패·대체 하니스 안내는 core의 notice가 알린다.
+      const result = await this.api.context.refine({ workspaceId });
+      if (result.outcome === 'success') {
+        vscode.window.showInformationMessage(
+          vscode.l10n.t('Ergane: Summary complete ({0}ms)', Date.now() - startedAt),
+        );
+      } else if (result.outcome === 'off') {
+        vscode.window.showInformationMessage(vscode.l10n.t('Ergane: Summaries are turned off.'));
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      output.warn(`memoryPanel: refine failed — ${msg}`);
-      vscode.window.showErrorMessage(vscode.l10n.t('AgentBridge: Refine failed — {0}', msg));
+      if (err instanceof CoreRequestError && err.kind === 'timeout') {
+        // 시한을 넘겼을 뿐 core의 정제는 계속될 수 있다. 실패로 보이지 않고, 끝나면 context.changed가
+        // 결과를 다시 그린다.
+        output.log(`memoryPanel: refine request timed out — ${msg}`);
+        timedOut = true;
+      } else {
+        output.warn(`memoryPanel: refine failed — ${msg}`);
+        vscode.window.showErrorMessage(vscode.l10n.t('Ergane: Couldn’t summarize: {0}', msg));
+      }
     } finally {
       this.postMessage({ type: 'ir:refining', active: false });
-      await this.sendIR();
+      // 시한 실패는 진행 표시만 끈다 — 정제는 core에서 계속될 수 있고, 끝나면 context.changed가 결과를 그린다.
+      if (!timedOut) await this.sendIR();
     }
   }
 
   private async handleHookBadgeShow(items: Array<{ model: CliKind; reason: string }>): Promise<void> {
     if (!items || items.length === 0) return;
-    const names: Record<string, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' };
-    const lines = items.map(x => `• ${names[x.model] ?? x.model}: ${x.reason}`).join('\n');
+    // reason은 하니스 이름이 든 완성 문장이라 앞에 이름을 다시 붙이지 않는다.
+    const lines = items.map(x => `• ${x.reason}`).join('\n');
     const choice = await vscode.window.showWarningMessage(
-      vscode.l10n.t('Memory hook disabled') + `\n\n${lines}`,
+      vscode.l10n.t('Hook error') + `\n\n${lines}`,
       { modal: true },
       vscode.l10n.t('Copy'),
-      vscode.l10n.t('Open Output'),
+      vscode.l10n.t('Open output'),
     );
     if (choice === vscode.l10n.t('Copy')) {
       await vscode.env.clipboard.writeText(lines);
-    } else if (choice === vscode.l10n.t('Open Output')) {
+    } else if (choice === vscode.l10n.t('Open output')) {
       output.getOutputChannel().show();
     }
   }
 
   private async handleReset(): Promise<void> {
-    const wid = await this.getWorkspaceId();
-    if (!wid) return;
+    const workspaceId = this.api.workspace()?.workspaceId;
+    if (!workspaceId) return;
 
     const answer = await vscode.window.showWarningMessage(
-      vscode.l10n.t('AgentBridge: Reset all memory (IR + turns) for this workspace?'),
+      vscode.l10n.t('Ergane: Reset this project’s context? Its summary, conversations, and snapshots will be deleted.'),
       { modal: true },
       vscode.l10n.t('Reset'),
     );
     if (answer !== vscode.l10n.t('Reset')) return;
 
-    // V-06/V-14: reset도 compaction과 같은 락으로 직렬화하고, 쓰기 로직은 core resetMemory로 통합.
-    const result = await resetMemory(wid);
-    if (!result.ok) {
-      if (result.error === 'compaction-in-progress') {
+    try {
+      await this.api.context.reset({ workspaceId });
+    } catch (err) {
+      if (err instanceof CoreRequestError && err.kind === 'busy') {
         vscode.window.showWarningMessage(
-          vscode.l10n.t('AgentBridge: Memory compaction is in progress. Please try again in a moment.'),
+          vscode.l10n.t('Ergane: A summary is in progress. Try again in a moment.'),
         );
       } else {
-        vscode.window.showErrorMessage(vscode.l10n.t('AgentBridge: Memory reset failed — {0}', result.error ?? vscode.l10n.t('unknown error')));
+        const msg = err instanceof Error ? err.message : String(err);
+        vscode.window.showErrorMessage(vscode.l10n.t('Ergane: Couldn’t reset the context: {0}', msg));
       }
       return;
     }
 
     output.log('memoryPanel: memory reset');
-    vscode.window.showInformationMessage(vscode.l10n.t('AgentBridge: Memory reset.'));
+    vscode.window.showInformationMessage(vscode.l10n.t('Ergane: The context was reset.'));
     await this.sendIR();
   }
 
@@ -225,8 +223,36 @@ export class MemoryPanelProvider implements vscode.WebviewViewProvider {
   private buildHtml(webview: vscode.Webview): string {
     const nonce = getNonce();
     // 웹뷰 JS는 host의 vscode.l10n.t()를 못 부르므로, 번역된 문자열을 HTML 빌드 시 주입한다.
-    const l10nMemDisabled = vscode.l10n.t('Memory disabled');
+    const l10nMemDisabled = vscode.l10n.t('Hook error');
     const l10nClickForDetails = vscode.l10n.t('Click for details');
+    // 요약·대화 탭과 섹션 제목처럼 스크립트가 그리는 문구도 같은 방식으로 넘긴다.
+    const l10nLabels = JSON.stringify({
+      decisions: vscode.l10n.t('Decisions'),
+      commands: vscode.l10n.t('Commands'),
+      files: vscode.l10n.t('Files'),
+      tests: vscode.l10n.t('Tests'),
+      pending: vscode.l10n.t('Remaining work'),
+      archives: vscode.l10n.t('Previous snapshots'),
+      noSummary: vscode.l10n.t('No summary yet. See the Conversations tab.'),
+      noContext: vscode.l10n.t('No context yet. Start a session to begin.'),
+      noConversations: vscode.l10n.t('No conversations yet'),
+      role: vscode.l10n.t('Role'),
+      turnsSince: vscode.l10n.t('{0} turns since'),
+      justNow: vscode.l10n.t('just now'),
+      minAgo: vscode.l10n.t('{0} min ago'),
+      hAgo: vscode.l10n.t('{0} h ago'),
+      dAgo: vscode.l10n.t('{0} d ago'),
+      chipDecisions: vscode.l10n.t('{0} decisions'),
+      chipFiles: vscode.l10n.t('{0} files'),
+      chipCommands: vscode.l10n.t('{0} commands'),
+      chipTests: vscode.l10n.t('{0} tests'),
+      chipRemaining: vscode.l10n.t('{0} remaining'),
+      moreN: vscode.l10n.t('{0} more'),
+      less: vscode.l10n.t('Hide'),
+      noGoal: vscode.l10n.t('(no goal)'),
+      foldedNote: vscode.l10n.t('Conversations already folded into a summary are under Previous snapshots.'),
+      droppedNote: vscode.l10n.t('When the limit is reached, the oldest snapshots are deleted. Earlier conversations are no longer kept.'),
+    }).replace(/</g, '\\u003c');
     return /*html*/ `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -671,11 +697,11 @@ ${this.profile.css()}
 </head>
 <body>
   <div id="ctxBody">
-    <div class="status" id="status">Loading...</div>
+    <div class="status" id="status">${vscode.l10n.t('Loading')}</div>
     <div id="hookBadge" class="hook-badge hidden"></div>
     <div class="tabs">
-      <button class="tab active" data-tab="summary">Summary</button>
-      <button class="tab" data-tab="turns">Turns <span class="tab-count" id="turnCount"></span></button>
+      <button class="tab active" data-tab="summary">${vscode.l10n.t('Summary')}</button>
+      <button class="tab" data-tab="turns">${vscode.l10n.t('Conversations')} <span class="tab-count" id="turnCount"></span></button>
     </div>
     <div id="paneSummary"></div>
     <div id="paneTurns" class="hidden"></div>
@@ -683,7 +709,7 @@ ${this.profile.css()}
 
   <div class="ltm-head" id="ltmHead" role="button" tabindex="0" aria-expanded="false" aria-controls="ltmBody">
     <svg class="ltm-chev" viewBox="0 0 16 16"><path d="M7.976 10.072 4.3 6.396l.708-.708 3.32 3.32 3.317-3.32.707.708-4.376 4.376z"/></svg>
-    <span>Long-term Memory</span>
+    <span>${vscode.l10n.t('Memory')}</span>
   </div>
   <div id="ltmBody" class="hidden">${this.profile.bodyHtml()}</div>
 
@@ -693,6 +719,7 @@ ${this.profile.css()}
     const vscode = acquireVsCodeApi();
     // 장기 메모리 구역 스크립트가 같은 문서에 얹힌다 — API는 한 번만 얻을 수 있어 넘겨준다.
     window.__abApi = vscode;
+    const L = ${l10nLabels};
 
     const statusEl = document.getElementById('status');
     const hookBadge = document.getElementById('hookBadge');
@@ -710,21 +737,25 @@ ${this.profile.css()}
     const openUsers = {};
     const openToolLists = {};
 
+    // 속성 값(title="…")에도 쓰므로 따옴표까지 이스케이프한다. 도구 인자·경로·실패 문구에는 따옴표가 흔하다.
     function esc(s) {
       const d = document.createElement('div');
       d.textContent = s == null ? '' : String(s);
-      return d.innerHTML;
+      return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
+
+    // 숫자 자리 {0}을 채운다. 번역 문구는 호스트가 넘긴 L에서 온다.
+    function fmt(s, v) { return String(s).split('{0}').join(String(v)); }
 
     function timeAgo(iso) {
       const t = new Date(iso).getTime();
       if (!t) return '';
       const mins = Math.floor((Date.now() - t) / 60000);
-      if (mins < 1) return 'just now';
-      if (mins < 60) return mins + 'm ago';
+      if (mins < 1) return L.justNow;
+      if (mins < 60) return fmt(L.minAgo, mins);
       const hours = Math.floor(mins / 60);
-      if (hours < 24) return hours + 'h ago';
-      return Math.floor(hours / 24) + 'd ago';
+      if (hours < 24) return fmt(L.hAgo, hours);
+      return fmt(L.dAgo, Math.floor(hours / 24));
     }
 
     function isCollapsed(key) { return ui.collapsed.indexOf(key) !== -1; }
@@ -754,7 +785,7 @@ ${this.profile.css()}
 
       if (ir && ir.intent) {
         const det = [];
-        if (ir.intent.role) det.push('<div class="intent-constraint">Role · ' + esc(ir.intent.role) + '</div>');
+        if (ir.intent.role) det.push('<div class="intent-constraint">' + esc(L.role) + ' · ' + esc(ir.intent.role) + '</div>');
         (ir.intent.constraints || []).forEach(function (c) {
           det.push('<div class="intent-constraint">' + esc(c) + '</div>');
         });
@@ -767,7 +798,7 @@ ${this.profile.css()}
 
       // 결정은 주제만 선다. 무엇을 골랐는지와 왜는 마우스를 올리면 나온다.
       if (ir && ir.decisions && ir.decisions.length) {
-        html += '<div class="section">' + sectionHeader('decisions', 'Decisions', ir.decisions.length);
+        html += '<div class="section">' + sectionHeader('decisions', esc(L.decisions), ir.decisions.length);
         html += '<div class="items' + bodyCls('decisions') + '">';
         ir.decisions.forEach(function (d, i) {
           const tip = d.choice + (d.rationale ? '\\n\\n' + d.rationale : '');
@@ -781,7 +812,7 @@ ${this.profile.css()}
 
       // 명령은 접힌 줄(앞 두 낱말)만. 전문은 눌러서 본다. exit는 인자가 아니라 결말이라 남긴다.
       if (ir && ir.commands && ir.commands.length) {
-        html += '<div class="section">' + sectionHeader('commands', 'Commands', ir.commands.length);
+        html += '<div class="section">' + sectionHeader('commands', esc(L.commands), ir.commands.length);
         html += '<div class="items' + bodyCls('commands') + '">';
         ir.commands.forEach(function (c, i) {
           const open = openCmds[i] === true;
@@ -796,7 +827,7 @@ ${this.profile.css()}
 
       // 파일은 배지 + 경로 그대로. 넘치는 줄만 자르고 전체는 마우스오버로.
       if (ir && ir.files && ir.files.length) {
-        html += '<div class="section">' + sectionHeader('files', 'Files', ir.files.length);
+        html += '<div class="section">' + sectionHeader('files', esc(L.files), ir.files.length);
         html += '<div class="items' + bodyCls('files') + '">';
         ir.files.forEach(function (f, i) {
           const line = '<div class="line"><span class="badge status-' + esc(f.status) + '">' +
@@ -809,7 +840,7 @@ ${this.profile.css()}
       }
 
       if (ir && ir.tests && ir.tests.length) {
-        html += '<div class="section">' + sectionHeader('tests', 'Tests', ir.tests.length);
+        html += '<div class="section">' + sectionHeader('tests', esc(L.tests), ir.tests.length);
         html += '<div class="items' + bodyCls('tests') + '">';
         ir.tests.forEach(function (t, i) {
           const line = '<div class="line"><span class="badge status-' + esc(t.status) + '">' +
@@ -821,7 +852,7 @@ ${this.profile.css()}
       }
 
       if (ir && ir.pending && ir.pending.length) {
-        html += '<div class="section">' + sectionHeader('pending', 'Pending', ir.pending.length);
+        html += '<div class="section">' + sectionHeader('pending', esc(L.pending), ir.pending.length);
         html += '<div class="items' + bodyCls('pending') + '">';
         ir.pending.forEach(function (p) {
           const next = p.nextStep ? '<div class="item-detail">' + esc(p.nextStep) + '</div>' : '';
@@ -832,31 +863,30 @@ ${this.profile.css()}
 
       if (!html) {
         html = '<div class="empty">' + (data.turns.length > 0
-          ? 'Not refined yet. The turns are in the Turns tab.'
-          : 'No memory yet. Start a session to begin.') + '</div>';
+          ? esc(L.noSummary)
+          : esc(L.noContext)) + '</div>';
       }
 
       // 이전 스냅샷은 전부 선다. 필요 없으면 머리줄로 통째로 접는다.
       if (data.archives.length) {
         html += '<div class="archive-section">' +
-          sectionHeader('archives', 'Previous snapshots', data.archives.length);
+          sectionHeader('archives', esc(L.archives), data.archives.length);
         html += '<div class="' + (isCollapsed('archives') ? 'hidden' : '') + '">';
         data.archives.forEach(function (a) {
           const chips = [];
           const c = a.counts || {};
-          if (c.decisions) chips.push(c.decisions + ' decisions');
-          if (c.files) chips.push(c.files + ' files');
-          if (c.commands) chips.push(c.commands + ' cmds');
-          if (c.tests) chips.push(c.tests + ' tests');
-          if (c.pending) chips.push(c.pending + ' pending');
+          if (c.decisions) chips.push(fmt(L.chipDecisions, c.decisions));
+          if (c.files) chips.push(fmt(L.chipFiles, c.files));
+          if (c.commands) chips.push(fmt(L.chipCommands, c.commands));
+          if (c.tests) chips.push(fmt(L.chipTests, c.tests));
+          if (c.pending) chips.push(fmt(L.chipRemaining, c.pending));
           html += '<div class="archive-card"><div class="archive-goal">' +
-            esc(a.intentGoal || '(no goal)') + '</div>' +
+            esc(a.intentGoal || L.noGoal) + '</div>' +
             '<div class="archive-meta"><span>' + esc(timeAgo(a.updatedAt)) + '</span><span>' +
             esc(chips.join(' · ')) + '</span></div></div>';
         });
         html += '</div>';
-        html += '<div class="foot-note">Older snapshots are dropped once the limit is reached. ' +
-          'Conversations before these are no longer kept.</div>';
+        html += '<div class="foot-note">' + esc(L.droppedNote) + '</div>';
         html += '</div>';
       }
 
@@ -867,7 +897,7 @@ ${this.profile.css()}
     const TOOL_PREVIEW = 2; // 접었을 때 남기는 도구 호출 줄 수
     function renderTurns() {
       if (!data.turns.length) {
-        paneTurns.innerHTML = '<div class="empty">No turns recorded yet.</div>';
+        paneTurns.innerHTML = '<div class="empty">' + esc(L.noConversations) + '</div>';
         return;
       }
       let html = '';
@@ -899,21 +929,21 @@ ${this.profile.css()}
               esc(tc.arg) + '</span></div>';
           });
           if (hidden > 0) {
-            html += '<div class="turn-more" data-toolmore="' + i + '">\u22EF ' + hidden + ' more</div>';
+            html += '<div class="turn-more" data-toolmore="' + i + '">\u22EF ' + esc(fmt(L.moreN, hidden)) + '</div>';
           } else if (listOpen && t.toolCalls.length > TOOL_PREVIEW) {
-            html += '<div class="turn-more" data-toolmore="' + i + '">\u22EF less</div>';
+            html += '<div class="turn-more" data-toolmore="' + i + '">\u22EF ' + esc(L.less) + '</div>';
           }
           html += '</div>';
         }
         html += '</div>';
       });
-      html += '<div class="foot-note">Turns already folded into a summary are under Previous snapshots.</div>';
+      html += '<div class="foot-note">' + esc(L.foldedNote) + '</div>';
       paneTurns.innerHTML = html;
     }
 
     function renderStatus() {
       const meta = (data.ir && data.ir.meta) || {};
-      const segs = ['<span class="status-turns">' + data.turns.length + ' turns</span>'];
+      const segs = ['<span class="status-turns">' + esc(fmt(L.turnsSince, data.turns.length)) + '</span>'];
       if (meta.updatedAt) segs.push('<span class="status-time">' + esc(timeAgo(meta.updatedAt)) + '</span>');
       const right = meta.lastModel ? '<span class="status-model">' + esc(meta.lastModel) + '</span>' : '';
       statusEl.innerHTML = segs.join('<span class="status-sep">·</span>') + right;
@@ -1087,7 +1117,7 @@ ${this.profile.css()}
         hookBadge.title = '';
         return;
       }
-      const names = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' };
+      const names = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode', hermes: 'Hermes' };
       const labels = lastHookDisabled.map(function (x) { return names[x.model] || x.model; }).join(', ');
       const icon = '<svg class="hook-badge-icon" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5a.75.75 0 0 1 .67.42l6 12A.75.75 0 0 1 14 15H2a.75.75 0 0 1-.67-1.08l6-12A.75.75 0 0 1 8 1.5zm0 4.5a.75.75 0 0 0-.75.75v3a.75.75 0 0 0 1.5 0v-3A.75.75 0 0 0 8 6zm0 6.5a.875.875 0 1 0 0-1.75.875.875 0 0 0 0 1.75z"/></svg>';
       hookBadge.innerHTML = icon + '<span class="hook-badge-text">' + ${JSON.stringify(l10nMemDisabled)} + ' · ' + esc(labels) + '</span>';
@@ -1119,9 +1149,9 @@ ${this.profile.css()}
 
 // 명령 줄의 접힌 형태를 호스트에서 만들어 붙인다 — 웹뷰가 계산하면 검증할 자리가 없다.
 // IR 자체에는 없는 표시용 필드라 반환 타입을 따로 둔다(디스크의 ir.json은 안 바뀐다).
-type DisplayIR = Omit<IR, 'commands'> & { commands: Array<IR['commands'][number] & { head: string }> };
+type DisplayIR = Omit<Ir, 'commands'> & { commands: Array<Ir['commands'][number] & { head: string }> };
 
-function withCommandHeads(ir: IR): DisplayIR {
+function withCommandHeads(ir: Ir): DisplayIR {
   return {
     ...ir,
     commands: (ir.commands ?? []).map((c) => ({ ...c, head: collapseCommand(c.cmd) })),

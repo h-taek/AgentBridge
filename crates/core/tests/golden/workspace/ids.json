@@ -1,0 +1,232 @@
+[
+  {
+    "path": "/golden/project",
+    "id": "project-889e",
+    "digest": "889e"
+  },
+  {
+    "path": "/golden/My Project",
+    "id": "My-Project-f1f4",
+    "digest": "f1f4"
+  },
+  {
+    "path": "/golden/한글 폴더",
+    "id": "한글-폴더-0f2a",
+    "digest": "0f2a"
+  },
+  {
+    "path": "/golden/한글",
+    "id": "한글-5493",
+    "digest": "5493"
+  },
+  {
+    "path": "/golden/😀 emoji",
+    "id": "😀-emoji-6cec",
+    "digest": "6cec"
+  },
+  {
+    "path": "/golden/😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+    "id": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀-bd65",
+    "digest": "bd65"
+  },
+  {
+    "path": "/golden/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀",
+    "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa�-25cd",
+    "digest": "25cd"
+  },
+  {
+    "path": "/golden/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab",
+    "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-32c8",
+    "digest": "32c8"
+  },
+  {
+    "path": "/golden/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-e8f7",
+    "digest": "e8f7"
+  },
+  {
+    "path": "/golden/ㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱ",
+    "id": "ㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱㄱ-b708",
+    "digest": "b708"
+  },
+  {
+    "path": "/golden/.hidden",
+    "id": "hidden-be41",
+    "digest": "be41"
+  },
+  {
+    "path": "/golden/..dots",
+    "id": "dots-5d27",
+    "digest": "5d27"
+  },
+  {
+    "path": "/golden/---dash",
+    "id": "dash-66af",
+    "digest": "66af"
+  },
+  {
+    "path": "/golden/trail--",
+    "id": "trail-d24a",
+    "digest": "d24a"
+  },
+  {
+    "path": "/golden/a-b_c.d",
+    "id": "a-b_c.d-b2fc",
+    "digest": "b2fc"
+  },
+  {
+    "path": "/golden/tab\tname",
+    "id": "tab-name-b50c",
+    "digest": "b50c"
+  },
+  {
+    "path": "/golden/nb sp",
+    "id": "nb-sp-ea91",
+    "digest": "ea91"
+  },
+  {
+    "path": "/golden/ideo　space",
+    "id": "ideo-space-82d4",
+    "digest": "82d4"
+  },
+  {
+    "path": "/golden/two  spaces",
+    "id": "two-spaces-1025",
+    "digest": "1025"
+  },
+  {
+    "path": "/golden/bom﻿name",
+    "id": "bom-name-b6d0",
+    "digest": "b6d0"
+  },
+  {
+    "path": "/golden/nelname",
+    "id": "nelname-81c4",
+    "digest": "81c4"
+  },
+  {
+    "path": "/golden/ls name",
+    "id": "ls-name-b3bf",
+    "digest": "b3bf"
+  },
+  {
+    "path": "/golden/back\\slash",
+    "id": "back-slash-1d28",
+    "digest": "1d28"
+  },
+  {
+    "path": "/golden/ctl\u0001name",
+    "id": "ctl-name-6872",
+    "digest": "6872"
+  },
+  {
+    "path": "/golden/delname",
+    "id": "delname-f6e5",
+    "digest": "f6e5"
+  },
+  {
+    "path": "/golden/écombining",
+    "id": "écombining-d803",
+    "digest": "d803"
+  },
+  {
+    "path": "/golden/é-precomposed",
+    "id": "é-precomposed-f820",
+    "digest": "f820"
+  },
+  {
+    "path": "/golden/éééééééééééééééééééééééééééééééééééééééé",
+    "id": "éééééééééééééééééééééééééééééééééééééééé-488a",
+    "digest": "488a"
+  },
+  {
+    "path": "/golden/...",
+    "id": "workspace-1c2d",
+    "digest": "1c2d"
+  },
+  {
+    "path": "/golden/-",
+    "id": "workspace-2dc4",
+    "digest": "2dc4"
+  },
+  {
+    "path": "/golden/workspace",
+    "id": "workspace-5700",
+    "digest": "5700"
+  },
+  {
+    "path": "/golden/Workspace",
+    "id": "Workspace-a650",
+    "digest": "a650"
+  },
+  {
+    "path": "/golden/dir/",
+    "id": "dir-1726",
+    "digest": "1726"
+  },
+  {
+    "path": "/golden/a/../b",
+    "id": "b-6558",
+    "digest": "6558"
+  },
+  {
+    "path": "/golden/a/./b",
+    "id": "b-ccf7",
+    "digest": "ccf7"
+  },
+  {
+    "path": "/golden//double",
+    "id": "double-8663",
+    "digest": "8663"
+  },
+  {
+    "path": "/",
+    "id": "workspace-8a5e",
+    "digest": "8a5e"
+  },
+  {
+    "path": "/golden/日本語プロジェクト",
+    "id": "日本語プロジェクト-cb51",
+    "digest": "cb51"
+  },
+  {
+    "path": "/golden/עברית",
+    "id": "עברית-2bdc",
+    "digest": "2bdc"
+  },
+  {
+    "path": "/golden/emoji👨‍👩‍👧family",
+    "id": "emoji👨‍👩‍👧family-9f7f",
+    "digest": "9f7f"
+  },
+  {
+    "path": "/golden/space at end ",
+    "id": "space-at-end-5ea7",
+    "digest": "5ea7"
+  },
+  {
+    "path": "/golden/ leading space",
+    "id": "leading-space-e79d",
+    "digest": "e79d"
+  },
+  {
+    "path": "/golden/under_score",
+    "id": "under_score-6cf0",
+    "digest": "6cf0"
+  },
+  {
+    "path": "/golden/UPPER",
+    "id": "UPPER-28e3",
+    "digest": "28e3"
+  },
+  {
+    "path": "/golden/dot.in.name",
+    "id": "dot.in.name-66b9",
+    "digest": "66b9"
+  },
+  {
+    "path": "/golden/한각각각각각",
+    "id": "한각각각각각-d701",
+    "digest": "d701"
+  }
+]

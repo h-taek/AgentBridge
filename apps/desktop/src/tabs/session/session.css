@@ -1,0 +1,37 @@
+/* 세션·터미널 탭(목업 10 .term): 글자 크기·줄 높이는 앱 설정(terminal.fontSize·lineHeight, Body.tsx가 붙인다), 글꼴은 term.ts. */
+.sterm {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sterm-pad {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: 14px 10px 10px;
+  font: 12px/1.1 var(--mono-font);
+  color: var(--fg);
+}
+.sterm-xterm {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.sterm-xterm .xterm,
+.sterm-xterm .xterm-viewport {
+  background-color: transparent;
+}
+/* 스크롤 막대를 두지 않는다(spec/02 6.1절). xterm이 그리는 막대는 term.ts가 끄고, xterm.css가 viewport에 건 웹 기본 막대는 여기서 숨긴다. */
+.sterm-xterm .xterm-viewport {
+  scrollbar-width: none;
+}
+.sterm-xterm .xterm-viewport::-webkit-scrollbar {
+  display: none;
+}
+/* 글자 영역을 가운데에 둔다. 칸으로 나누고 남은 폭을 양쪽에 나눠 좌우 여백을 같게 한다. */
+.sterm-xterm .xterm-screen {
+  margin: 0 auto;
+}

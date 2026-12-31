@@ -1,0 +1,84 @@
+{
+  "cases": [
+    {
+      "name": "plain",
+      "input": "<html>\n<body>\n<p>x</p>\n</body>\n</html>",
+      "output": "<html data-ab-line=\"1\">\n<body data-ab-line=\"2\">\n<p data-ab-line=\"3\">x</p>\n</body>\n</html>"
+    },
+    {
+      "name": "doctype-and-comment",
+      "input": "<!DOCTYPE html>\n<!-- <div> in comment\n<span>\n-->\n<div>a</div>",
+      "output": "<!DOCTYPE html>\n<!-- <div> in comment\n<span>\n-->\n<div data-ab-line=\"5\">a</div>"
+    },
+    {
+      "name": "attr-with-gt",
+      "input": "<div title=\"a>b\" class='x>y'>\n<p>t</p></div>",
+      "output": "<div data-ab-line=\"1\" title=\"a>b\" class='x>y'>\n<p data-ab-line=\"2\">t</p></div>"
+    },
+    {
+      "name": "multiline-tag",
+      "input": "<a\n  href=\"#\"\n  data-x=\"1\">link</a>\n<br/>",
+      "output": "<a data-ab-line=\"1\"\n  href=\"#\"\n  data-x=\"1\">link</a>\n<br data-ab-line=\"4\"/>"
+    },
+    {
+      "name": "raw-script",
+      "input": "<script>\nvar s = \"<div>\";\n</script>\n<p>after</p>",
+      "output": "<script data-ab-line=\"1\">\nvar s = \"<div>\";\n</script>\n<p data-ab-line=\"4\">after</p>"
+    },
+    {
+      "name": "raw-style-textarea-title",
+      "input": "<style>\np{}\n</style>\n<textarea>\n<b>\n</textarea>\n<title>T</title>",
+      "output": "<style data-ab-line=\"1\">\np{}\n</style>\n<textarea data-ab-line=\"4\">\n<b>\n</textarea>\n<title data-ab-line=\"7\">T</title>"
+    },
+    {
+      "name": "self-closing-script",
+      "input": "<script src=\"a.js\" />\n<p>x</p>",
+      "output": "<script data-ab-line=\"1\" src=\"a.js\" />\n<p data-ab-line=\"2\">x</p>"
+    },
+    {
+      "name": "unclosed-tag",
+      "input": "hello\n<div class=\"a\"\n",
+      "output": "hello\n<div class=\"a\"\n"
+    },
+    {
+      "name": "lt-as-text",
+      "input": "a < b\n<p>c</p>",
+      "output": "a < b\n<p data-ab-line=\"2\">c</p>"
+    },
+    {
+      "name": "existing-stamp-kept",
+      "input": "<p data-ab-line=\"9\">x</p>\n<div>y</div>",
+      "output": "<p data-ab-line=\"9\">x</p>\n<div data-ab-line=\"2\">y</div>"
+    },
+    {
+      "name": "uppercase-tags",
+      "input": "<DIV>\n<Span>a</Span>\n</DIV>",
+      "output": "<DIV data-ab-line=\"1\">\n<Span data-ab-line=\"2\">a</Span>\n</DIV>"
+    },
+    {
+      "name": "korean-and-emoji",
+      "input": "<p>한글 😀\n</p>\n<p>둘째</p>",
+      "output": "<p data-ab-line=\"1\">한글 😀\n</p>\n<p data-ab-line=\"3\">둘째</p>"
+    },
+    {
+      "name": "unclosed-script",
+      "input": "<script>\nvar a = 1;\n<p>x</p>",
+      "output": "<script data-ab-line=\"1\">\nvar a = 1;\n<p>x</p>"
+    },
+    {
+      "name": "unclosed-comment",
+      "input": "a\n<!-- never closed\n<p>x</p>",
+      "output": "a\n<!-- never closed\n<p>x</p>"
+    },
+    {
+      "name": "tag-no-attr-namespace",
+      "input": "<svg:rect />\n<x-el a=\"1\">\n</x-el>",
+      "output": "<svg:rect data-ab-line=\"1\" />\n<x-el data-ab-line=\"2\" a=\"1\">\n</x-el>"
+    },
+    {
+      "name": "empty",
+      "input": "",
+      "output": ""
+    }
+  ]
+}

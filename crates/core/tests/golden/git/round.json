@@ -1,0 +1,89 @@
+[
+  {
+    "children": [],
+    "remove": [],
+    "keep": null
+  },
+  {
+    "children": [
+      {
+        "sessionId": "a",
+        "name": "n-a"
+      },
+      {
+        "sessionId": "b",
+        "name": "n-b"
+      }
+    ],
+    "remove": [
+      "a",
+      "b"
+    ],
+    "keep": null
+  },
+  {
+    "children": [
+      {
+        "sessionId": "a",
+        "name": "n-a",
+        "mergedAt": "2026-01-02T00:00:00.000Z"
+      },
+      {
+        "sessionId": "b",
+        "name": "n-b",
+        "mergedAt": "2026-01-03T00:00:00.000Z"
+      },
+      {
+        "sessionId": "c",
+        "name": "n-c"
+      }
+    ],
+    "remove": [
+      "a",
+      "c"
+    ],
+    "keep": "b"
+  },
+  {
+    "children": [
+      {
+        "sessionId": "a",
+        "name": "n-a",
+        "mergedAt": "2026-01-03T00:00:00.000Z",
+        "roundKeptAt": "2026-01-04T00:00:00.000Z"
+      },
+      {
+        "sessionId": "b",
+        "name": "n-b",
+        "mergedAt": "2026-01-02T00:00:00.000Z"
+      },
+      {
+        "sessionId": "d",
+        "name": "n-d",
+        "cleanedAt": "2026-01-01T00:00:00.000Z"
+      }
+    ],
+    "remove": [
+      "a"
+    ],
+    "keep": "b"
+  },
+  {
+    "children": [
+      {
+        "sessionId": "a",
+        "name": "n-a",
+        "mergedAt": "2026-01-02T00:00:00.000Z"
+      },
+      {
+        "sessionId": "b",
+        "name": "n-b",
+        "mergedAt": "2026-01-02T00:00:00.000Z"
+      }
+    ],
+    "remove": [
+      "a"
+    ],
+    "keep": "b"
+  }
+]

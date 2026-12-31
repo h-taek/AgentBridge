@@ -1,0 +1,107 @@
+{
+  "table": {
+    "harnesses": [
+      {
+        "harness": "claude",
+        "usage": {
+          "cli": "claude",
+          "planName": "max 5x",
+          "fetchedAt": 1788775075000,
+          "status": "ok",
+          "windows": [
+            {
+              "id": "session",
+              "usedPercent": 12.3,
+              "resetsAt": 1788786900000
+            }
+          ]
+        },
+        "models": [
+          {
+            "id": "한글",
+            "tier": "frontier",
+            "score": {
+              "coding": 0,
+              "agent": 16,
+              "priceIn": 0.5,
+              "priceOut": 4,
+              "checkedAt": "2026-09-06",
+              "note": "한글 비고"
+            },
+            "efforts": [
+              "low",
+              "high"
+            ]
+          },
+          {
+            "id": "latin",
+            "score": {
+              "reasoning": 89,
+              "checkedAt": "2026-09-07",
+              "note": "다른 비고"
+            },
+            "efforts": []
+          },
+          {
+            "id": "third",
+            "tier": "off",
+            "efforts": []
+          }
+        ]
+      },
+      {
+        "harness": "codex",
+        "models": [
+          {
+            "id": "한글",
+            "tier": "frontier",
+            "score": {
+              "coding": 0,
+              "agent": 16,
+              "priceIn": 0.5,
+              "priceOut": 4,
+              "checkedAt": "2026-09-06",
+              "note": "한글 비고"
+            },
+            "efforts": []
+          }
+        ]
+      },
+      {
+        "harness": "agy",
+        "usage": {
+          "cli": "agy",
+          "planName": null,
+          "fetchedAt": 1788775200000,
+          "status": "ok",
+          "windows": [],
+          "groups": [
+            {
+              "id": "gemini",
+              "windows": [
+                {
+                  "id": "session",
+                  "usedPercent": 42,
+                  "resetsAt": null
+                }
+              ]
+            },
+            {
+              "id": "3p",
+              "windows": [
+                {
+                  "id": "weekly",
+                  "usedPercent": 1,
+                  "resetsAt": 1789380000000
+                }
+              ]
+            }
+          ]
+        },
+        "error": "모델 목록이 비어 있다",
+        "models": []
+      }
+    ]
+  },
+  "now": 1788775200000
+}

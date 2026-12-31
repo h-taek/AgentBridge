@@ -1,0 +1,243 @@
+{
+  "scenes": [
+    {
+      "name": "rename",
+      "result": {
+        "kind": "took-over",
+        "fromId": "<id:old>",
+        "toId": "<id:new>"
+      },
+      "calls": [
+        {
+          "repo": "projects/새 이름",
+          "trees": [
+            "store/workspaces/<id:new>/trees/sub-1"
+          ]
+        }
+      ],
+      "workspaceJsons": {
+        "<id:new>": "{\n  \"workspaceId\": \"<id:new>\",\n  \"title\": \"새 이름\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-02T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/새 이름\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
+      },
+      "tree": [
+        "global/",
+        "global/projects/",
+        "global/projects/<key:new>/",
+        "global/projects/<key:new>/index.md",
+        "workspaces/",
+        "workspaces/<id:new>/",
+        "workspaces/<id:new>/sessions/",
+        "workspaces/<id:new>/sessions/11111111-1111-4111-8111-111111111111/",
+        "workspaces/<id:new>/sessions/11111111-1111-4111-8111-111111111111/replay.log",
+        "workspaces/<id:new>/trees/",
+        "workspaces/<id:new>/trees/.hidden/",
+        "workspaces/<id:new>/trees/sub-1/",
+        "workspaces/<id:new>/turns.jsonl",
+        "workspaces/<id:new>/workspace.json"
+      ],
+      "projects": [
+        "새 이름/"
+      ]
+    },
+    {
+      "name": "move",
+      "result": {
+        "kind": "took-over",
+        "fromId": "<id:old>",
+        "toId": "<id:new>"
+      },
+      "calls": [],
+      "workspaceJsons": {
+        "<id:new>": "{\n  \"workspaceId\": \"<id:new>\",\n  \"title\": \"proj\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-02T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/deeper/proj\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
+      },
+      "tree": [
+        "global/",
+        "global/projects/",
+        "global/projects/<key:new>/",
+        "global/projects/<key:new>/index.md",
+        "workspaces/",
+        "workspaces/<id:new>/",
+        "workspaces/<id:new>/sessions/",
+        "workspaces/<id:new>/sessions/11111111-1111-4111-8111-111111111111/",
+        "workspaces/<id:new>/sessions/11111111-1111-4111-8111-111111111111/replay.log",
+        "workspaces/<id:new>/turns.jsonl",
+        "workspaces/<id:new>/workspace.json"
+      ],
+      "projects": [
+        "deeper/",
+        "deeper/proj/"
+      ]
+    },
+    {
+      "name": "unreadable-mark",
+      "result": {
+        "kind": "none"
+      },
+      "calls": [],
+      "workspaceJsons": {
+        "<id:old>": "{\n  \"workspaceId\": \"<id:old>\",\n  \"title\": \"proj\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/proj\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
+      },
+      "tree": [
+        "global/",
+        "global/projects/",
+        "global/projects/<key:old>/",
+        "global/projects/<key:old>/index.md",
+        "workspaces/",
+        "workspaces/<id:old>/",
+        "workspaces/<id:old>/sessions/",
+        "workspaces/<id:old>/sessions/11111111-1111-4111-8111-111111111111/",
+        "workspaces/<id:old>/sessions/11111111-1111-4111-8111-111111111111/replay.log",
+        "workspaces/<id:old>/turns.jsonl",
+        "workspaces/<id:old>/workspace.json"
+      ],
+      "projects": [
+        "proj/"
+      ]
+    },
+    {
+      "name": "same-path",
+      "result": {
+        "kind": "none"
+      },
+      "calls": [],
+      "workspaceJsons": {
+        "<id:old>": "{\n  \"workspaceId\": \"<id:old>\",\n  \"title\": \"proj\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/proj\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
+      },
+      "tree": [
+        "global/",
+        "global/projects/",
+        "global/projects/<key:old>/",
+        "global/projects/<key:old>/index.md",
+        "workspaces/",
+        "workspaces/<id:old>/",
+        "workspaces/<id:old>/sessions/",
+        "workspaces/<id:old>/sessions/11111111-1111-4111-8111-111111111111/",
+        "workspaces/<id:old>/sessions/11111111-1111-4111-8111-111111111111/replay.log",
+        "workspaces/<id:old>/turns.jsonl",
+        "workspaces/<id:old>/workspace.json"
+      ],
+      "projects": [
+        "proj/"
+      ]
+    },
+    {
+      "name": "two-candidates",
+      "result": {
+        "kind": "ambiguous",
+        "candidates": [
+          "<id:old>",
+          "copy-0000"
+        ]
+      },
+      "calls": [],
+      "workspaceJsons": {
+        "<id:old>": "{\n  \"workspaceId\": \"<id:old>\",\n  \"title\": \"proj\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/proj\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}",
+        "copy-0000": "{\n  \"workspaceId\": \"copy-0000\",\n  \"title\": \"proj\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/proj-copy\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
+      },
+      "tree": [
+        "global/",
+        "global/projects/",
+        "global/projects/<key:old>/",
+        "global/projects/<key:old>/index.md",
+        "workspaces/",
+        "workspaces/<id:old>/",
+        "workspaces/<id:old>/sessions/",
+        "workspaces/<id:old>/sessions/11111111-1111-4111-8111-111111111111/",
+        "workspaces/<id:old>/sessions/11111111-1111-4111-8111-111111111111/replay.log",
+        "workspaces/<id:old>/turns.jsonl",
+        "workspaces/<id:old>/workspace.json",
+        "workspaces/copy-0000/",
+        "workspaces/copy-0000/sessions/",
+        "workspaces/copy-0000/sessions/11111111-1111-4111-8111-111111111111/",
+        "workspaces/copy-0000/sessions/11111111-1111-4111-8111-111111111111/replay.log",
+        "workspaces/copy-0000/turns.jsonl",
+        "workspaces/copy-0000/workspace.json"
+      ],
+      "projects": [
+        "renamed/"
+      ]
+    },
+    {
+      "name": "resume-interrupted",
+      "result": {
+        "kind": "resumed",
+        "toId": "<id:new>"
+      },
+      "calls": [],
+      "workspaceJsons": {
+        "<id:new>": "{\n  \"workspaceId\": \"<id:new>\",\n  \"title\": \"renamed\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-02T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/renamed\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
+      },
+      "tree": [
+        "global/",
+        "global/projects/",
+        "global/projects/<key:new>/",
+        "global/projects/<key:new>/index.md",
+        "workspaces/",
+        "workspaces/<id:new>/",
+        "workspaces/<id:new>/sessions/",
+        "workspaces/<id:new>/sessions/11111111-1111-4111-8111-111111111111/",
+        "workspaces/<id:new>/sessions/11111111-1111-4111-8111-111111111111/replay.log",
+        "workspaces/<id:new>/turns.jsonl",
+        "workspaces/<id:new>/workspace.json"
+      ],
+      "projects": [
+        "renamed/"
+      ]
+    },
+    {
+      "name": "other-project-same-name",
+      "result": {
+        "kind": "none"
+      },
+      "calls": [],
+      "workspaceJsons": {
+        "<id:other>": "{\n  \"workspaceId\": \"<id:other>\",\n  \"title\": \"proj\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-01T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/proj\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
+      },
+      "tree": [
+        "global/",
+        "global/projects/",
+        "global/projects/<key:old>/",
+        "global/projects/<key:old>/index.md",
+        "workspaces/",
+        "workspaces/<id:other>/",
+        "workspaces/<id:other>/sessions/",
+        "workspaces/<id:other>/sessions/11111111-1111-4111-8111-111111111111/",
+        "workspaces/<id:other>/sessions/11111111-1111-4111-8111-111111111111/replay.log",
+        "workspaces/<id:other>/turns.jsonl",
+        "workspaces/<id:other>/workspace.json"
+      ],
+      "projects": [
+        "proj/"
+      ]
+    },
+    {
+      "name": "new-project-key-exists",
+      "result": {
+        "kind": "took-over",
+        "fromId": "<id:old>",
+        "toId": "<id:new>"
+      },
+      "calls": [],
+      "workspaceJsons": {
+        "<id:new>": "{\n  \"workspaceId\": \"<id:new>\",\n  \"title\": \"renamed\",\n  \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-02-02T00:00:00.000Z\",\n  \"workspacePath\": \"<base>/projects/renamed\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2026-02-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null,\n  \"folderMark\": {\n    \"dev\": \"<dev>\",\n    \"ino\": \"<ino>\",\n    \"birthtimeNs\": \"<birthtimeNs>\"\n  }\n}"
+      },
+      "tree": [
+        "global/",
+        "global/projects/",
+        "global/projects/<key:new>/",
+        "global/projects/<key:new>/index.md",
+        "global/projects/<key:old>/",
+        "global/projects/<key:old>/index.md",
+        "workspaces/",
+        "workspaces/<id:new>/",
+        "workspaces/<id:new>/sessions/",
+        "workspaces/<id:new>/sessions/11111111-1111-4111-8111-111111111111/",
+        "workspaces/<id:new>/sessions/11111111-1111-4111-8111-111111111111/replay.log",
+        "workspaces/<id:new>/turns.jsonl",
+        "workspaces/<id:new>/workspace.json"
+      ],
+      "projects": [
+        "renamed/"
+      ]
+    }
+  ]
+}

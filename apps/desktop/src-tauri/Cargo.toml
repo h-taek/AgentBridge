@@ -1,0 +1,67 @@
+# 저장소 Cargo 워크스페이스와 따로 둔 독립 워크스페이스다(아래 [workspace]). 저장소 루트의 Cargo.toml·Cargo.lock은
+# core 개발 버전 지문의 입력이라(scripts/build-core.mjs), 앱 의존이 바뀌어도 core 버전이 바뀌지 않게 이 폴더가 자기 Cargo.lock을 가진다.
+# core 크레이트에는 의존하지 않는다(spec/03 1절) — core와는 소켓으로만 이야기한다.
+[workspace]
+
+[package]
+name = "ergane-desktop"
+version = "0.13.0"
+description = "Ergane desktop app"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+publish = false
+
+[lib]
+name = "ergane_desktop_lib"
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+tauri = { version = "2.13", features = ["unstable", "macos-private-api"] }
+window-vibrancy = "0.8"
+tauri-plugin-dialog = "2"
+trash = "5"
+ignore = "0.4"
+notify = "9"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "process", "fs", "time", "sync", "io-util", "macros"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+bytes = "1"
+png = "0.18.1"
+infer = "0.22"
+base64 = "0.23"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+zeromq = { version = "0.7.0", default-features = false, features = ["tokio-runtime", "tcp-transport"] }
+tauri-plugin-updater = "2"
+imara-diff = "0.2.0"
+memmap2 = "0.9.12"
+memchr = "2.8.4"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["objc2-core-foundation"] }
+block2 = "0.6"
+
+[dev-dependencies]
+tauri = { version = "2.13", features = ["test"] }
+tempfile = "3"
+
+[[test]]
+name = "dialog_scripts_main"
+path = "tests/dialog_scripts_main.rs"
+harness = false
+
+[[test]]
+name = "browser_focus_main"
+path = "tests/browser_focus_main.rs"
+harness = false
+
+[profile.release]
+codegen-units = 4

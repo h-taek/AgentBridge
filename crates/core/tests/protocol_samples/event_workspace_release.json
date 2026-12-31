@@ -1,0 +1,16 @@
+{
+  "kind": "event",
+  "type": "P.Event",
+  "line": {
+    "method": "workspace.release",
+    "params": {
+      "requestId": "r1",
+      "workspaceId": "w1",
+      "phase": "save"
+    },
+    "jsonrpc": "2.0"
+  },
+  "integers": [],
+  "absent": [],
+  "nulls": []
+}
