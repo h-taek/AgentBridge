@@ -368,6 +368,10 @@ fn forward(parser: &mut StreamParser, bytes: &[u8], sink: &dyn Sink) -> AppResul
 
 #[cfg(test)]
 mod tests {
+    // 명령을 흉내 내는 셸 스크립트로 시험한다.
+    #![cfg(unix)]
+    #![allow(clippy::mixed_attributes_style)]
+
     use std::os::unix::fs::PermissionsExt;
     use std::sync::Mutex;
 

@@ -1,6 +1,8 @@
 //! 받아 둔 업데이트 바꿔 넣기. 진짜 업데이터 플러그인의 서명 확인과 교체를 임시 폴더의 가짜 앱 묶음에 돌린다.
 //! 시험용 서명 키는 `tauri signer generate`로 만들고 버렸다. `GOOD`은 내용이 `new`인 `Ergane.app`을 묶은 것이고 `GARBAGE`는 서명은
 //! 맞지만 압축 묶음이 아닌 바이트다. 둘 다 `--app-version 9.9.9`로 서명했다.
+//! macOS의 앱 묶음 모양이다.
+#![cfg(unix)]
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

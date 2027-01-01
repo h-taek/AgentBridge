@@ -1,4 +1,5 @@
 //! github 모듈 시험. 가짜 `gh` 실행 파일(셸 스크립트)과 임시 레포만 쓴다(실제 네트워크·사용자 GitHub 계정 없음).
+#![cfg(unix)]
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

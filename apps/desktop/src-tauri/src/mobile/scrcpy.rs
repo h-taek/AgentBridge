@@ -342,6 +342,10 @@ impl StreamParser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_file as symlink;
 
     fn frame(meta: u64, data: &[u8]) -> Vec<u8> {
         let mut v = meta.to_be_bytes().to_vec();
@@ -493,7 +497,7 @@ mod tests {
         std::fs::write(&elsewhere, b"good").unwrap();
         let path = jar_path(dir.path());
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+        symlink(&elsewhere, &path).unwrap();
         let fetched = std::cell::Cell::new(false);
         let got = ensure_jar_with(dir.path(), &good, |dest| {
             fetched.set(true);
@@ -527,7 +531,7 @@ mod tests {
         assert!(push_copy(&jar, &good).is_err());
         let link = dir.path().join("link.jar");
         std::fs::write(dir.path().join("target.jar"), b"good").unwrap();
-        std::os::unix::fs::symlink(dir.path().join("target.jar"), &link).unwrap();
+        symlink(dir.path().join("target.jar"), &link).unwrap();
         assert!(push_copy(&link, &good).is_err());
     }
 
@@ -543,8 +547,16 @@ mod tests {
         });
         let started = std::time::Instant::now();
         let err = ensure_jar_with(dir.path(), &sha256_hex(b"jar"), |_dest| {
-            let mut command = std::process::Command::new("/bin/sleep");
-            command.arg("30");
+            let mut command = if cfg!(windows) {
+                let mut ping = std::process::Command::new("ping");
+                ping.args(["-n", "30", "127.0.0.1"]);
+                ping
+            } else {
+                let mut sleep = std::process::Command::new("/bin/sleep");
+                sleep.arg("30");
+                sleep
+            };
+            command.stdout(std::process::Stdio::null());
             run_cancellable(command, &cancel, "failed")
         })
         .unwrap_err();

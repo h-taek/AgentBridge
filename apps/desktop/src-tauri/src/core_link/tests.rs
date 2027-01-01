@@ -1502,14 +1502,14 @@ async fn a_closing_replace_hello_answer_without_a_new_core_recovers_only_after_t
             ..Opts::default()
         },
     );
+    let started = Instant::now();
     c.start();
     wait_for(|| old.stopped(), "옛 core 내려감").await;
-    let stopped_at = Instant::now();
     wait_ms(|| c.spawn() >= 1, "대기 한도 뒤 띄움", 5000).await;
     assert!(
-        stopped_at.elapsed() >= Duration::from_millis(600),
+        started.elapsed() >= Duration::from_millis(700),
         "한도(700ms)가 지나기 전에 띄우지 않는다({:?})",
-        stopped_at.elapsed()
+        started.elapsed()
     );
 }
 
