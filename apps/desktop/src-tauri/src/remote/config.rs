@@ -53,8 +53,10 @@ fn expand(pattern: &str, ssh_dir: &Path) -> Vec<PathBuf> {
         Some(rest) => ssh_dir.parent().unwrap_or(ssh_dir).join(rest),
         None => ssh_dir.join(pattern),
     };
-    let mut found = vec![PathBuf::from("/")];
-    for part in full.components().skip(1) {
+    // 뿌리까지는 무늬가 없다(`/`, Windows는 `C:\`).
+    let root = full.ancestors().last().unwrap_or(&full);
+    let mut found = vec![root.to_path_buf()];
+    for part in full.strip_prefix(root).unwrap_or(&full).components() {
         let part = part.as_os_str().to_string_lossy();
         if !part.contains(['*', '?']) {
             for p in &mut found {

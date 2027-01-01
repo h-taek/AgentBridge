@@ -20,11 +20,13 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use ergane_platform::path;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, Runtime, webview::PageLoadEvent};
 
 use crate::compare::Compared;
 use crate::error::{AppError, AppResult, IO, NOT_FOUND};
+use crate::platform::fs::join;
 use crate::service::{Args, Client, Event, Sink, out, unknown};
 
 pub use crate::platform::fs::has_memory;
@@ -288,7 +290,7 @@ impl Fs {
         Ok(done
             .iter()
             .filter_map(|p| p.file_name())
-            .map(|name| dir.join(name))
+            .map(|name| join(&dir, name))
             .collect())
     }
 
@@ -299,7 +301,7 @@ impl Fs {
         dir: PathBuf,
         replace: bool,
     ) -> AppResult<Moved> {
-        let real_dir = std::fs::canonicalize(self.check(&dir, Op::Entry)?)?;
+        let real_dir = path::real(&self.check(&dir, Op::Entry)?)?;
         let mut real = Vec::with_capacity(sources.len());
         for source in &sources {
             let from = self.check(source, Op::Entry)?;
@@ -318,7 +320,7 @@ impl Fs {
                 let i = real.iter().position(|r| r == from)?;
                 Some(MovedEntry {
                     from: sources[i].clone(),
-                    to: dir.join(from.file_name()?),
+                    to: join(&dir, from.file_name()?),
                 })
             })
             .collect();
@@ -488,7 +490,7 @@ async fn fs_size(fs: &Fs, path: PathBuf) -> AppResult<u64> {
 
 /// 폴더의 실제 경로(심볼릭 링크를 푼 것). 워크스페이스 HTML 뷰어가 돌려주는 실제 경로를 등록한 뿌리 기준 경로로 되돌리는 데 쓴다.
 async fn fs_real_path(path: PathBuf) -> AppResult<PathBuf> {
-    Ok(tokio::fs::canonicalize(&path).await?)
+    blocking(move || Ok(path::real(&path)?)).await
 }
 
 async fn fs_reveal(fs: &Fs, path: PathBuf) -> AppResult<()> {

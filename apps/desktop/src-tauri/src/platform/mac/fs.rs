@@ -6,7 +6,7 @@ use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn c_path(path: &Path) -> io::Result<CString> {
     CString::new(path.as_os_str().as_bytes())
@@ -128,4 +128,14 @@ pub fn set_mode(file: &File, mode: u32) -> io::Result<()> {
 /// 드라이브가 없다.
 pub fn drives() -> Vec<String> {
     Vec::new()
+}
+
+/// 화면이 아는 폴더 아래의 경로. 화면에 그대로 보낸다.
+pub fn join(dir: &Path, rest: impl AsRef<Path>) -> PathBuf {
+    dir.join(rest)
+}
+
+/// 폴더 아래의 상대 경로를 글로.
+pub fn slashed(rest: &Path) -> String {
+    rest.to_string_lossy().into_owned()
 }

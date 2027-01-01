@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ergane_platform::env::HOME_VAR;
 use ergane_platform::process::{Group, Launch, Prepare, alive};
 use ergane_platform::random;
 use serde_json::{Value, json};
@@ -447,7 +448,7 @@ impl Kernels {
 
 async fn kernel_specs(cwd: String) -> AppResult<Vec<KernelSpec>> {
     let env = crate::env::shell_env().await;
-    let home = PathBuf::from(env.get("HOME").cloned().unwrap_or_default());
+    let home = PathBuf::from(env.get(HOME_VAR).cloned().unwrap_or_default());
     let mut specs = spec::installed(&spec::spec_dirs(
         &home,
         env.get("JUPYTER_PATH").map(String::as_str),

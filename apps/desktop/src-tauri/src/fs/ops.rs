@@ -85,7 +85,7 @@ pub fn list(dir: &Path) -> AppResult<Vec<Entry>> {
         if is_excluded_name(&name) {
             continue;
         }
-        let path = dir.join(&name);
+        let path = crate::platform::fs::join(dir, &name);
         // 항목 종류는 폴더 읽기가 함께 준다(항목마다 stat하지 않는다). 링크만 따라가 폴더인지 본다(끊긴 링크는 파일로 보인다).
         let kind = item.file_type().ok();
         let is_symlink = kind.is_some_and(|t| t.is_symlink());

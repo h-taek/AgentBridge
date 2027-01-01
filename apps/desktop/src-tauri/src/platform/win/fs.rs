@@ -4,8 +4,9 @@ use std::fs::{File, Metadata, OpenOptions};
 use std::io;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use ergane_platform::path::stored;
 use windows::Win32::Foundation::{ERROR_CANT_RESOLVE_FILENAME, HANDLE};
 use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_READ_ATTRIBUTES,
@@ -116,4 +117,14 @@ pub fn drives() -> Vec<String> {
         .filter(|i| found & (1 << i) != 0)
         .map(|i| format!("{}:/", char::from(b'A' + i)))
         .collect()
+}
+
+/// 화면이 아는 폴더 아래의 경로. 화면에 그대로 보내므로 `/`로 잇는다(spec/03 15.3절).
+pub fn join(dir: &Path, rest: impl AsRef<Path>) -> PathBuf {
+    stored(&dir.join(rest)).into()
+}
+
+/// 폴더 아래의 상대 경로를 글로. git과 화면처럼 `/`로 적는다.
+pub fn slashed(rest: &Path) -> String {
+    stored(rest)
 }

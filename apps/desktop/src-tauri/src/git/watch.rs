@@ -18,6 +18,8 @@ use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::{Value, json};
 
+use crate::platform::fs::slashed;
+
 /// 묶는 시간(이만큼 조용해지면 알린다).
 pub const QUIET: Duration = Duration::from_millis(300);
 /// 첫 이벤트부터 알리기까지 걸리는 최대 시간.
@@ -258,7 +260,7 @@ pub fn work_change(
     if rel.file_name().is_some_and(|n| n == ".gitignore") {
         rules.forget();
     }
-    let key = rel.to_string_lossy().into_owned();
+    let key = slashed(rel);
     if tracked.contains(&key) || !rules.is_ignored(&changed, changed.is_dir()) {
         Verdict::Notify
     } else {

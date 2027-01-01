@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::wire::{self, Caller, Hello};
 use crate::error::{AppError, AppResult};
+use crate::platform::fs::join;
 
 pub struct Dest<'a> {
     pub caller: &'a Caller,
@@ -47,7 +48,7 @@ fn walk(
     above.push(real);
     for e in std::fs::read_dir(&from)? {
         let e = e?;
-        walk(e.path(), to.join(e.file_name()), above, out)?;
+        walk(e.path(), join(&to, e.file_name()), above, out)?;
     }
     above.pop();
     Ok(())
@@ -108,8 +109,11 @@ pub async fn into_dir(
     let mut put = Ok(());
     for s in sources {
         let name = s.file_name().unwrap_or_default().to_os_string();
-        let part = dir.join(format!(".ergane-{}.part", ergane_platform::random::hex(8)?));
-        parts.push((part.clone(), dir.join(name)));
+        let part = join(
+            dir,
+            format!(".ergane-{}.part", ergane_platform::random::hex(8)?),
+        );
+        parts.push((part.clone(), join(dir, name)));
         put = send_tree(dest, s, part).await;
         if put.is_err() {
             break;

@@ -73,9 +73,7 @@ pub fn discover(
 /// 지금 이 기기에서 쓸 SDK. 없으면 `None`이다('설치 필요').
 pub async fn find_sdk() -> Option<Sdk> {
     let env = process::env().await;
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
+    let home = ergane_platform::env::home().unwrap_or_default();
     let roots = sdk_roots(
         &|key| env.get(key).cloned().or_else(|| std::env::var(key).ok()),
         &home,

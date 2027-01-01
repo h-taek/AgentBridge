@@ -16,7 +16,7 @@ use tauri::{
 };
 
 use crate::error::AppResult;
-use crate::platform::window::shift_down;
+use crate::platform::{fs::slashed, window::shift_down};
 
 const MAIN: &str = "main";
 /// 화면에 알리는 끌어 놓기 이벤트.
@@ -39,9 +39,7 @@ fn position(p: &PhysicalPosition<f64>) -> Value {
 }
 
 fn paths(list: &[PathBuf]) -> Vec<String> {
-    list.iter()
-        .map(|p| p.to_string_lossy().into_owned())
-        .collect()
+    list.iter().map(|p| slashed(p)).collect()
 }
 
 /// 경로마다 폴더인가(폴더는 프로젝트로 열고 첨부로 복사하지 않는다).

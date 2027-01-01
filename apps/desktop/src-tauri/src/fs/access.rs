@@ -11,6 +11,7 @@ use ergane_platform::{fs::stat, path};
 use serde_json::json;
 
 use crate::error::{AppError, AppResult, INVALID, OUTSIDE_ROOT, UNAVAILABLE};
+use crate::platform::fs::join;
 
 /// 뿌리 하나. `given`은 화면이 알린 경로, `real`은 링크를 푼 경로다(감시 알림은 실제 경로로 온다).
 #[derive(Clone, Debug, PartialEq)]
@@ -33,7 +34,7 @@ impl Root {
         if rest.as_os_str().is_empty() {
             return Some(self.given.clone());
         }
-        Some(self.given.join(rest))
+        Some(join(&self.given, rest))
     }
 }
 
