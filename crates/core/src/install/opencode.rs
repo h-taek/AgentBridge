@@ -40,6 +40,7 @@ fn bodies(home: &HomeEnv) -> [(PathBuf, String); 2] {
             SERVER_JS
                 .replace("__TABS__", &tabs)
                 .replace("__RUN__", &js(&templates::render_run_command(&exe)))
+                .replace("__UNSAFE__", &js(super::imp::OPENCODE_UNSAFE))
                 .replace("__REFINE_PREFIX__", &js(REFINE_ID_PREFIX))
                 .replace("__REFINE_SYSTEM__", &js(SYSTEM_PROMPT)),
         ),

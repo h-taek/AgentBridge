@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 
 use ergane_core::harness::Harness;
 use ergane_core::install::{
-    SelfInstallOutcome, codex_config_toml_path, codex_rules_path, hook_command, hook_file_path,
+    SelfInstallOutcome, codex_config_toml_path, codex_rules_path, hook_entry, hook_file_path,
     install_harness, install_hooks, install_hooks_with_clock, prepare_for_session, self_install,
     server_plugin_path, skill_file_path, skill_root_dir, tui_plugin_path, uninstall,
 };
@@ -475,7 +475,7 @@ fn full_lifecycle_idempotence_foreign_preservation_legacy_cleanup_and_uninstall(
         claude_json["hooks"]["UserPromptSubmit"],
         json!([
             { "hooks": [{ "type": "command", "command": "echo user-ups" }] },
-            { "hooks": [{ "type": "command", "command": hook_command(&home, Harness::Claude, "UserPromptSubmit") }] }
+            { "hooks": [hook_entry(&home, Harness::Claude, "UserPromptSubmit")] }
         ])
     );
     assert_eq!(
@@ -901,7 +901,8 @@ fn skill_uninstall_skips_symlinked_skill_dirs_and_files() {
 }
 
 fn claude_hook_cmd(home: &HomeEnv, event: &str) -> String {
-    hook_command(home, Harness::Claude, event)
+    let entry = hook_entry(home, Harness::Claude, event);
+    entry["command"].as_str().unwrap().to_owned()
 }
 
 // 잡는 결함: 우리 훅과 사용자 훅이 한 매처에 섞여 있을 때 설치가 매처 전체(사용자 훅 포함)를 지운다.

@@ -34,8 +34,8 @@ use crate::single_instance::InstanceLock;
 use crate::types::{HookIssue, HookIssueKind};
 
 pub use hooks::{
-    HookInstallReport, claude_allow_rule, codex_allow_rule_line, codex_config_toml_path,
-    codex_rules_path, hook_command, hook_file_path, inspect_allow_rules, inspect_hooks,
+    HookInstallReport, claude_allow_rules, codex_allow_rule_line, codex_config_toml_path,
+    codex_rules_path, hook_entry, hook_file_path, inspect_allow_rules, inspect_hooks,
     install_hooks, install_hooks_with_clock, is_claude_allow_rule_installed,
     is_codex_allow_rule_installed, is_codex_hooks_trusted, is_hook_installed,
     is_our_claude_hook_command, uninstall_hooks_and_rules,
@@ -507,7 +507,7 @@ mod tests {
     fn claude_allow_rule_matches_instruction_run_line_character_for_character() {
         for path in ["/Users/a/Home", "/Users/O'Brien/My Home"] {
             let home = HomeEnv::isolated(Path::new(path));
-            let rule = claude_allow_rule(&home);
+            let rule = claude_allow_rules(&home).remove(0);
             let inner = rule
                 .strip_prefix("Bash(")
                 .and_then(|s| s.strip_suffix(" *)"))

@@ -1,8 +1,8 @@
-//! POSIX 인자 인용 하나. 훅 커맨드·스킬 실행 줄·PTY 기동 줄이 모두 이것을 쓴다(spec/03 3.1절).
+//! 셸 인자 인용. 훅 커맨드 · 스킬 실행 줄 · PTY 기동 줄이 모두 이것을 쓴다(spec/03 3.1 · 15.5절).
 
 use crate::registry::Registry;
 
-/// 안전한 글자만 있으면 그대로, 아니면 작은따옴표로 감싸고 안의 `'`는 `'"'"'`로 바꾼다.
+/// POSIX 셸. 안전한 글자만 있으면 그대로, 아니면 작은따옴표로 감싸고 안의 `'`는 `'"'"'`로 바꾼다.
 pub fn quote(s: &str) -> String {
     if s.is_empty() {
         return "''".to_owned();
@@ -14,6 +14,19 @@ pub fn quote(s: &str) -> String {
         return s.to_owned();
     }
     format!("'{}'", s.replace('\'', "'\"'\"'"))
+}
+
+/// PowerShell. 작은따옴표 안에서는 따옴표만 두 번 적는다. 휘어진 작은따옴표도 따옴표로 읽는다.
+pub fn quote_powershell(s: &str) -> String {
+    let mut out = String::from("'");
+    for c in s.chars() {
+        if matches!(c, '\'' | '\u{2018}'..='\u{201B}') {
+            out.push(c);
+        }
+        out.push(c);
+    }
+    out.push('\'');
+    out
 }
 
 /// 인자 목록을 인용해 공백으로 잇는다.

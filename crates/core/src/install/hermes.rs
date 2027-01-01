@@ -41,7 +41,8 @@ pub fn plugin_path(home: &HomeEnv) -> PathBuf {
 fn bodies(home: &HomeEnv, hermes: &Path) -> [(PathBuf, String); 2] {
     // JSON 문자열과 배열은 그대로 Python 표현이다.
     let py = |v: Value| v.to_string();
-    let roots = [home.installed_root(), home.dev_root()].map(|r| r.join("workspaces"));
+    let roots = [home.installed_root(), home.dev_root()]
+        .map(|r| ergane_platform::path::stored(&r.join("workspaces")));
     let dir = plugin_dir(hermes);
     [
         (dir.join("plugin.yaml"), PLUGIN_YAML.to_owned()),
@@ -49,7 +50,10 @@ fn bodies(home: &HomeEnv, hermes: &Path) -> [(PathBuf, String); 2] {
             dir.join("__init__.py"),
             PLUGIN_PY
                 .replace("__ROOTS__", &py(json!(roots)))
-                .replace("__CLI__", &py(json!(home.installed_exe())))
+                .replace(
+                    "__CLI__",
+                    &py(json!(ergane_platform::path::stored(&home.installed_exe()))),
+                )
                 .replace("__REFINE_PREFIX__", &py(json!(REFINE_PREFIX)))
                 .replace("__REFINE_SYSTEM__", &py(json!(SYSTEM_PROMPT))),
         ),
@@ -110,7 +114,10 @@ pub(super) fn remember_home(home: &HomeEnv, hermes: &Path, current: bool) -> std
         }
         homes.insert(homes.len().saturating_sub(1), hermes.to_path_buf());
     }
-    let lines: String = homes.iter().map(|h| format!("{}\n", h.display())).collect();
+    let lines: String = homes
+        .iter()
+        .map(|h| format!("{}\n", ergane_platform::path::stored(h)))
+        .collect();
     atomic_write(&home.hermes_homes_file(), lines.as_bytes())
 }
 

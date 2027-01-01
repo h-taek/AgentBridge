@@ -1,5 +1,9 @@
 //! 스킬 다섯의 파일 목록과 본문(spec/04), 에이전트 지시문 본문·전달 인자 생성(spec/05 1절, spec/03 3.9절).
 
+#[cfg_attr(windows, path = "win.rs")]
+#[cfg_attr(not(windows), path = "mac.rs")]
+mod imp;
+
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -10,7 +14,6 @@ use crate::fsutil::atomic_write;
 use crate::harness::Harness;
 use crate::paths::Paths;
 use crate::registry::Registry;
-use crate::shell;
 use crate::types::Seat;
 
 /// 스킬 파일의 버전 표지 상수.
@@ -69,10 +72,15 @@ const ORCHESTRATION_FILES: &[(&str, &str)] = skill_files!("ergane-orchestration"
 const CLEANUP_FILES: &[(&str, &str)] = skill_files!("ergane-memory-cleanup": "SKILL.md");
 const GUIDE_FILES: &[(&str, &str)] = skill_files!("ergane-guide": "SKILL.md");
 
-/// 셸에서 그대로 실행할 CLI 명령 문자열(crate의 `shell::quote` 단일 규칙).
+/// 셸에서 그대로 실행할 CLI 명령 문자열(spec/03 15.5절).
 /// 지시문의 실행 줄과 claude 허용 규칙 `Bash(<run> *)`이 이 값을 쓴다.
 pub fn render_run_command(cli_path: &Path) -> String {
-    shell::quote(&cli_path.to_string_lossy())
+    imp::run_command(cli_path)
+}
+
+/// 셸이 그 명령에서 읽는 첫 낱말. codex 허용 규칙이 이 글로 견준다.
+pub fn run_word(cli_path: &Path) -> String {
+    imp::run_word(cli_path)
 }
 
 /// CLI 경로(`<저장소 루트>/bin/ergane`)에서 장기 기억 폴더 `<저장소 루트>/global`을 계산한다(spec/04 4절).

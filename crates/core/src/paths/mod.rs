@@ -7,6 +7,10 @@ use std::path::{Component, Path, PathBuf};
 
 use ergane_platform::env;
 
+#[cfg_attr(windows, path = "win.rs")]
+#[cfg_attr(not(windows), path = "mac.rs")]
+mod imp;
+
 use crate::error::CoreError;
 use crate::harness::Harness;
 use crate::registry::Registry;
@@ -75,11 +79,11 @@ impl HomeEnv {
             .collect()
     }
 
-    /// 지금 쓰는 Hermes 홈. 아직 설치한 적이 없으면 `~/.hermes`다.
+    /// 지금 쓰는 Hermes 홈. 아직 설치한 적이 없으면 Hermes의 기본 자리다.
     pub fn hermes_dir(&self) -> PathBuf {
         self.hermes_homes()
             .pop()
-            .unwrap_or_else(|| self.home.join(".hermes"))
+            .unwrap_or_else(|| imp::hermes_home(&self.home))
     }
 
     /// opencode의 전역 설정 폴더 `~/.config/opencode`.

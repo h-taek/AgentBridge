@@ -6,6 +6,9 @@
 //! 없는 대화는 `ErrorKind::NotFound`, 붙지 못한 것과 그 밖의 오류는 `ErrorKind::Failed`다. gateway가 준 사유는 글에 그대로
 //! 싣는다. 접속표는 오류와 로그에 넣지 않는다.
 
+#[cfg_attr(windows, path = "win.rs")]
+#[cfg_attr(not(windows), path = "mac.rs")]
+mod imp;
 mod launch;
 
 use std::collections::BTreeMap;
@@ -127,7 +130,7 @@ pub async fn reload_plugins(home: &Path) -> Result<(), CoreError> {
 /// 없다.
 async fn find(home: &Path) -> Result<Found, CoreError> {
     for control_home in [Some(home), launch::default_of(home)].into_iter().flatten() {
-        let Some(socket) = control_socket(control_home) else {
+        let Some(socket) = imp::control_socket(control_home) else {
             continue;
         };
         let Ok(about) = control(&socket, "identify", json!({})).await else {
@@ -166,16 +169,6 @@ async fn find(home: &Path) -> Result<Found, CoreError> {
         }));
     }
     Ok(Found::Absent)
-}
-
-/// 제어 소켓 경로. 홈 경로가 길면 Hermes가 다른 곳에 만들고 그 경로를 `gateway.sock.path`에 적는다.
-fn control_socket(home: &Path) -> Option<PathBuf> {
-    let direct = home.join("gateway.sock");
-    if direct.exists() {
-        return Some(direct);
-    }
-    let pointer = std::fs::read_to_string(home.join("gateway.sock.path")).ok()?;
-    Some(PathBuf::from(pointer.trim())).filter(|p| p.is_absolute())
 }
 
 /// 제어 소켓에 한 줄을 보내고 한 줄을 받는다.

@@ -25,6 +25,7 @@ async function server() {
   const plugin = await load('server.js', dir, {
     TABS: tabs,
     RUN: '/h/ergane/bin/ergane',
+    UNSAFE: '[`$<>]',
     REFINE_PREFIX: 'ses_ergrefine',
     REFINE_SYSTEM: '요약만',
   });
