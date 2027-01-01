@@ -5,6 +5,7 @@ import { join } from 'path';
 import type { App } from '@ergane/ui/protocol';
 import { CoreClient, setErrorSentence } from './core/coreClient';
 import { createCoreApi } from './core/coreApi';
+import { coreEndpoint, isolatedEnvironment } from './core/platform';
 import { coreLocation, OLD_EXTENSION_ID, oldExtensionHoldsData, readVersion, selfInstall, spawnServe } from './core/coreInstall';
 import { errorSentence, sentence } from './core/language';
 import * as output from './log/output';
@@ -17,13 +18,13 @@ export function activate(context: vscode.ExtensionContext): void {
   // (.vscode/launch.json — 실제 하니스 설정과 떨어진 격리 HOME).
   const dev = context.extensionMode === vscode.ExtensionMode.Development;
   const home = (dev && process.env.ERGANE_DEV_HOME) || homedir();
-  const env = home === homedir() ? process.env : { ...process.env, HOME: home };
+  const env = home === homedir() ? process.env : isolatedEnvironment(home, process.env);
   const loc = coreLocation({ home, dev, extensionPath: context.extensionPath });
 
   const oldMain = (): unknown => vscode.extensions.getExtension(OLD_EXTENSION_ID)?.packageJSON.main;
 
   const client = new CoreClient({
-    sockPath: loc.sock,
+    sockPath: () => coreEndpoint(loc.root),
     app: detectApp(),
     appVersion: (context.extension.packageJSON as { version: string }).version,
     // 개발 core는 싣고 온 실행 파일로 바로 띄운다. self-install은 설치본 루트의 잠금과 실행 파일을 다루므로 부르지 않는다.

@@ -3,6 +3,7 @@
 import { execFile, spawn } from 'child_process';
 import { existsSync } from 'fs';
 import { join } from 'path';
+import { coreExecutable } from './platform';
 
 export type SelfInstallOutcome = 'installed' | 'unchanged' | 'core-running' | 'newer-installed' | 'old-windows';
 
@@ -27,8 +28,8 @@ export function coreLocation(opts: { home: string; dev: boolean; extensionPath: 
     dev: opts.dev,
     root,
     sock: join(root, 'core.sock'),
-    installedExe: join(installedRoot, 'bin', 'ergane'),
-    bundledExe: join(opts.extensionPath, 'apps', 'extension', 'bin', 'ergane'),
+    installedExe: join(installedRoot, 'bin', coreExecutable),
+    bundledExe: join(opts.extensionPath, 'apps', 'extension', 'bin', coreExecutable),
   };
 }
 

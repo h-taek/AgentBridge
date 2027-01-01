@@ -4,6 +4,8 @@ import { attachWindowsClipboard } from './clipboard.ts';
 import { xtermPtyOptions } from './pty.ts';
 import { layoutToPty, ownsPty } from './layout.ts';
 import { partsOf, sendInParts } from './attach.ts';
+import { fromFileUrl, isAbsolute, read } from '../platform/path.ts';
+import { hostOs } from '../platform/index.ts';
 
 (globalThis as unknown as { ErganeTerminal: unknown }).ErganeTerminal = {
   attachInputRules,
@@ -13,4 +15,5 @@ import { partsOf, sendInParts } from './attach.ts';
   ownsPty,
   partsOf,
   sendInParts,
+  fromFileUrl, isAbsolute, readPath: read, hostOs,
 };
