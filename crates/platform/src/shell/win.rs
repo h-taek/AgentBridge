@@ -66,3 +66,41 @@ fn git_bash(env: &Env) -> Option<PathBuf> {
         .flatten()
         .find(|bash| bash.is_file())
 }
+
+pub fn split(line: &str) -> Option<Vec<String>> {
+    // 작은따옴표 안의 `\`는 이미 글자다.
+    let mut escaped = String::with_capacity(line.len());
+    let mut quote = None;
+    for c in line.chars() {
+        match (c, quote) {
+            ('"' | '\'', None) => quote = Some(c),
+            (c, Some(q)) if c == q => quote = None,
+            ('\\', q) if q != Some('\'') => escaped.push('\\'),
+            _ => {}
+        }
+        escaped.push(c);
+    }
+    shell_words::split(&escaped).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 잡는 결함: 실행 인자에 적은 `C:\a\b`가 `C:ab`가 된다.
+    // 기존 시험이 못 잡는 이유: 맥의 규칙만 본다.
+    // 기대값 출처: spec/03 15.5절.
+    // 경우: 따옴표 없음 · 큰따옴표 · 작은따옴표를 한 줄에.
+    #[test]
+    fn a_backslash_is_a_letter() {
+        assert_eq!(
+            split(r#"--add-dir C:\a\b "C:\새 폴더\" '\\서버\공유'"#),
+            Some(vec![
+                "--add-dir".to_owned(),
+                r"C:\a\b".to_owned(),
+                r"C:\새 폴더\".to_owned(),
+                r"\\서버\공유".to_owned(),
+            ])
+        );
+    }
+}

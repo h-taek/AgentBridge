@@ -1,4 +1,4 @@
-//! 셸 세션에서 고를 수 있는 셸(spec/03 15.4절).
+//! 셸 세션에서 고를 수 있는 셸과 명령줄 나누기(spec/03 15.4 · 15.5절).
 
 use std::path::PathBuf;
 
@@ -24,4 +24,10 @@ pub fn default_shell(env: &Env) -> PathBuf {
 /// 이 기기에서 고를 수 있는 셸. 기본 셸이 목록에 없을 수 있다(macOS의 `$SHELL`).
 pub fn shells(env: &Env) -> Vec<Shell> {
     imp::shells(env)
+}
+
+/// 한 줄로 적은 인자를 셸처럼 공백으로 나누고 따옴표를 푼다. Windows에서는 `\`가 이스케이프가 아니라 글자다. 따옴표가 닫히지
+/// 않았으면 없다.
+pub fn split(line: &str) -> Option<Vec<String>> {
+    imp::split(line)
 }

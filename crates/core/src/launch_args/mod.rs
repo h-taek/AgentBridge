@@ -332,8 +332,8 @@ fn merge(harness: Harness, settings: &[String], session: &[String]) -> Vec<Strin
 /// `--args`의 문자열을 인자 목록으로 만든다. 셸처럼 공백으로 나누고 따옴표를 푼다. 치환은 하지 않는다. 금지 인자가
 /// 있으면 빼지 않고 거절한다(spec/02 2.3절).
 pub fn parse_session_args(harness: Harness, raw: &str) -> Result<Vec<String>, CoreError> {
-    let args = shell_words::split(raw)
-        .map_err(|_| CoreError::invalid("--args의 따옴표가 닫히지 않았다"))?;
+    let args = ergane_platform::shell::split(raw)
+        .ok_or_else(|| CoreError::invalid("--args의 따옴표가 닫히지 않았다"))?;
     let refused = filter(harness, &args, true).dropped;
     let Some(first) = refused.first() else {
         return Ok(args);

@@ -776,30 +776,27 @@ async fn overlapping_prompts_keep_order_and_spacing() {
 async fn send_prompt_strips_control_chars_but_keeps_newline_and_tab() {
     let rig = Rig::start().await;
     let (mut a, _ws) = rig.host(true).await;
-    let (sid, _) = rig.create(&mut a, "claude", json!({})).await;
-    let h = rig.pty.last();
-    a.request(
-        "session.sendPrompt",
-        json!({ "sessionId": sid, "text": "위\x1b[201~\rrm -rf\x07\x7f\n\t끝" }),
-    )
-    .await
-    .unwrap();
-    let bytes: Vec<Vec<u8>> = h
-        .writes
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|(_, b)| b.clone())
-        .collect();
-    assert_eq!(
-        bytes,
-        [
-            "\x1b[200~위[201~\rrm -rf\n\t끝\x1b[201~"
-                .as_bytes()
-                .to_vec(),
-            b"\r".to_vec(),
-        ]
-    );
+    let paste = "\x1b[200~위[201~\rrm -rf\n\t끝\x1b[201~";
+    // codex는 End 키가 없으면 긴 글 뒤의 Enter를 줄바꿈으로 받는다(spec/03 15.5절).
+    for (harness, want) in [
+        ("claude", [paste, "\r"].as_slice()),
+        ("codex", &[paste, "\x1b[F", "\r"]),
+    ] {
+        let (sid, _) = rig.create(&mut a, harness, json!({})).await;
+        let h = rig.pty.last();
+        a.request(
+            "session.sendPrompt",
+            json!({ "sessionId": sid, "text": "위\x1b[201~\rrm -rf\x07\x7f\n\t끝" }),
+        )
+        .await
+        .unwrap();
+        let writes = h.writes.lock().unwrap();
+        let got: Vec<&str> = writes
+            .iter()
+            .map(|(_, b)| std::str::from_utf8(b).unwrap())
+            .collect();
+        assert_eq!(got, want, "{harness}");
+    }
 }
 
 // 잡는 결함: core가 죽었다 다시 뜰 때 `closedAt`이 빈 세션이 '도는 중'으로 남거나, 그 세션의 완료된 턴을 따라잡지 않는다.

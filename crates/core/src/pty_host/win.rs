@@ -17,6 +17,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use ergane_platform::env::Program;
+
 use ergane_platform::path::native;
 use ergane_platform::process::Group;
 use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
@@ -304,6 +306,14 @@ fn environment(plan: &SpawnPlan) -> Vec<u16> {
     }
     block.push(0);
     block
+}
+
+/// `CreateProcessW`가 받는 명령줄은 끝의 0까지 32,767자다.
+const COMMAND_LINE_MAX: usize = 32_000;
+
+pub fn fits(program: &Program, args: &[String]) -> bool {
+    let all = [program.lead.as_slice(), args].concat();
+    command_line(&program.exe.to_string_lossy(), &all).len() <= COMMAND_LINE_MAX
 }
 
 /// 자식의 C 실행 환경이 다시 나누는 규칙(`CommandLineToArgvW`)에 맞춘 명령줄.

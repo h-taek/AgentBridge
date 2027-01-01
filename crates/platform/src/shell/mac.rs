@@ -17,3 +17,7 @@ pub fn shells(_env: &Env) -> Vec<Shell> {
         })
         .into()
 }
+
+pub fn split(line: &str) -> Option<Vec<String>> {
+    shell_words::split(line).ok()
+}

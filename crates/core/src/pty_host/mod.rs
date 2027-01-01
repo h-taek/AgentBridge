@@ -24,6 +24,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
+use ergane_platform::env::Program;
+
 use tokio::sync::watch;
 
 use crate::contracts::{
@@ -67,6 +69,10 @@ pub struct SystemPtyHost;
 impl PtyHost for SystemPtyHost {
     fn spawn(&self, plan: SpawnPlan) -> Result<Arc<dyn PtyHandle>, CoreError> {
         Ok(PtyProcess::spawn(plan)?)
+    }
+
+    fn fits(&self, program: &Program, args: &[String]) -> bool {
+        imp::fits(program, args)
     }
 
     fn screen_text_from_replay(&self, replay_dir: &Path) -> Result<String, CoreError> {

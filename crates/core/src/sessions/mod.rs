@@ -48,6 +48,12 @@ use live::{B64, Live, LiveInit};
 pub const SUBMIT_DELAY: Duration = Duration::from_millis(300);
 /// 앞 프롬프트의 `\r`과 다음 프롬프트 사이.
 pub const PROMPT_GAP: Duration = Duration::from_millis(400);
+/// 첫 지시를 붙여넣기 전에 화면이 준비되기를 기다리는 상한. 지나면 그대로 붙여넣는다. 막 깐 Hermes는 첫 화면까지 1분을 넘긴다.
+const READY_WAIT: Duration = Duration::from_secs(120);
+/// 출력이 이만큼 멎으면 처음 그리기가 끝난 것으로 본다.
+const DRAWN_AFTER: Duration = Duration::from_millis(500);
+/// 화면이 뜬 뒤 붙여넣은 첫 지시의 턴이 시작되기를 기다리는 시간. 지나면 `\r`을 한 번 더 보낸다.
+const FIRST_TURN_WAIT: Duration = Duration::from_secs(10);
 /// 활동 변화를 보는 주기(진행 중 → 모름은 출력이 멎은 지 60초 뒤라 이 주기로 본다).
 const ACTIVITY_TICK: Duration = Duration::from_secs(5);
 /// 크기를 모를 때(서브·`session new`)의 PTY 크기.
@@ -370,6 +376,15 @@ async fn spawn_session(
                 && opencode::is_blank(&core, &id).await
                 && let Err(e) = send_prompt_live(&live, &prompt.text).await
             {
+                tracing::warn!(session = live.sid, "첫 지시를 넣지 못했다: {e}");
+            }
+        });
+    }
+    if let Some(prompt) = launch.late_prompt {
+        let (live, mark) = (live.clone(), core.paths().turn_start_json(&s.ws, &s.sid));
+        tokio::spawn(async move {
+            let started = || mark.exists();
+            if let Err(e) = send_first_prompt(&live, &prompt, FIRST_TURN_WAIT, started).await {
                 tracing::warn!(session = live.sid, "첫 지시를 넣지 못했다: {e}");
             }
         });
@@ -887,6 +902,42 @@ pub(crate) async fn set_pinned(
 
 // ─── 프롬프트 ───
 
+/// 하니스가 붙여넣기를 받겠다고 알렸고 처음 그리기가 끝났는가. codex는 알린 뒤에도 그리기 전까지 들어온 입력을 버린다.
+fn takes_paste(live: &Live) -> bool {
+    const ASKED: &[u8] = b"\x1b[?2004h";
+    let quiet = |at: std::time::SystemTime| at.elapsed().is_ok_and(|past| past >= DRAWN_AFTER);
+    live.handle.last_output_at().is_some_and(quiet)
+        && live
+            .handle
+            .snapshot()
+            .data
+            .windows(ASKED.len())
+            .any(|w| w == ASKED)
+}
+
+/// 명령줄에 다 들어가지 않은 첫 지시를 화면이 준비되면 붙여넣는다. 준비를 잘못 보면 글은 남고 `\r`만 사라지므로, `limit` 안에 턴이
+/// 시작되지 않으면(`started`) `\r`을 한 번만 더 보낸다(spec/03 15.4절).
+async fn send_first_prompt(
+    live: &Live,
+    text: &str,
+    limit: Duration,
+    started: impl Fn() -> bool,
+) -> Result<(), CoreError> {
+    let until = Instant::now() + READY_WAIT;
+    while Instant::now() < until && !live.is_ended() && !takes_paste(live) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    send_prompt_live(live, text).await?;
+    let until = Instant::now() + limit;
+    while Instant::now() < until {
+        if started() || live.is_ended() {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    live.handle.write(b"\r")
+}
+
 /// 글을 괄호 붙여넣기로 넣고 300ms 뒤 `\r`. 세션마다 줄을 세우고 앞 프롬프트의 `\r`과 400ms 간격을 둔다(spec/03 7.3절).
 pub(crate) async fn send_prompt_live(live: &Live, text: &str) -> Result<(), CoreError> {
     if text.is_empty() {
@@ -912,6 +963,11 @@ async fn send_line(live: &Live, body: &[u8]) -> Result<(), CoreError> {
     }
     live.handle.write(body)?;
     tokio::time::sleep(SUBMIT_DELAY).await;
+    // codex는 콘솔에서 빠르게 들어온 글을 붙여넣기로 보고 뒤따르는 Enter를 줄바꿈으로 받는다. End 키가 그 판단을 끝낸다.
+    if live.harness == Some(Harness::Codex) {
+        live.handle.write(b"\x1b[F")?;
+        tokio::time::sleep(SUBMIT_DELAY).await;
+    }
     let r = live.handle.write(b"\r");
     *last = Some(Instant::now());
     r
@@ -1614,4 +1670,44 @@ pub fn register(r: &mut Registry) {
             opencode::stop_on_close(&core).await;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contracts::fake::FakePtyHandle;
+
+    // 잡는 결함: 화면이 준비되기 전에 붙여넣은 긴 첫 지시가 입력 칸에 남고 전송되지 않는다. 이미 시작한 턴에 Enter를 또 보낸다.
+    // 기존 시험이 못 잡는 이유: 첫 지시는 늘 실행 인자였다.
+    // 기대값 출처: spec/03 15.4절.
+    // 경우: 턴 신호 없음 → Enter 한 번 더, 신호 옴 → 더 보내지 않음.
+    #[tokio::test]
+    async fn enter_is_sent_once_more_only_when_no_turn_starts() {
+        let home = tempfile::tempdir_in("/tmp").unwrap();
+        let core = Core::start_in_process(home.path(), false).await.unwrap();
+        for (starts, want) in [
+            (false, "\x1b[200~지시\x1b[201~\r\r"),
+            (true, "\x1b[200~지시\x1b[201~\r"),
+        ] {
+            let pty = Arc::new(FakePtyHandle::new(80, 24));
+            pty.emit(b"\x1b[?2004h");
+            let init = LiveInit {
+                ws: "w".into(),
+                sid: "s".into(),
+                harness: Some(Harness::Claude),
+                parent: None,
+                cwd: "/proj".into(),
+                handle: pty.clone(),
+                after_start: None,
+                agy_csrf_token: None,
+                model_session_id: None,
+                server: None,
+            };
+            let live = Live::new(init, core.reserve_spawn().unwrap().commit().0);
+            send_first_prompt(&live, "지시", Duration::from_millis(300), || starts)
+                .await
+                .unwrap();
+            assert_eq!(String::from_utf8(pty.written()).unwrap(), want);
+        }
+    }
 }

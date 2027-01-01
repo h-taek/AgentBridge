@@ -102,6 +102,8 @@ pub struct Launch {
     pub agy_csrf_token: Option<String>,
     /// 화면이 대화를 연 뒤 서버 API로 보낼 지시(opencode).
     pub api_prompt: Option<ApiPrompt>,
+    /// 명령줄에 다 들어가지 않아 화면이 뜬 뒤 붙여넣을 첫 지시(spec/03 15.4절).
+    pub late_prompt: Option<String>,
 }
 
 /// 서버 API로 보낼 첫 지시와, 내용까지 실을 파일의 `file://` 주소.
@@ -160,6 +162,7 @@ pub async fn plan(
             command_after_turn_start: None,
             agy_csrf_token: None,
             api_prompt: None,
+            late_prompt: None,
         });
     };
     let Some(program) = locator.resolve(harness).await else {
@@ -204,17 +207,26 @@ pub async fn plan(
     let req = &req;
     let instructions = instruction_args(core, harness, req, &ws_dir, &cli).await;
 
-    let built = build_args(
-        core.home(),
-        harness,
-        &ArgsInput {
+    let build = |req: &LaunchReq| {
+        let input = ArgsInput {
             req,
             user: &user,
             instructions: &instructions,
             ws_dir: &ws_dir,
             storage_root: core.paths().root(),
-        },
-    );
+        };
+        build_args(core.home(), harness, &input)
+    };
+    let mut built = build(req);
+    let mut late_prompt = None;
+    if harness != Harness::Opencode
+        && req.prompt.is_some()
+        && !core.pty_host().fits(&program, &built.args)
+    {
+        let mut without = req.clone();
+        late_prompt = without.prompt.take();
+        built = build(&without);
+    }
     // claude는 `--add-dir`로 넘기는 워크스페이스 데이터 폴더를 처음 보면 세션마다 추가 여부를 묻는다. 미리 신뢰로 기록한다.
     // 사용자 프로젝트 폴더(cwd)는 기록하지 않는다. 실패해도 로그만 남기고 띄운다(spec/03 7.2절).
     if harness == Harness::Claude
@@ -274,6 +286,7 @@ pub async fn plan(
                     .map(String::from)
                     .collect(),
             }),
+        late_prompt,
     })
 }
 
@@ -577,14 +590,13 @@ pub fn parse_writable_roots(toml: &str) -> Vec<String> {
     let Some(body) = array_re.captures(&joined).map(|c| c[1].to_owned()) else {
         return vec![];
     };
-    let string_re = regex::Regex::new(r#""([^"]*)"|'([^']*)'"#).expect("regex");
+    let string_re = regex::Regex::new(r#"("(?:[^"\\]|\\.)*")|'([^']*)'"#).expect("regex");
     string_re
         .captures_iter(&body)
-        .map(|c| {
-            c.get(1)
-                .or_else(|| c.get(2))
-                .map_or("", |m| m.as_str())
-                .to_owned()
+        .map(|c| match (c.get(1), c.get(2)) {
+            // 큰따옴표 안의 이스케이프는 JSON과 같다.
+            (Some(s), _) => serde_json::from_str(s.as_str()).unwrap_or_default(),
+            (_, literal) => literal.map_or("", |m| m.as_str()).to_owned(),
         })
         .filter(|s| !s.is_empty())
         .collect()
@@ -676,6 +688,13 @@ mod tests {
         assert_eq!(
             parse_writable_roots("sandbox_workspace_write.writable_roots = [\"/d\"]\n"),
             ["/d"]
+        );
+        // `\\`는 `\` 한 글자다. 풀지 않으면 `-c`에 다시 적을 때 겹으로 늘어 없는 폴더가 된다.
+        assert_eq!(
+            parse_writable_roots(
+                "sandbox_workspace_write.writable_roots = [\"C:\\\\a\", 'D:\\b']\n"
+            ),
+            ["C:\\a", "D:\\b"]
         );
     }
 

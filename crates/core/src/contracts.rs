@@ -33,6 +33,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use ergane_platform::env::Program;
+
 use tokio::process::Command;
 use tokio::sync::MutexGuard;
 
@@ -147,6 +149,10 @@ pub struct ExitInfo {
 /// PTY 프로세스와 가상 터미널만 다룬다. 붙은 화면·크기 주인은 모른다(그것은 B3-2 `views`).
 pub trait PtyHost: Send + Sync {
     fn spawn(&self, plan: SpawnPlan) -> Result<Arc<dyn PtyHandle>, CoreError>;
+    /// 이 인자들을 명령줄 하나에 다 넘길 수 있는가(spec/03 15.4절).
+    fn fits(&self, _program: &Program, _args: &[String]) -> bool {
+        true
+    }
     /// 끝난 세션의 지금 화면 한 장(`replay.log`를 재생, `agent read --screen`용).
     fn screen_text_from_replay(&self, replay_dir: &Path) -> Result<String, CoreError>;
 }

@@ -58,7 +58,6 @@ tree-sitter-lua.workspace = true
 tree-sitter-objc.workspace = true
 tree-sitter-r.workspace = true
 tree-sitter-solidity.workspace = true
-shell-words.workspace = true
 
 [target.'cfg(not(windows))'.dependencies]
 portable-pty.workspace = true

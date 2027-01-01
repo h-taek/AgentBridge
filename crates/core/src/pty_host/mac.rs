@@ -8,6 +8,8 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use ergane_platform::env::Program;
+
 use portable_pty::{CommandBuilder, MasterPty, PtySize};
 
 use super::{Opened, Read, child_env, open_failed, spawn_failed};
@@ -54,6 +56,11 @@ pub fn open(plan: &SpawnPlan) -> Result<Opened, CoreError> {
             Err(CoreError::failed(format!("PTY fd를 복제하지 못했다: {e}")))
         }
     }
+}
+
+/// 한도가 1MB라 지시문과 첫 지시가 늘 들어간다.
+pub fn fits(_program: &Program, _args: &[String]) -> bool {
+    true
 }
 
 fn size(cols: u16, rows: u16) -> PtySize {

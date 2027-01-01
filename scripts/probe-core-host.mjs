@@ -4,18 +4,31 @@
 //   윈도우에서는 소켓 자리에 core.json의 endpoint를 준다.
 //   하니스 자리에 shell을 주면 셸 세션에 명령 하나를 친다. PROBE_SHELL=<셸 경로>로 셸을 고른다.
 //   CLI 단계는 PROBE_CLI=<ergane 실행 파일>과 PROBE_HOME=<core를 띄운 HOME>이 있을 때만 돈다.
+//   윈도우의 codex는 홈을 바꿔 띄워도 사용자의 실제 ~/.codex를 쓴다. core와 이 스크립트에 같은 CODEX_HOME(PROBE_HOME 아래)을
+//   주지 않으면 codex를 띄우지 않고 멈춘다.
+//   PROBE_PROMPT_FILE=<파일>이면 그 파일의 글이 프롬프트다(윈도우의 명령줄 한도보다 긴 것).
 //   PROBE_NO_REFINE=1이면 요약하지 않는다(가짜 모델로 볼 때).
 //   PROBE_KEEP=1이면 세션을 지우지 않는다. PROBE_HOLD=<초>면 끝내기 전에 세션을 그만큼 띄워 둔다.
 import net from 'node:net';
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, relative, isAbsolute } from 'node:path';
 
-const [sock, version, wsPath, harness = 'claude', prompt = 'Reply with exactly one word: PONG'] =
+const [sock, version, wsPath, harness = 'claude', given = 'Reply with exactly one word: PONG'] =
   process.argv.slice(2);
+const prompt = process.env.PROBE_PROMPT_FILE ? readFileSync(process.env.PROBE_PROMPT_FILE, 'utf8') : given;
 if (!sock || !version || !wsPath) {
   console.error('사용: node scripts/probe-core-host.mjs <core.sock> <버전> <워크스페이스 폴더> [하니스] [프롬프트]');
   process.exit(2);
+}
+
+if (sock.startsWith('\\\\.\\pipe\\') && harness === 'codex') {
+  const { CODEX_HOME, PROBE_HOME } = process.env;
+  const inside = CODEX_HOME && PROBE_HOME ? relative(PROBE_HOME, CODEX_HOME) : '..';
+  if (inside.startsWith('..') || isAbsolute(inside)) {
+    console.error('CODEX_HOME이 PROBE_HOME 아래가 아니다. 그대로 띄우면 사용자의 실제 설정과 로그인을 쓴다.');
+    process.exit(2);
+  }
 }
 
 const conn = net.createConnection(sock);
