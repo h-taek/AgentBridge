@@ -611,6 +611,7 @@ fn agy(records: &[Value], carry: Carry, ctx: &ReaderCtx) -> ConsumeResult {
     for (i, raw) in records.iter().enumerate() {
         let typ = js::get_str(raw, "type");
         let source = js::get_str(raw, "source");
+        let at = time_of(js::get(raw, "created_at"));
         if typ == Some("USER_INPUT") && source == Some("USER_EXPLICIT") {
             // step 번호는 대화마다 0부터라 턴 id의 세션 자리에 대화 id를 둔다(`/clear` 뒤 첫 턴이 중복으로 버려지지 않게).
             let step = js::present(js::get(raw, "step_index"))
@@ -621,8 +622,8 @@ fn agy(records: &[Value], carry: Carry, ctx: &ReaderCtx) -> ConsumeResult {
                 OpenTurn {
                     source_key: format!("{}#{step}", ctx.conversation),
                     user: agy_user_request(content),
-                    started_at: String::new(),
-                    last_at: String::new(),
+                    started_at: at.clone(),
+                    last_at: at,
                     assistant_parts: vec![],
                     tool_calls: vec![],
                     tool_call_by_id: None,
@@ -637,6 +638,9 @@ fn agy(records: &[Value], carry: Carry, ctx: &ReaderCtx) -> ConsumeResult {
         let Some(open) = w.open.as_mut() else {
             continue;
         };
+        if !at.is_empty() {
+            open.last_at = at;
+        }
         if typ == Some("PLANNER_RESPONSE") {
             let tools = match js::get(raw, "tool_calls") {
                 Some(Value::Array(a)) => a.as_slice(),
@@ -775,6 +779,26 @@ mod tests {
                 ("미리 친 글", "했다"),
                 ("알림 중에 친 글", "봤다"),
             ]
+        );
+    }
+
+    // 잡는 결함: agy 턴의 시작 · 끝 시각이 비어 대화 기록과 CLI 출력에 언제 한 일인지 나오지 않는다.
+    // 기대값: 실제 agy 1.6.7 기록의 `created_at`.
+    #[test]
+    fn agy_turns_carry_record_times() {
+        let rows = [
+            json!({"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2027-01-01T17:36:29Z","content":"질문"}),
+            json!({"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","created_at":"2027-01-01T17:36:50Z","content":"답"}),
+        ];
+        let closed = ReaderCtx {
+            turn_closed: true,
+            ..ctx(AssistantDetail::Full)
+        };
+        let r = consume(Harness::Agy, &rows, Carry::default(), &closed);
+        let t = &r.turns[0];
+        assert_eq!(
+            (t.started_at.as_str(), t.completed_at.as_str()),
+            ("2027-01-01T17:36:29Z", "2027-01-01T17:36:50Z")
         );
     }
 
