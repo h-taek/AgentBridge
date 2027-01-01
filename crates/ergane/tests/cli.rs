@@ -193,3 +193,51 @@ fn core_errors_before_the_handler_map_to_exit_codes() {
         assert_eq!(String::from_utf8_lossy(&out.stderr), want_err, "{kind}");
     }
 }
+
+// 잡는 결함: 파일로 준 글이 인자로 준 것과 달라진다(앞의 BOM, 따옴표, 줄바꿈). `--`로 시작하는 글이 옵션으로 읽혀 거절된다. 짝을 함께
+//   줘도 하나를 조용히 버린다.
+// 기존 시험이 못 잡는 이유: 글을 모두 인자로 준다.
+// 기대값 출처: spec/02 4.1절.
+// 경우: BOM이 있고 `---`로 시작하는 글, 짝을 함께 줌, 인자로 준 `--`는 지금처럼 거절.
+#[tokio::test(flavor = "multi_thread")]
+async fn text_from_a_file_reaches_core_unchanged() {
+    let home = common::temp_home();
+    let h = home.path().to_owned();
+    let _core = Core::start_in_process_with(&h, false, |r| {
+        r.provide_session_directory(Arc::new(FakeSessionDirectory::all_exist()));
+    })
+    .await
+    .unwrap();
+    let file = h.join("본문.md");
+    let text = "---\n그가 \"안녕\"이라고 C:\\\n--scope";
+    std::fs::write(&file, format!("\u{FEFF}{text}")).unwrap();
+    let run = move |args: &[&str]| {
+        let out = common::command(&h)
+            .args(args)
+            .env("ERGANE_WS_DIR", h.join("ergane/workspaces/app-1a2b"))
+            .env("ERGANE_WS_SESSION", "s1")
+            .output()
+            .unwrap();
+        let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+        (out.status.code(), text(out.stdout), text(out.stderr))
+    };
+    let add = "memory add --scope global --name a --description d --type user";
+    let add: Vec<&str> = add.split(' ').collect();
+    let path = file.to_str().unwrap();
+
+    let (code, _, err) = run(&[&add, ["--body-file", path].as_slice()].concat());
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let (_, out, _) = run(&["memory", "read", "a"]);
+    assert!(out.contains(text), "{out}");
+
+    for (body, want) in [
+        (
+            ["--body", "x", "--body-file", path].as_slice(),
+            "--body과 --body-file은 함께 쓸 수 없다",
+        ),
+        (&["--body", "--x"], "--body에 값이 없다"),
+    ] {
+        let (code, _, err) = run(&[&add, body].concat());
+        assert_eq!((code, err), (Some(2), format!("ergane: {want}\n")));
+    }
+}

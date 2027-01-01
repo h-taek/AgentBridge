@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use ergane_core::cli::args::FILE_TEXT;
 use ergane_core::cli_dispatch::{needs_identity, usage, valid_session_id};
 use ergane_core::paths::{HomeEnv, Paths};
 use ergane_core::protocol::{
@@ -33,7 +34,8 @@ fn text_option(args: &[String]) -> Option<&'static str> {
     }
 }
 
-/// `<옵션>-file <경로>`를 `<옵션> <그 파일의 글>`로 바꾼다. 셸이 인자의 따옴표를 없애도 글이 그대로 간다.
+/// `<옵션>-file <경로>`를 `<옵션> <그 파일의 글>`로 바꾼다. 셸이 인자의 따옴표를 없애도 글이 그대로 간다. 글 앞에는 늘 표지
+/// (`FILE_TEXT`)를 하나 붙인다. 파일의 BOM과 같은 글자다.
 fn read_text_files(args: &[String]) -> Result<Vec<String>, String> {
     let mut args = args.to_vec();
     let Some(option) = text_option(&args) else {
@@ -50,7 +52,8 @@ fn read_text_files(args: &[String]) -> Result<Vec<String>, String> {
         return Err(format!("{from_file}에 값이 없다"));
     };
     let text = std::fs::read_to_string(path).map_err(|_| format!("{path}를 읽을 수 없다"))?;
-    args[at + 1] = text.strip_prefix('\u{FEFF}').unwrap_or(&text).to_owned();
+    let text = text.strip_prefix(FILE_TEXT).unwrap_or(&text);
+    args[at + 1] = format!("{FILE_TEXT}{text}");
     args[at] = option.to_owned();
     Ok(args)
 }
@@ -150,35 +153,5 @@ pub fn run(args: &[String]) -> i32 {
             }
             Err(e) => fail(&format!("core 답을 읽지 못했다: {e}"), 1),
         },
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // 잡는 결함: 파일로 준 글이 셸에서 인자로 준 것과 달라지거나(앞의 BOM, 따옴표, 줄바꿈), 짝을 함께 줘도 하나를 조용히 버린다.
-    // 기존 시험이 못 잡는 이유: 글을 모두 인자로 준다.
-    // 기대값 출처: spec/02 4.1절.
-    // 경우: BOM이 있는 글, 짝을 함께 줌.
-    #[test]
-    fn text_from_a_file_is_the_same_as_the_option() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("본문.md");
-        let text = "그가 \"안녕\"\n이라고 C:\\";
-        std::fs::write(&file, format!("\u{FEFF}{text}")).unwrap();
-        let path = file.to_str().unwrap();
-        let args = |rest: &[&str]| -> Vec<String> {
-            let all = ["memory", "update", "a"].iter().chain(rest);
-            all.map(|s| (*s).to_owned()).collect()
-        };
-        assert_eq!(
-            read_text_files(&args(&["--body-file", path])),
-            Ok(args(&["--body", text]))
-        );
-        assert_eq!(
-            read_text_files(&args(&["--body", "x", "--body-file", path])),
-            Err("--body과 --body-file은 함께 쓸 수 없다".to_owned())
-        );
     }
 }
