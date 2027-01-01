@@ -276,17 +276,60 @@ fn set_summary(open: &mut OpenTurn, id: &str, text: String) {
 
 // ─── claude ───
 
+/// 사용자가 친 프롬프트의 글. 도는 중에 미리 친 것은 `queued`다(슬래시 명령 본문 · 작업 알림 등은 다른 값이다).
+fn claude_prompt(raw: &Value, content: Option<&Value>) -> Option<String> {
+    if !matches!(js::get_str(raw, "promptSource"), Some("typed" | "queued")) {
+        return None;
+    }
+    claude_user_text(content?)
+}
+
+/// 도는 턴에 끼어든 사용자 글. claude는 사용자 줄이 아니라 첨부로 적는다. 다른 세션이 보낸 글과 작업 알림에는 `humanTurn`이 없다.
+fn claude_interjection(raw: &Value) -> Option<String> {
+    let a = js::get(raw, "attachment")?;
+    let human = js::get(a, "humanTurn") == Some(&Value::Bool(true));
+    if js::get_str(a, "type") != Some("queued_command") || !human {
+        return None;
+    }
+    claude_user_text(js::get(a, "prompt")?).filter(|t| !t.is_empty())
+}
+
+/// 그림을 붙였거나 미리 친 글은 블록 목록에 든다.
+fn claude_user_text(content: &Value) -> Option<String> {
+    match content {
+        Value::String(text) => Some(text.clone()),
+        Value::Array(blocks) => {
+            let texts: Vec<&str> = blocks
+                .iter()
+                .filter(|b| js::get_str(b, "type") == Some("text"))
+                .filter_map(|b| js::get_str(b, "text"))
+                .collect();
+            Some(texts.join("\n"))
+        }
+        _ => None,
+    }
+}
+
 fn claude(records: &[Value], carry: Carry, ctx: &ReaderCtx) -> ConsumeResult {
     let mut w = Walk::new(Harness::Claude, records, carry, ctx);
     for (i, raw) in records.iter().enumerate() {
         let msg = js::get(raw, "message");
         let content = msg.and_then(|m| js::get(m, "content"));
         let typ = js::get_str(raw, "type");
-        // 사용자가 친 프롬프트(슬래시 명령 본문 등은 promptSource가 typed가 아니다).
-        if typ == Some("user")
-            && js::get_str(raw, "promptSource") == Some("typed")
-            && let Some(Value::String(text)) = content
-        {
+        let prompt = if typ == Some("user") {
+            claude_prompt(raw, content)
+        } else {
+            claude_interjection(raw)
+        };
+        if let Some(text) = prompt {
+            // 끼어든 글은 도는 턴의 질문에 잇는다. 기록하지 않는 턴(작업 알림 등)에 끼어들었으면 그 글이 새 질문이다.
+            if typ != Some("user")
+                && let Some(open) = w.open.as_mut()
+            {
+                open.user.push_str("\n\n");
+                open.user.push_str(&text);
+                continue;
+            }
             let ts = time_of(js::get(raw, "timestamp"));
             let key = match js::present(js::get(raw, "uuid")) {
                 Some(u) => js::string(u),
@@ -296,7 +339,7 @@ fn claude(records: &[Value], carry: Carry, ctx: &ReaderCtx) -> ConsumeResult {
                 i,
                 OpenTurn {
                     source_key: key,
-                    user: text.clone(),
+                    user: text,
                     started_at: ts.clone(),
                     last_at: ts,
                     assistant_parts: vec![],
@@ -687,6 +730,52 @@ mod tests {
             (r#"{"command":"echo hi"}"#, Some("hi\n"))
         );
         assert_eq!(r.consumed, 7, "도는 턴의 첫 줄에서 다시 읽는다");
+    }
+
+    // 잡는 결함: 그림을 붙였거나 도는 중에 미리 친 지시를 사용자 글로 보지 않아 그 질문과 답이 통째로 기록에서 빠진다. 도는 턴에
+    //   끼어든 사용자 글이 빠지거나, 다른 세션이 보낸 글이 사용자 글로 적힌다.
+    // 기대값: 실제 claude 2.1.358 기록의 줄 모양에서 손으로 정한 글.
+    #[test]
+    fn claude_prompts_with_images_or_queued_start_turns() {
+        let prompt = |id: &str, source: &str, content: Value| json!({"type":"user","promptSource":source,"uuid":id,"message":{"role":"user","content":content}});
+        let answer = |text: &str| json!({"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":text}]}});
+        let interject = |human: Value, text: &str| json!({"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","humanTurn":human,"prompt":text}});
+        let rows = [
+            prompt(
+                "u1",
+                "typed",
+                json!([{"type":"image","source":{}},{"type":"text","text":"버튼이 깨졌어"}]),
+            ),
+            interject(json!(true), "테스트도 돌려"),
+            interject(Value::Null, "다른 세션의 글"),
+            answer("고쳤다"),
+            prompt("u2", "queued", json!("미리 친 글")),
+            answer("했다"),
+            prompt("u3", "system", json!("작업 알림")),
+            answer("확인했다"),
+            prompt("u4", "system", json!("작업 알림")),
+            interject(json!(true), "알림 중에 친 글"),
+            answer("봤다"),
+        ];
+        let r = consume(
+            Harness::Claude,
+            &rows,
+            Carry::default(),
+            &ctx(AssistantDetail::Full),
+        );
+        let turns: Vec<_> = r
+            .turns
+            .iter()
+            .map(|t| (t.user.as_str(), t.assistant_body.as_str()))
+            .collect();
+        assert_eq!(
+            turns,
+            [
+                ("버튼이 깨졌어\n\n테스트도 돌려", "고쳤다"),
+                ("미리 친 글", "했다"),
+                ("알림 중에 친 글", "봤다"),
+            ]
+        );
     }
 
     // 잡는 결함: 그림을 붙인 codex 턴의 지시에 그림을 감싼 꼬리표가 섞이거나, 그림만 보낸 턴이 빠지거나, 사용자가 쓴
