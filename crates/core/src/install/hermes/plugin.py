@@ -116,10 +116,10 @@ def _on_start(session_id=None, parent_session_id=None, **_):
         _send(session_id, tab, "pre_llm_call", {})
 
 
-def _on_end(session_id=None, interrupted=None, **_):
+def _on_end(session_id=None, interrupted=None, failed=None, **_):
     tab = _started.pop(session_id, None)
     if tab:
-        _send(session_id, tab, "on_session_end", {"interrupted": bool(interrupted)})
+        _send(session_id, tab, "on_session_end", {"interrupted": bool(interrupted), "failed": bool(failed)})
 
 
 def _with_system(request, api_mode, text, replace):

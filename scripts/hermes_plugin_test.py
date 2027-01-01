@@ -106,13 +106,13 @@ class PluginTest(unittest.TestCase):
         gw.hooks["pre_llm_call"](session_id="inner", parent_session_id="chat")
         self.assertEqual(gw.system("inner"), "기본")
         gw.hooks["on_session_end"](session_id="inner", interrupted=False)
-        gw.hooks["on_session_end"](session_id="chat", interrupted=True)
+        gw.hooks["on_session_end"](session_id="chat", interrupted=True, failed=True)
         lines = [line.split("/workspaces/")[1] for line in gw.sent(2)]
         self.assertEqual(
             lines,
             [
                 'ws|one|pre_llm_call|{"session_id": "chat"}',
-                'ws|one|on_session_end|{"session_id": "chat", "interrupted": true}',
+                'ws|one|on_session_end|{"session_id": "chat", "interrupted": true, "failed": true}',
             ],
         )
 
