@@ -27,6 +27,9 @@ use crate::win::{check, is_mine, my_account, wide};
 /// 받는 쪽이 앞 접속을 받고 다음 자리를 여는 짧은 틈을 기다리는 한도.
 const BUSY_LIMIT: Duration = Duration::from_secs(5);
 const BUSY_RETRY: Duration = Duration::from_millis(5);
+/// 한 번에 쓰는 크기(pipe의 버퍼와 같다). tokio는 받은 것을 모두 베껴 두고 상대가 읽기 전에 다 썼다고 답한다. 나누지 않으면 상대가
+/// 멈춰 있어도 아무리 긴 글이든 다 쓴 것으로 보인다.
+const PIECE: usize = 64 * 1024;
 
 pub enum Stream {
     Server(NamedPipeServer),
@@ -208,6 +211,7 @@ impl AsyncWrite for Stream {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
+        let buf = &buf[..buf.len().min(PIECE)];
         each!(self, s => Pin::new(s).poll_write(cx, buf))
     }
 
