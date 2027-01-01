@@ -9,7 +9,7 @@ use crate::{
     types::{UsageSnapshot, UsageStatus},
 };
 
-use super::{Ticket, boxed, normalize, now_ms};
+use super::{Ticket, boxed, imp, normalize, now_ms};
 
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 
@@ -42,7 +42,7 @@ pub(super) fn request(
         Harness::Codex => {
             let req = client
                 .get("https://chatgpt.com/backend-api/wham/usage")
-                .header(USER_AGENT, "codex-tui/0.180.0 (Mac OS 27.2.1; arm64)");
+                .header(USER_AGENT, imp::CODEX_AGENT);
             if let Some(account) = &ticket.account_id {
                 req.header("ChatGPT-Account-Id", account)
             } else {
@@ -59,10 +59,7 @@ pub(super) fn request(
                     "{}/v1internal:retrieveUserQuotaSummary",
                     base.trim_end_matches('/')
                 ))
-                .header(
-                    USER_AGENT,
-                    "antigravity/cli/1.6.4 (aidev_client; os_type=darwin; arch=arm64; cl=1051926885; auth_method=consumer)",
-                )
+                .header(USER_AGENT, imp::AGY_AGENT)
                 // 이 헤더가 없으면 서버가 때에 따라 한도 대신 모델마다 100%인 목록을 준다(research/06).
                 .header("X-Aicode-Account-Track", "consumer")
                 .header("Content-Type", "application/json")

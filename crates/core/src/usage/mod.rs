@@ -4,6 +4,10 @@ mod credentials;
 mod http;
 mod normalize;
 
+#[cfg_attr(windows, path = "win.rs")]
+#[cfg_attr(not(windows), path = "mac.rs")]
+mod imp;
+
 use std::{
     collections::BTreeMap,
     path::Path,

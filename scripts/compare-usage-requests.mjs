@@ -19,7 +19,10 @@ import { fileURLToPath } from 'node:url';
 const LIMIT_MS = 45_000;
 const SECRET = /authorization|cookie|api-key|session|organization|account-id|device|installation/i;
 const TRANSPORT = new Set(['host', 'connection', 'content-length', 'accept-encoding', 'proxy-connection']);
-const SOURCE = path.join(path.dirname(fileURLToPath(import.meta.url)), '../crates/core/src/usage/http.rs');
+const USAGE = path.join(path.dirname(fileURLToPath(import.meta.url)), '../crates/core/src/usage');
+const SOURCE = path.join(USAGE, 'http.rs');
+/** 맥에서 돌리는 스크립트라 맥의 글자(`imp::<이름>`)만 본다. */
+const AGENTS = new Map([...readFileSync(path.join(USAGE, 'mac.rs'), 'utf8').matchAll(/const (\w+): &str = "([^"]*)"/g)].map((m) => [m[1], m[2]]));
 
 /** http.rs의 `request`에서 그 하니스의 헤더(소문자 이름 → 값)와 경로를 읽는다. 값이 식이면 null. */
 function appRequest(arm) {
@@ -30,8 +33,8 @@ function appRequest(arm) {
   const next = body.slice(start + 1).search(/Harness::\w+ =>/);
   const text = body.slice(start, next < 0 ? undefined : start + 1 + next);
   const headers = new Map([['authorization', null]]);
-  for (const m of text.matchAll(/\.header\(\s*(?:"([^"]+)"|(USER_AGENT))\s*,\s*(?:"([^"]*)"|[^)]*)\s*,?\s*\)/g))
-    headers.set((m[1] ?? 'user-agent').toLowerCase(), m[3] ?? null);
+  for (const m of text.matchAll(/\.header\(\s*(?:"([^"]+)"|(USER_AGENT))\s*,\s*(?:"([^"]*)"|imp::(\w+)|[^)]*)\s*,?\s*\)/g))
+    headers.set((m[1] ?? 'user-agent').toLowerCase(), m[3] ?? AGENTS.get(m[4]) ?? null);
   const url = text.match(/\/(?:api\/|backend-api\/|v1internal:)[^"]*/)?.[0];
   if (!url || headers.size < 2) throw new Error(`http.rs의 ${arm} 요청을 읽지 못했다. 이 스크립트의 appRequest를 고친다`);
   return { url, headers, body: text.match(/\.body\("([^"]*)"\)/)?.[1] ?? '' };

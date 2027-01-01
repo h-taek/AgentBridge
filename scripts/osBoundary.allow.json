@@ -1,7 +1,5 @@
 {
-  "core": [
-    "crates/core/src/usage/credentials.rs"
-  ],
+  "core": [],
   "desktop": [
     "apps/desktop/src-tauri/src/browser/dialog.rs",
     "apps/desktop/src-tauri/src/browser/emulation.rs",
