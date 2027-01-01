@@ -37,10 +37,10 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     Ok(())
 }
 
-/// 메인 웹뷰의 최상위 문서에 열쇠를 알리는 스크립트(`core/mediaSrc.ts`가 읽는다).
+/// 메인 웹뷰의 최상위 문서에만 열쇠를 알리는 스크립트(`core/mediaSrc.ts`가 읽는다). 웹 엔진에 따라 초기화 스크립트가 하위 틀에서도 돈다.
 pub fn key_script<R: Runtime>(app: &AppHandle<R>) -> String {
     format!(
-        "window.__ERGANE_MEDIA_KEY__ = {};",
+        "if (window === window.top) window.__ERGANE_MEDIA_KEY__ = {};",
         json!(app.state::<Key>().0)
     )
 }
