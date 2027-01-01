@@ -145,3 +145,14 @@ fn processes() -> io::Result<Vec<(u32, u32)>> {
 pub fn alive(pid: u32) -> bool {
     Process::open(pid).is_ok_and(|p| p.running())
 }
+
+pub fn started_ms(pid: u32) -> Option<u64> {
+    let process = Process::open(pid).ok().filter(Process::running)?;
+    // 1601년부터의 100ns 단위다.
+    let ticks = process.started().ok()?;
+    Some(ticks.checked_sub(116_444_736_000_000_000)? / 10_000)
+}
+
+pub fn kill(pid: u32) {
+    Group::of(pid).kill();
+}
