@@ -1227,6 +1227,7 @@ pub fn register(r: &mut Registry) {
                     }
                     let lives = hub2.all();
                     crate::capture::watch_codex_failures(&core, &lives).await;
+                    crate::capture::watch_agy_cancels(&core, &lives).await;
                     crate::capture::watch_hermes_failures(&core, &lives).await;
                     hub2.refresh_activity(&core, &lives);
                 }

@@ -1268,6 +1268,63 @@ async fn signals_of_a_harness_started_inside_a_session_are_dropped() {
     assert_eq!((msid(&agy), start_mark(&agy)), (json!("root"), own));
 }
 
+// 잡는 결함: agy에서 Esc·Ctrl+C로 멈춘 턴은 훅이 오지 않아 끝나지 않고 쓰다 만 답이 기록되지 않는다 — 턴 시작 훅이 적은 감시
+//   재료(기록 경로·그때 크기)와 감시가 읽는 칸이 어긋나거나, 감시가 활동 판정 주기에 붙지 않는다.
+// 기존 시험이 못 잡는 이유: capture 단위 시험은 기록 읽기 함수만 본다. 시작 훅 → 주기 감시 → 종료 신호 → 턴 기록의 이음은
+//   여기서만 본다.
+// 기대값 출처: spec/03 10.3절 '사용자 중단 · agy', agy 1.6.7 실측(글 쓰는 중 Esc의 `CANCELED` 줄).
+#[tokio::test(flavor = "multi_thread")]
+async fn agy_canceled_turn_is_caught_from_transcript() {
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut a, "agy", json!({})).await;
+    let f = rig.home.path().join("canceled.jsonl");
+    append(
+        &f,
+        &(json!({"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"q1"})
+            .to_string()
+            + "\n"),
+    );
+    rig.hook(
+        &ws,
+        &sid,
+        "agy",
+        "PreInvocation",
+        json!({ "conversationId": "g1", "transcriptPath": f }),
+    )
+    .await;
+    append(
+        &f,
+        &(json!({"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","status":"CANCELED","content":"쓰다 만"})
+            .to_string()
+            + "\n"),
+    );
+
+    let turns = rig.core.paths().turns_jsonl(&ws);
+    for _ in 0..150 {
+        if lines(&turns) == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let signal: Value = serde_json::from_slice(
+        &std::fs::read(rig.core.paths().turn_signal_json(&ws, &sid))
+            .expect("15초 안에 중단 신호가 오지 않았다"),
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            signal["event"].clone(),
+            signal["complete"].clone(),
+            signal["failed"].clone()
+        ),
+        (json!("canceled"), json!(true), json!(false))
+    );
+    let turn: Value =
+        serde_json::from_str(std::fs::read_to_string(&turns).unwrap().trim()).unwrap();
+    assert_eq!(turn["assistantBody"], "쓰다 만");
+}
+
 // 잡는 결함: 하니스에 이름을 넣지 못했을 때, 하니스 이름을 읽지 못한 것(권한 오류)을 '이름 없음'으로 보고 표시 이름을 지운 채
 // 하니스 이름으로 되돌렸다고 한다.
 // 기대값 출처: spec/02 2.5절 '반영에 실패하면 하니스 이름으로 되돌린다' — 되돌릴 하니스 이름을 확인했을 때만 되돌린다(최종

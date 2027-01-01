@@ -139,7 +139,8 @@ fn pick(p: &Value, keys: &[&str]) -> Value {
 /// - claude·codex: `complete = event ≠ StopFailure`. `StopFailure`는 실패 종료다. `Interrupt`(사용자 중단)는 정상 종료다.
 /// - opencode: `complete = event ≠ session.execution.failed`. 중단은 정상 종료다.
 /// - hermes: `on_session_end`는 중단까지 모두 정상 종료다. 실패한 턴에는 이 이벤트가 없다(`watch_hermes_failures`).
-/// - agy: `fullyIdle`이면 완료, 그중 `terminationReason`이 `ERROR`면 실패 종료다. `USER_CANCELED`(사용자 중단)는 정상 종료다.
+/// - agy: `fullyIdle`이면 완료, 그중 `terminationReason`이 `ERROR`면 실패 종료다. 사용자 중단에는 훅이 오지 않는다
+///   (`watch_agy_cancels`).
 pub fn turn_signal_json(agent: Harness, event: &str, p: &Value, at: u64) -> Value {
     let s = |k: &str| text(p, k).unwrap_or_default();
     let (complete, failure) = match agent {
@@ -148,7 +149,7 @@ pub fn turn_signal_json(agent: Harness, event: &str, p: &Value, at: u64) -> Valu
             let idle = p.get("fullyIdle") == Some(&Value::Bool(true));
             let failed = idle && reason == "ERROR";
             (
-                (idle && !failed) || reason == "USER_CANCELED",
+                idle && !failed,
                 failed.then(|| pick(p, &["terminationReason", "error"])),
             )
         }
@@ -196,8 +197,8 @@ pub fn turn_signal_json(agent: Harness, event: &str, p: &Value, at: u64) -> Valu
     v
 }
 
-/// `turn-start.json` 내용. 파일 하니스는 첫 종료 신호 전에 닫혀도 읽을 수 있게 기록 경로를 적는다. codex는 rollout 감시
-/// 재료(`turnId`와 그때의 rollout 크기 `transcriptOffset`)를 더한다.
+/// `turn-start.json` 내용. 파일 하니스는 첫 종료 신호 전에 닫혀도 읽을 수 있게 기록 경로를 적는다. codex·agy는 기록 감시
+/// 재료(그때의 파일 크기 `transcriptOffset`)를, codex는 `turnId`도 더한다.
 fn turn_start_json(agent: Harness, event: &str, conversation: Option<&str>, p: &Value) -> Value {
     let mut body = json!({
         "agent": agent,
@@ -207,10 +208,12 @@ fn turn_start_json(agent: Harness, event: &str, conversation: Option<&str>, p: &
     });
     if !agent.uses_server() {
         let path = text(p, "transcript_path").or_else(|| text(p, "transcriptPath"));
-        if agent == Harness::Codex {
+        if matches!(agent, Harness::Codex | Harness::Agy) {
             let size = path.as_deref().and_then(|f| std::fs::metadata(f).ok());
-            body["turnId"] = json!(text(p, "turn_id").unwrap_or_default());
             body["transcriptOffset"] = json!(size.map_or(0, |m| m.len()));
+        }
+        if agent == Harness::Codex {
+            body["turnId"] = json!(text(p, "turn_id").unwrap_or_default());
         }
         body["transcriptPath"] = json!(path.unwrap_or_default());
     }
@@ -269,15 +272,15 @@ fn running_turn(core: &Core, l: &Live) -> Option<Value> {
         .then_some(start)
 }
 
-/// 종료 훅이 오지 않는 실패한 턴: 훅 대신 종료 신호를 쓰고 턴 기록을 돌린다.
-async fn end_failed_turn(
+/// 종료 훅이 오지 않는 턴(실패, agy 사용자 중단): 훅 대신 종료 신호를 쓰고 턴 기록을 돌린다. `failure`가 있으면 실패 종료다.
+/// `start`는 판정에 쓴 턴 시작 표시다. 그 표시가 그대로일 때만 쓴다(판정하는 사이 시작한 새 턴을 닫지 않게).
+async fn end_turn_without_hook(
     core: &Core,
     l: &Live,
     harness: Harness,
     event: &str,
-    conversation: Option<String>,
-    transcript: Option<PathBuf>,
-    failure: Value,
+    start: &Value,
+    failure: Option<Value>,
 ) {
     let Some(_inflight) = enter(core, &l.sid) else {
         return;
@@ -287,22 +290,45 @@ async fn end_failed_turn(
         return;
     };
     let generation = core.turn_events().current_generation(&l.sid);
-    let error = failure["message"].as_str().or(failure.as_str());
-    let body = json!({
+    let conversation = text(start, "sessionId");
+    let transcript = text(start, "transcriptPath").map(PathBuf::from);
+    let error = failure
+        .as_ref()
+        .and_then(|f| f["message"].as_str().or(f.as_str()));
+    let complete = failure.is_none();
+    let mut body = json!({
         "agent": harness,
         "event": event,
         "sessionId": conversation.clone().unwrap_or_default(),
         "transcriptPath": transcript.clone().unwrap_or_default(),
         "error": error.unwrap_or_default(),
-        "complete": false,
-        "failed": true,
-        "failure": failure,
+        "complete": complete,
+        "failed": !complete,
         "at": now_ms(),
     });
-    if let Err(e) = write_json(p.turn_signal_json(&l.ws, &l.sid), &body) {
-        let msg = format!("턴 종료 신호 쓰기 실패 — {}", e.message);
-        fail(core, &l.ws, &l.sid, harness, event, &msg);
-        return;
+    if let Some(f) = failure {
+        body["failure"] = f;
+    }
+    // 훅의 턴 시작 표시 쓰기와 같은 줄에서 견주고 쓴다.
+    let written = core
+        .queues()
+        .workspace(&l.ws)
+        .run(|| async {
+            if running_turn(core, l).as_ref() != Some(start) {
+                return Ok(false);
+            }
+            write_json(p.turn_signal_json(&l.ws, &l.sid), &body).map(|()| true)
+        })
+        .await
+        .and_then(|r| r);
+    match written {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(e) => {
+            let msg = format!("턴 종료 신호 쓰기 실패 — {}", e.message);
+            fail(core, &l.ws, &l.sid, harness, event, &msg);
+            return;
+        }
     }
     let target = TurnTarget {
         workspace_id: l.ws.clone(),
@@ -315,7 +341,7 @@ async fn end_failed_turn(
     let signal = TurnSignal {
         event: event.to_owned(),
         transcript_path: transcript,
-        complete: false,
+        complete,
         start_generation: generation,
     };
     let recorded = core
@@ -353,8 +379,41 @@ pub(crate) async fn watch_codex_failures(core: &Core, lives: &[Arc<Live>]) {
         };
         *l.codex_rollout_read.lock().expect("rollout read") = Some((turn_id, next));
         if let Some(error) = failure {
-            let (path, id) = (Some(PathBuf::from(path)), text(&start, "sessionId"));
-            end_failed_turn(core, l, Harness::Codex, "task_complete", id, path, error).await;
+            let (harness, event) = (Harness::Codex, "task_complete");
+            end_turn_without_hook(core, l, harness, event, &start, Some(error)).await;
+        }
+    }
+}
+
+/// `offset`부터의 agy 대화 기록에 사용자 중단이 남았는가: `status`가 `CANCELED`인 줄이 있고 그 뒤에 모델이 낸 줄
+/// (`PLANNER_RESPONSE`)이 없다. 도구 결과 줄은 모델이 낸 것으로 치지 않는다 — 도구 둘을 같이 돌리다 멈추면 멈춘 줄 뒤에 끝난
+/// 도구의 결과가 붙는다.
+fn agy_canceled(path: &Path, offset: u64) -> std::io::Result<bool> {
+    let inc = crate::transcript::increment::read_jsonl_increment(path, offset)?;
+    Ok(inc.records.iter().fold(false, |canceled, r| {
+        r["status"] == "CANCELED" || canceled && r["type"] != "PLANNER_RESPONSE"
+    }))
+}
+
+/// agy 사용자 중단 감시(spec/03 10.3절). agy에서 사용자가 중단하면 훅이 오지 않으므로, 도는 agy 세션의 대화 기록을 턴 시작 때의
+/// 크기부터 읽는다. 시작 표시는 모델을 부를 때마다 새로 써서 읽는 양은 마지막 호출의 줄들이다. 활동 판정 주기마다 부른다.
+pub(crate) async fn watch_agy_cancels(core: &Core, lives: &[Arc<Live>]) {
+    if core.readonly_reason().is_some() {
+        return;
+    }
+    for l in lives {
+        if l.harness != Some(Harness::Agy) || l.is_ended() {
+            continue;
+        }
+        let Some(start) = running_turn(core, l) else {
+            continue;
+        };
+        let Some(path) = text(&start, "transcriptPath") else {
+            continue;
+        };
+        let offset = start["transcriptOffset"].as_u64().unwrap_or(0);
+        if agy_canceled(Path::new(&path), offset).unwrap_or(false) {
+            end_turn_without_hook(core, l, Harness::Agy, "canceled", &start, None).await;
         }
     }
 }
@@ -372,7 +431,10 @@ pub(crate) async fn watch_hermes_failures(core: &Core, lives: &[Arc<Live>]) {
         if server.harness != Harness::Hermes {
             continue;
         }
-        let Some(id) = running_turn(core, l).and_then(|start| text(&start, "sessionId")) else {
+        let Some(start) = running_turn(core, l) else {
+            continue;
+        };
+        let Some(id) = text(&start, "sessionId") else {
             continue;
         };
         let look = async {
@@ -386,7 +448,7 @@ pub(crate) async fn watch_hermes_failures(core: &Core, lives: &[Arc<Live>]) {
         match tokio::time::timeout(HERMES_WATCH_LIMIT, look).await {
             Ok(Ok(Some(error))) => {
                 let (harness, event) = (Harness::Hermes, "failed_turn");
-                end_failed_turn(core, l, harness, event, Some(id), None, error).await;
+                end_turn_without_hook(core, l, harness, event, &start, Some(error)).await;
             }
             Ok(Ok(None)) => {}
             Ok(Err(e)) => tracing::warn!(session = l.sid, "Hermes 턴 상태를 보지 못했다: {e}"),
@@ -839,6 +901,9 @@ pub fn register(_r: &mut Registry) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat_server::ServerKey;
+    use crate::contracts::fake::FakePtyHandle;
+    use crate::sessions::live::LiveInit;
     use crate::workspace_store::SessionPatch;
     use axum::extract::{Path as UrlPath, Query, State};
     use axum::{Json, Router, routing::get};
@@ -886,8 +951,7 @@ mod tests {
 
     // 잡는 결함: 하니스마다 다른 종료 입력을 한 모양으로 바꾸다 agy의 완료 판정(`fullyIdle`)이나 claude의 `StopFailure`
     // 미완 판정이 뒤바뀌어, 끊긴 턴을 완료로 닫거나 끝난 턴을 열어 둔다. 실패 종료(claude `StopFailure`, agy 유휴 `ERROR`)를
-    // 실패로 표시하지 않거나 하니스가 준 오류 항목을 고쳐 싣는다. 사용자 중단(`Interrupt`, agy `USER_CANCELED`)을 정상 종료로
-    // 치지 않는다. 자식을 기다리는 중의 agy `ERROR`를 실패로 본다.
+    // 실패로 표시하지 않거나 하니스가 준 오류 항목을 고쳐 싣는다. 사용자 중단(`Interrupt`)을 정상 종료로 치지 않는다. 자식을 기다리는 중의 agy `ERROR`를 실패로 본다.
     // 기대값 출처: spec/03 10.3절, claude 훅 문서의 StopFailure 예시, Orca 이슈 #46992의 agy 할당량 Stop 입력.
     #[test]
     fn turn_signal_complete_per_harness() {
@@ -962,7 +1026,6 @@ mod tests {
             (json!(false), json!(false)),
             "자식을 기다리는 중의 ERROR는 미완이다"
         );
-        assert_eq!(agy_stop("USER_CANCELED", false)["complete"], json!(true));
         let oc = |event: &str| {
             let p = json!({"session_id": "ses_1", "error": {"type": "provider.auth"}});
             let v = turn_signal_json(Harness::Opencode, event, &p, 7);
@@ -976,6 +1039,40 @@ mod tests {
             oc("session.execution.interrupted"),
             (json!(true), Value::Null)
         );
+    }
+
+    // 잡는 결함: agy에서 사용자가 멈춘 턴을 놓치거나(도구 둘을 같이 돌리다 멈추면 멈춘 줄 뒤에 끝난 도구의 결과가 붙는다),
+    //   모델이 이어 답한 턴을 끝내 그 뒤 답을 잃거나, 이 턴 시작 앞의 중단 줄로 새 턴을 닫는다.
+    // 기존 시험이 못 잡는 이유: 중단 통합 시험은 쓰다 만 답 한 줄만 본다.
+    // 기대값 출처: spec/03 10.3절 '사용자 중단 · agy', agy 1.6.7 실측(병렬 도구 중 Esc의 줄 순서).
+    #[test]
+    fn agy_canceled_only_without_a_later_answer() {
+        let d = tempfile::tempdir().unwrap();
+        let line = |typ: &str, status: &str| {
+            json!({"source": "MODEL", "type": typ, "status": status}).to_string() + "\n"
+        };
+        let before = line("GENERIC", "CANCELED");
+        for (after, want, why) in [
+            (line("USER_INPUT", "DONE"), false, "앞 턴의 중단 줄"),
+            (
+                line("GENERIC", "CANCELED") + &line("GENERIC", "DONE"),
+                true,
+                "도구 결과 줄",
+            ),
+            (
+                line("GENERIC", "CANCELED") + &line("PLANNER_RESPONSE", "DONE"),
+                false,
+                "이어 답했다",
+            ),
+        ] {
+            let f = d.path().join("transcript_full.jsonl");
+            std::fs::write(&f, before.clone() + &after).unwrap();
+            assert_eq!(
+                agy_canceled(&f, before.len() as u64).unwrap(),
+                want,
+                "{why}"
+            );
+        }
     }
 
     // 잡는 결함: 오류로 끝난 codex 턴(Stop 훅 없음)을 rollout에서 놓치거나, 다른 턴의 오류·정상 완료를 실패로 보거나, 쓰는
@@ -1017,6 +1114,9 @@ mod tests {
     /// 대화 id → 서버가 내주는 줄.
     type Chats = Arc<Mutex<HashMap<String, Vec<Value>>>>;
 
+    /// gateway가 다음 기록을 내주는 순간 한 번 하는 일(판정하는 사이 끼어든 훅).
+    type Meanwhile = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
     /// opencode 서버의 기록 API. 쪽 표지는 줄의 id다.
     async fn opencode_messages(
         State(chats): State<Chats>,
@@ -1042,6 +1142,7 @@ mod tests {
         core: Core,
         hub: Arc<Hub>,
         chats: Chats,
+        meanwhile: Meanwhile,
     }
 
     impl Rig {
@@ -1063,10 +1164,22 @@ mod tests {
             let url = format!("http://{}", listener.local_addr().unwrap());
             tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
-            let rows = chats.clone();
+            let meanwhile = Meanwhile::default();
+            let (rows, next) = (chats.clone(), meanwhile.clone());
             let answer = move |call: &Value| {
                 let id = call["params"]["session_id"].as_str().unwrap_or_default();
+                if call["method"] == "session.active_list" {
+                    let chats = rows.lock().unwrap();
+                    let all: Vec<Value> = chats
+                        .keys()
+                        .map(|id| json!({ "id": id, "status": "idle" }))
+                        .collect();
+                    return json!({ "result": { "sessions": all } });
+                }
                 if call["method"] == "session.export" {
+                    if let Some(f) = next.lock().unwrap().take() {
+                        f();
+                    }
                     let messages = rows.lock().unwrap().get(id).cloned().unwrap_or_default();
                     let chat = json!({ "messages": messages, "runtime_generation": 1 });
                     return json!({ "result": { "content": chat.to_string() } });
@@ -1087,7 +1200,34 @@ mod tests {
                 core,
                 hub,
                 chats,
+                meanwhile,
             }
+        }
+
+        /// 워크스페이스 `ws`의 도는 hermes 세션 손잡이.
+        fn hermes_live(&self, ws: &str, sid: &str, chat: &str) -> Arc<Live> {
+            let (guard, _) = self.core.reserve_spawn().unwrap().commit();
+            let init = LiveInit {
+                ws: ws.into(),
+                sid: sid.into(),
+                harness: Some(Harness::Hermes),
+                parent: None,
+                cwd: "/proj".into(),
+                handle: Arc::new(FakePtyHandle::new(80, 24)),
+                after_start: None,
+                agy_csrf_token: None,
+                model_session_id: Some(chat.into()),
+                server: Some(ServerKey {
+                    harness: Harness::Hermes,
+                    hermes_home: Some(self.dir.path().to_path_buf()),
+                }),
+            };
+            Arc::new(Live::new(init, guard))
+        }
+
+        fn signal(&self, ws: &str, sid: &str) -> Value {
+            let path = self.core.paths().turn_signal_json(ws, sid);
+            serde_json::from_slice(&std::fs::read(path).unwrap_or_default()).unwrap_or_default()
         }
 
         /// 워크스페이스 `ws`에 세션 하나를 더하고 세션 id를 준다. 턴이 6개가 되면 요약이 돌아 하니스마다 `ws`를 나눈다.
@@ -1144,6 +1284,42 @@ mod tests {
             }
             assert_eq!(users(), want, "{ws}");
         }
+    }
+
+    // 잡는 결함: 종료 훅 없이 끝내는 길(agy 중단, codex·hermes 실패)이 판정하는 사이 시작한 새 턴을 앞 턴의 결과로 닫는다.
+    // 기대값 출처: spec/03 10.3절, 판정에 쓴 시작 표시가 그대로일 때만 종료 신호를 쓴다.
+    // 경우: gateway가 기록을 내주는 순간 새 턴이 시작하는 hermes 실패 감시(세 길이 같은 함수로 쓴다).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_turn_that_started_while_judging_is_not_closed() {
+        let r = Rig::start().await;
+        let sid = r.add("w1", Harness::Hermes, Some("chat"));
+        let failed = json!({ "message_uid": "f", "role": "assistant", "content": "", "active": 1,
+            "display_kind": "failed_turn", "display_metadata": { "error": "HTTP 401" } });
+        r.chats.lock().unwrap().insert("chat".into(), vec![failed]);
+        r.hook(
+            "w1",
+            &sid,
+            Harness::Hermes,
+            "pre_llm_call",
+            json!({ "session_id": "chat" }),
+        )
+        .await;
+        let lives = [r.hermes_live("w1", &sid, "chat")];
+
+        let start = r.core.paths().turn_start_json("w1", &sid);
+        *r.meanwhile.lock().unwrap() = Some(Box::new(move || {
+            let mut next: Value = serde_json::from_slice(&std::fs::read(&start).unwrap()).unwrap();
+            next["at"] = json!(next["at"].as_u64().unwrap() + 1);
+            std::fs::write(&start, next.to_string()).unwrap();
+        }));
+        watch_hermes_failures(&r.core, &lives).await;
+        assert_eq!(
+            r.signal("w1", &sid),
+            Value::Null,
+            "새 턴을 앞 턴의 실패로 닫았다"
+        );
+        watch_hermes_failures(&r.core, &lives).await;
+        assert_eq!(r.signal("w1", &sid)["event"], "failed_turn");
     }
 
     // 잡는 결함: `/clear`·`/new` 뒤 세션의 대화 id가 안 바뀌거나, 새 대화의 첫 턴이 떠난 대화의 읽기 위치부터 읽혀 빠지거나,
