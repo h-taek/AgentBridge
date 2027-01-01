@@ -382,10 +382,11 @@ fn exists_error(path: &Path) -> AppError {
 fn check_names(path: &Path) -> AppResult<()> {
     for part in path.components() {
         if let Component::Normal(name) = part
-            && let Some(why) = name_error(&name.to_string_lossy())
+            && let name = name.to_string_lossy().into_owned()
+            && let Some(why) = name_error(&name)
         {
-            let message = format!("쓸 수 없는 이름이다({why:?}): {}", name.to_string_lossy());
-            return Err(AppError::invalid(message).with_text("remote.bad-name", []));
+            let message = format!("쓸 수 없는 이름이다({why:?}): {name}");
+            return Err(AppError::invalid(message).with_text("fs.bad-name", [("name", name)]));
         }
     }
     Ok(())
