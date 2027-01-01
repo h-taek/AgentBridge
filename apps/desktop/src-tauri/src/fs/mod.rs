@@ -28,6 +28,7 @@ use crate::compare::Compared;
 use crate::error::{AppError, AppResult, IO, NOT_FOUND};
 use crate::platform::fs::join;
 use crate::service::{Args, Client, Event, Sink, out, unknown};
+use crate::watcher::Hub;
 
 pub use crate::platform::fs::has_memory;
 use access::Root;
@@ -53,6 +54,7 @@ pub struct Moved {
 
 struct Inner {
     access: Mutex<Access>,
+    watcher: Hub,
     watch: watch::Watch,
     /// 쓰기의 버전 확인과 쓰기를 한 줄로 세운다(두 저장이 같은 버전을 보고 둘 다 쓰지 않게).
     writing: Mutex<()>,
@@ -81,9 +83,11 @@ impl Fs {
     pub(crate) fn with_batch_limit(settings: Option<PathBuf>, limit: usize) -> Self {
         let mut access = Access::default();
         access.set_settings(settings);
+        let watcher = Hub::default();
         let fs = Self(Arc::new(Inner {
             access: Mutex::new(access),
-            watch: watch::Watch::new(limit),
+            watch: watch::Watch::new(&watcher, limit),
+            watcher,
             writing: Mutex::default(),
             reading: Mutex::default(),
             saving: Mutex::default(),
@@ -92,6 +96,11 @@ impl Fs {
         }));
         fs.retarget();
         fs
+    }
+
+    /// 이 파일 감시와 나눠 쓸 감시.
+    pub fn watcher(&self) -> Hub {
+        self.0.watcher.clone()
     }
 
     fn access(&self) -> std::sync::MutexGuard<'_, Access> {

@@ -29,6 +29,7 @@ pub mod recover;
 pub mod remote;
 pub mod service;
 pub mod updater;
+mod watcher;
 pub mod windows;
 
 use tauri::{AppHandle, Manager, RunEvent, Runtime, Url, WebviewWindowBuilder, ipc::Invoke};

@@ -10,28 +10,26 @@
 //! 감시가 다시 걸리면 경로마다 보지 않고 그 폴더를 알린다. 그 폴더와 겹치는 뿌리(아래든 위든) 모두에 보내고, 설정 파일이 그
 //! 아래면 설정 파일의 변경으로 알린다. 넘칠 때는 뿌리마다 하나만 쌓는다.
 //!
-//! 감시할 경로는 경로마다 하나로 합친다(뿌리의 재귀 감시가 같은 폴더의 설정 파일 감시를 품는다). 감시를 걸지 못한 경로(아직
-//! 없는 core 폴더 등)는 2초마다 다시 건다.
+//! 거는 일(겹치는 경로 합치기, 아직 없는 core 폴더를 다시 걸기)은 `watcher`가 한다.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+use notify::EventKind;
 use notify::event::ModifyKind;
-use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::{Value, json};
 
 use super::access::{Root, has_excluded, resolve_entry};
+use crate::watcher::{Hub, Wants, Watching};
 
 /// 묶는 시간.
 const BATCH: Duration = Duration::from_millis(100);
 /// 큐와 묶음 하나에 경로마다 쌓는 변경 수의 상한. 넘으면 뿌리를 다시 읽으라고 알린다.
 pub const BATCH_LIMIT: usize = 10_000;
-/// 걸지 못한 감시를 다시 거는 간격.
-const RETRY: Duration = Duration::from_secs(2);
 
 /// 감시할 것 하나. `workspace`가 `None`이면 설정 파일이다.
 #[derive(Clone, Debug, PartialEq)]
@@ -193,32 +191,27 @@ impl Intake {
     }
 }
 
-#[derive(Default)]
-struct State {
-    targets: Vec<Target>,
-    /// 건 감시(경로 → 재귀인지).
-    watched: HashMap<PathBuf, bool>,
-    /// 걸지 못한 경로(다시 건다).
-    failed: HashSet<PathBuf>,
-    watcher: Option<RecommendedWatcher>,
-}
-
 struct Shared {
-    state: Mutex<State>,
+    targets: Mutex<Vec<Target>>,
     sinks: Mutex<Vec<Sink>>,
     intake: Arc<Intake>,
     limit: usize,
 }
 
-pub struct Watch(Arc<Shared>);
+pub struct Watch {
+    shared: Arc<Shared>,
+    watching: Watching,
+}
 
 impl Watch {
-    pub fn new(limit: usize) -> Self {
+    pub fn new(hub: &Hub, limit: usize) -> Self {
         let (tx, rx) = channel();
+        let intake = Arc::new(Intake::new(tx, Vec::new(), None, limit));
+        let heard = intake.clone();
         let shared = Arc::new(Shared {
-            state: Mutex::default(),
+            targets: Mutex::default(),
             sinks: Mutex::default(),
-            intake: Arc::new(Intake::new(tx, Vec::new(), None, limit)),
+            intake,
             limit,
         });
         let weak = Arc::downgrade(&shared);
@@ -226,21 +219,24 @@ impl Watch {
             .name("fs-watch".into())
             .spawn(move || flush_loop(rx, weak))
             .expect("감시 스레드를 띄우지 못했다");
-        Self(shared)
+        Self {
+            shared,
+            watching: hub.join(move |event| heard.send(event)),
+        }
     }
 
     /// 변경을 받을 곳을 더한다. `false`를 돌려주는 곳(닫힌 채널)은 뺀다.
     pub fn subscribe(&self, sink: impl Fn(&Value) -> bool + Send + Sync + 'static) {
-        lock(&self.0.sinks).push(Box::new(sink));
+        lock(&self.shared.sinks).push(Box::new(sink));
     }
 
     pub fn clear_sinks(&self) {
-        lock(&self.0.sinks).clear();
+        lock(&self.shared.sinks).clear();
     }
 
     /// 감시할 것을 통째로 바꾼다.
     pub fn set_targets(&self, targets: Vec<Target>) {
-        self.0.intake.set_fixed(Fixed {
+        self.shared.intake.set_fixed(Fixed {
             roots: targets
                 .iter()
                 .filter(|t| t.workspace.is_some())
@@ -251,9 +247,13 @@ impl Watch {
                 .find(|t| t.workspace.is_none())
                 .map(|t| t.root.real.clone()),
         });
-        let mut st = lock(&self.0.state);
-        st.targets = targets;
-        apply(&self.0, &mut st);
+        // 한 폴더의 파일 하나를 보는 것과 그 폴더를 통째로 보는 것이 겹칠 수 있다.
+        let mut wants = Wants::new();
+        for (path, recursive) in targets.iter().filter_map(watch_path) {
+            *wants.entry(path).or_default() |= recursive;
+        }
+        *lock(&self.shared.targets) = targets;
+        self.watching.set(wants);
     }
 }
 
@@ -267,89 +267,6 @@ fn watch_path(t: &Target) -> Option<(PathBuf, bool)> {
         t.root.real.parent().map(|p| (p.to_path_buf(), false))
     } else {
         Some((t.root.real.clone(), true))
-    }
-}
-
-/// 감시할 경로: 같은 경로는 하나로(재귀가 이긴다), 재귀 감시 아래 경로는 뺀다.
-fn wanted(targets: &[Target]) -> HashMap<PathBuf, bool> {
-    let mut want: HashMap<PathBuf, bool> = HashMap::new();
-    for (path, recursive) in targets.iter().filter_map(watch_path) {
-        *want.entry(path).or_default() |= recursive;
-    }
-    let covered: Vec<PathBuf> = want
-        .keys()
-        .filter(|p| {
-            want.iter()
-                .any(|(q, &rec)| rec && *p != q && p.starts_with(q))
-        })
-        .cloned()
-        .collect();
-    for p in covered {
-        want.remove(&p);
-    }
-    want
-}
-
-/// 건 감시를 원하는 것에 맞춘다. 걸지 못한 것은 `failed`에 남겨 다시 걸고, 다시 걸린 경로는 그 사이 놓친 변경이 있을 수
-/// 있으므로 다시 읽기를 알린다.
-fn apply(shared: &Shared, st: &mut State) {
-    let want = wanted(&st.targets);
-    st.failed.retain(|p| want.contains_key(p));
-    if st.watcher.is_none() && !want.is_empty() {
-        let intake = Arc::clone(&shared.intake);
-        match notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-            if let Ok(event) = res {
-                intake.send(event);
-            }
-        }) {
-            Ok(w) => st.watcher = Some(w),
-            Err(e) => {
-                tracing::warn!("파일 감시를 열지 못했다: {e}");
-                st.failed.extend(want.into_keys());
-                return;
-            }
-        }
-    }
-    let State {
-        watched,
-        watcher,
-        failed,
-        ..
-    } = st;
-    let Some(watcher) = watcher.as_mut() else {
-        return;
-    };
-    let stale: Vec<PathBuf> = watched
-        .iter()
-        .filter(|(p, rec)| want.get(*p) != Some(rec))
-        .map(|(p, _)| p.clone())
-        .collect();
-    for path in stale {
-        let _ = watcher.unwatch(&path);
-        watched.remove(&path);
-    }
-    for (path, recursive) in want {
-        if watched.contains_key(&path) {
-            continue;
-        }
-        let mode = if recursive {
-            RecursiveMode::Recursive
-        } else {
-            RecursiveMode::NonRecursive
-        };
-        match watcher.watch(&path, mode) {
-            Ok(()) => {
-                if failed.remove(&path) {
-                    shared.intake.rescan(Some(path.clone()));
-                }
-                watched.insert(path, recursive);
-            }
-            Err(e) => {
-                if failed.insert(path.clone()) {
-                    tracing::warn!("{}를 감시하지 못했다(다시 건다): {e}", path.display());
-                }
-            }
-        }
     }
 }
 
@@ -439,37 +356,12 @@ impl Batch {
     }
 }
 
-/// 걸지 못한 감시가 있으면 다시 건다(이벤트가 계속 와도 `RETRY`마다).
-fn retry(shared: &Weak<Shared>, last: &mut Instant) -> bool {
-    if last.elapsed() < RETRY {
-        return true;
-    }
-    *last = Instant::now();
-    let Some(shared) = shared.upgrade() else {
-        return false;
-    };
-    let mut st = lock(&shared.state);
-    if !st.failed.is_empty() {
-        apply(&shared, &mut st);
-    }
-    true
-}
-
 fn flush_loop(rx: Receiver<Raw>, shared: Weak<Shared>) {
-    let mut last = Instant::now();
-    loop {
-        if !retry(&shared, &mut last) {
-            return;
-        }
-        let first = match rx.recv_timeout(RETRY) {
-            Ok(raw) => raw,
-            Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => return,
-        };
+    while let Ok(first) = rx.recv() {
         let Some(strong) = shared.upgrade() else {
             return;
         };
-        let targets = lock(&strong.state).targets.clone();
+        let targets = lock(&strong.targets).clone();
         let intake = Arc::clone(&strong.intake);
         let mut batch = Batch::new(&targets, strong.limit);
         drop(strong);
