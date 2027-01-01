@@ -7,14 +7,19 @@ use std::sync::OnceLock;
 use serde_json::json;
 use tokio::sync::oneshot;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    COREWEBVIEW2_WEB_ERROR_STATUS, COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED,
+    COREWEBVIEW2_WEB_ERROR_STATUS, COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT,
+    COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN,
+    ICoreWebView2_11, ICoreWebView2Settings5,
 };
-use webview2_com::{NavigationCompletedEventHandler, NavigationStartingEventHandler};
-use windows::Win32::Foundation::RECT;
-use windows::core::BOOL;
+use webview2_com::{
+    ContextMenuRequestedEventHandler, NavigationCompletedEventHandler,
+    NavigationStartingEventHandler,
+};
+use windows::core::{BOOL, Interface};
 
-use super::super::{View, scale_of, taken, view_id};
-use super::{cdp, stage};
+use super::super::{View, keys, taken, view_id};
+use super::emulation::IPHONE;
+use super::{cdp, dialog, input, popup, stage};
 use crate::browser::native::{Agents, NavSignal, NavSink, PageState};
 use crate::error::{AppError, AppResult, UNAVAILABLE};
 
@@ -23,6 +28,8 @@ static SINK: OnceLock<NavSink> = OnceLock::new();
 thread_local! {
     /// 불러오는 중인 탭.
     static LOADING: RefCell<HashMap<usize, bool>> = RefCell::default();
+    /// 탭마다 마지막으로 문서를 받지 못한 까닭(`net::ERR_…`).
+    static REASONS: RefCell<HashMap<usize, String>> = RefCell::default();
 }
 
 /// 이동 알림을 받을 곳을 정한다. 알림은 탭마다 `prepare_tab`이 건다.
@@ -37,10 +44,45 @@ fn send(id: usize, signal: NavSignal) {
     }
 }
 
-/// 새로 만든 탭 웹뷰에 이동 알림을 건다.
+/// 새로 만든 탭 웹뷰를 준비한다.
 pub fn prepare_tab(view: View) {
-    let id = view_id(&view);
+    dialog::listen(&view);
+    popup::listen(&view);
+    input::listen(&view);
+    keys::listen(&view);
+    if let Err(e) = unsafe { set_up(&view) } {
+        tracing::warn!("탭 웹뷰를 준비하지 못했다: {e}");
+    }
+    listen_navigation(&view);
+}
+
+unsafe fn set_up(view: &View) -> windows::core::Result<()> {
+    unsafe {
+        let settings: ICoreWebView2Settings5 = view.core.Settings()?.cast()?;
+        // 새로 고침 · 찾기 · 인쇄 같은 웹 엔진의 단축키. 앱이 자기 단축키로 한다.
+        settings.SetAreBrowserAcceleratorKeysEnabled(false)?;
+        // 트랙패드 핀치 확대(spec/02 6.3절).
+        settings.SetIsPinchZoomEnabled(true)?;
+        // 열지 못한 페이지는 화면이 알린다.
+        settings.SetIsBuiltInErrorPageEnabled(false)?;
+        let guarded = view.clone();
+        let menu = ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
+            match args.filter(|_| stage::unattended(&guarded)) {
+                // 페이지는 `contextmenu` 이벤트를 그대로 받는다.
+                Some(args) => args.SetHandled(true),
+                None => Ok(()),
+            }
+        }));
+        let core: ICoreWebView2_11 = view.core.cast()?;
+        core.add_ContextMenuRequested(&menu, &mut 0)
+    }
+}
+
+/// 탭의 이동 시작과 실패를 받는다.
+fn listen_navigation(view: &View) {
+    let id = view_id(view);
     let started = NavigationStartingEventHandler::create(Box::new(move |_, _| {
+        popup::started(id);
         LOADING.with_borrow_mut(|l| l.insert(id, true));
         send(id, NavSignal::Started);
         Ok(())
@@ -58,17 +100,35 @@ pub fn prepare_tab(view: View) {
         if ok.as_bool() || status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
             return Ok(());
         }
+        let reason = REASONS.with_borrow_mut(|r| r.remove(&id));
+        let message = reason.unwrap_or_default();
+        // WebView2는 거절된 연결을 까닭 없음으로 알린다.
+        if status == COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN
+            && message == "net::ERR_CONNECTION_REFUSED"
+        {
+            status = COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT;
+        }
         send(
             id,
             NavSignal::Failed {
                 domain: "WebView2".into(),
                 code: i64::from(status.0),
-                message: String::new(),
+                message,
                 url: core.map(|c| taken(|uri| unsafe { c.Source(uri) })),
             },
         );
         Ok(())
     }));
+    cdp::listen(view, "Network.loadingFailed", move |event| {
+        if event["type"] == "Document"
+            && let Some(reason) = event["errorText"].as_str()
+        {
+            REASONS.with_borrow_mut(|r| r.insert(id, reason.into()));
+        }
+    });
+    // 받은 내용은 쌓아 두지 않는다.
+    let buffers = json!({ "maxTotalBufferSize": 0, "maxResourceBufferSize": 0 });
+    cdp::keep(view, "Network.enable", buffers);
     let mut token = 0;
     // 알림은 웹뷰와 함께 사라진다.
     let hooked = unsafe {
@@ -84,10 +144,18 @@ pub fn prepare_tab(view: View) {
 /// 탭을 닫는다.
 pub fn forget(id: usize) {
     LOADING.with_borrow_mut(|l| l.remove(&id));
+    REASONS.with_borrow_mut(|r| r.remove(&id));
+    cdp::forget(id);
+    popup::forget(id);
 }
 
 /// WebView2의 기본 User-Agent는 Edge의 것이라 꼬리를 붙이지 않는다.
-pub fn learn_user_agents(_main: View, _done: impl FnOnce(Agents) + 'static) {}
+pub fn learn_user_agents(_main: View, done: impl FnOnce(Agents) + 'static) {
+    done(Agents {
+        desktop: None,
+        mobile: Some(IPHONE.into()),
+    });
+}
 
 /// 탭의 아래 두 모서리를 둥글게 보인다.
 pub fn round_bottom_corners(view: View, radius: f64) {
@@ -122,14 +190,8 @@ pub fn read_state(view: View) -> PageState {
     }
 }
 
-/// 페이지가 보는 폭(CSS px).
 pub fn page_width(view: View) -> f64 {
-    let (mut bounds, mut zoom) = (RECT::default(), 1.0);
-    unsafe {
-        let _ = view.controller.Bounds(&mut bounds);
-        let _ = view.controller.ZoomFactor(&mut zoom);
-    }
-    f64::from(bounds.right - bounds.left) / scale_of(view.hwnd) / zoom
+    stage::page_width(&view)
 }
 
 /// `dir` < 0이면 뒤로, 그 밖은 앞으로.

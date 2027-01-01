@@ -5,6 +5,8 @@
 
 use std::cell::RefCell;
 
+use serde_json::json;
+
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -13,7 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::super::{View, physical, scale_of, view_id};
-use super::native;
+use super::{cdp, native};
 use crate::browser::policy::Bounds;
 
 /// 창 밖 자리의 왼쪽 끝. 창 메시지는 좌표를 16비트로 싣는다.
@@ -25,8 +27,12 @@ struct Tab {
     view: View,
     /// 논리 픽셀 `[x, y, 폭, 높이]`.
     frame: [f64; 4],
+    /// 고정한 뷰포트 크기(CSS px).
+    page: Option<(u32, u32)>,
     zoom: f64,
     radius: f64,
+    /// 키보드 초점이 있다.
+    focused: bool,
 }
 
 thread_local! {
@@ -42,16 +48,18 @@ fn change(view: &View, f: impl FnOnce(&mut Tab)) -> Option<Tab> {
     })
 }
 
-/// 새 탭 웹뷰를 그 창의 맨 아래에 둔다.
-pub fn sink(view: &View) {
+/// 탭 웹뷰를 그 창의 맨 아래에 둔다. 처음 보는 웹뷰면 참이다.
+pub fn sink(view: &View) -> bool {
     let known = TABS.with_borrow(|tabs| tabs.iter().any(|t| t.view.hwnd == view.hwnd));
     if !known {
         TABS.with_borrow_mut(|tabs| {
             tabs.push(Tab {
                 view: view.clone(),
                 frame: [f64::from(FAR_LEFT), 0.0, 0.0, 0.0],
+                page: None,
                 zoom: 1.0,
                 radius: 0.0,
+                focused: false,
             });
         });
         let _ = unsafe { SetWindowSubclass(view.hwnd, Some(moved_screen), SUBCLASS, 0) };
@@ -60,19 +68,59 @@ pub fn sink(view: &View) {
     if let Err(e) = unsafe { SetWindowPos(view.hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, flags) } {
         tracing::warn!("탭 웹뷰를 앱 화면 아래로 옮기지 못했다: {e}");
     }
+    !known
 }
 
-/// 탭 웹뷰의 자리(`frame`, 창 왼쪽 위 기준 논리 픽셀)를 정하고 페이지를 `zoom`배로 보인다. `_page`(고정한 뷰포트 크기)는 배율이 이미
-/// 맞춘 값이다.
-pub fn place(view: View, frame: Bounds, _page: Option<(u32, u32)>, zoom: f64) {
+/// 탭 웹뷰의 자리(`frame`, 창 왼쪽 위 기준 논리 픽셀)를 정하고 페이지를 `zoom`배로 보인다. `page`(고정한 뷰포트 크기)가 있으면 페이지는
+/// 늘 그 크기로 배치된다.
+pub fn place(view: View, frame: Bounds, page: Option<(u32, u32)>, zoom: f64) {
+    let mut before = None;
     let tab = change(&view, |tab| {
+        before = tab.page.map(|size| (size, tab.zoom));
+        tab.page = page;
         tab.frame = [frame.x, frame.y, frame.width, frame.height];
         tab.zoom = zoom;
     });
     match tab {
-        Some(tab) => apply(&tab),
+        Some(tab) => {
+            emulate(&tab, before);
+            apply(&tab);
+        }
         None => tracing::warn!("모르는 탭 웹뷰라 자리를 옮기지 못했다"),
     }
+}
+
+/// 고정한 뷰포트를 건다. 웹뷰의 배율로는 물리 픽셀로 반올림한 만큼 페이지의 폭이 어긋난다.
+fn emulate(tab: &Tab, before: Option<((u32, u32), f64)>) {
+    let now = tab.page.map(|size| (size, tab.zoom));
+    match now {
+        _ if now == before => {}
+        Some(((width, height), scale)) => {
+            // `deviceScaleFactor` 0은 모니터의 배율이다.
+            let metrics = json!({
+                "width": width, "height": height, "deviceScaleFactor": 0, "mobile": false, "scale": scale,
+            });
+            cdp::tell(&tab.view, "Emulation.setDeviceMetricsOverride", metrics);
+        }
+        None => cdp::tell(&tab.view, "Emulation.clearDeviceMetricsOverride", json!({})),
+    }
+}
+
+/// 페이지가 보는 폭(CSS px).
+pub fn page_width(view: &View) -> f64 {
+    let tab = TABS.with_borrow(|tabs| tabs.iter().find(|t| t.view.hwnd == view.hwnd).cloned());
+    tab.map_or(0.0, |tab| match tab.page {
+        Some((width, _)) => f64::from(width),
+        None => tab.frame[2] / tab.zoom,
+    })
+}
+
+/// 입력의 좌표에 곱할 값. DevTools 프로토콜은 고정한 뷰포트를 줄여 그린 만큼을 좌표에서 빼지 않는다.
+pub fn input_scale(view: &View) -> f64 {
+    TABS.with_borrow(|tabs| {
+        let tab = tabs.iter().find(|t| t.view.hwnd == view.hwnd);
+        tab.filter(|t| t.page.is_some()).map_or(1.0, |t| t.zoom)
+    })
 }
 
 fn apply(tab: &Tab) {
@@ -87,7 +135,7 @@ fn apply(tab: &Tab) {
     let placed = unsafe {
         tab.view
             .controller
-            .SetZoomFactor(tab.zoom)
+            .SetZoomFactor(if tab.page.is_some() { 1.0 } else { tab.zoom })
             .and_then(|()| tab.view.controller.SetBounds(inside))
             .and_then(|()| {
                 SetWindowPos(
@@ -121,6 +169,18 @@ unsafe extern "system" fn moved_screen(
         }
     }
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+}
+
+pub fn set_focused(view: &View, on: bool) {
+    change(view, |tab| tab.focused = on);
+}
+
+/// 키보드 초점이 없는 탭인가. 사용자가 누른 탭은 초점을 먼저 받으므로, 이 탭이 띄우려는 메뉴와 창은 에이전트의 조작에서 온 것이다.
+pub fn unattended(view: &View) -> bool {
+    TABS.with_borrow(|tabs| {
+        let tab = tabs.iter().find(|t| t.view.hwnd == view.hwnd);
+        tab.is_some_and(|t| !t.focused)
+    })
 }
 
 pub fn set_radius(view: &View, radius: f64) {
@@ -159,5 +219,6 @@ pub fn lift(view: View, x: f64) {
 pub fn remove(view: View) {
     TABS.with_borrow_mut(|tabs| tabs.retain(|t| t.view.hwnd != view.hwnd));
     native::forget(view_id(&view));
+    super::super::forget(&view);
     let _ = unsafe { RemoveWindowSubclass(view.hwnd, Some(moved_screen), SUBCLASS) };
 }

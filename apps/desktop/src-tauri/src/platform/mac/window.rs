@@ -24,6 +24,9 @@ use tauri::{
 /// 제목 줄(28px) 가운데에 신호등을 놓는 자리.
 const LIGHTS: (f64, f64) = (14.0, 11.0);
 
+/// 웹 엔진을 띄울 때의 인자(Windows의 WebView2만 쓴다).
+pub const ENGINE_ARGS: &str = "";
+
 /// 배포한 앱의 화면 주소.
 #[cfg(test)]
 pub const APP_URL: &str = "tauri://localhost";

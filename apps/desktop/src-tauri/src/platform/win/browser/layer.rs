@@ -93,6 +93,7 @@ pub fn remove_host(main: View) {
         return;
     };
     HOSTS.with_borrow_mut(|hosts| hosts.retain(|h| h.view.hwnd != main.hwnd));
+    super::super::forget(&main);
     unsafe {
         let _ = RemoveWindowSubclass(main.hwnd, Some(main_proc), SUBCLASS);
         let _ = RemoveWindowSubclass(host.parent, Some(parent_proc), SUBCLASS);
@@ -101,17 +102,41 @@ pub fn remove_host(main: View) {
 
 /// 탭 웹뷰를 앱 화면과 다른 탭 아래로 옮긴다.
 pub fn sink(tab: View) {
-    stage::sink(&tab);
-    let id = view_id(&tab);
+    if !stage::sink(&tab) {
+        return;
+    }
+    // 파일 창은 시스템이 띄우고 사용자의 키보드를 가져간다. 초점이 없는 탭에서는 막는다. 에이전트는 `browser upload`로 넣는다.
+    let guard = |tab: &View, on: bool| {
+        let params = json!({ "enabled": on });
+        cdp::tell(tab, "Page.setInterceptFileChooserDialog", params);
+    };
+    cdp::keep(
+        &tab,
+        "Page.setInterceptFileChooserDialog",
+        json!({ "enabled": true }),
+    );
+    let (id, got, lost) = (view_id(&tab), tab.clone(), tab.clone());
     // 페이지는 스스로 초점을 가져가지 못한다. 초점이 오는 것은 사용자가 누를 때뿐이다.
-    let handler = FocusChangedEventHandler::create(Box::new(move |_, _| {
+    let got = FocusChangedEventHandler::create(Box::new(move |_, _| {
+        stage::set_focused(&got, true);
+        guard(&got, false);
         if let Some(pressed) = PRESSED.get() {
             pressed(id);
         }
         Ok(())
     }));
+    let lost = FocusChangedEventHandler::create(Box::new(move |_, _| {
+        stage::set_focused(&lost, false);
+        guard(&lost, true);
+        Ok(())
+    }));
     let mut token = 0;
-    if let Err(e) = unsafe { tab.controller.add_GotFocus(&handler, &mut token) } {
+    let listening = unsafe {
+        tab.controller
+            .add_GotFocus(&got, &mut token)
+            .and_then(|()| tab.controller.add_LostFocus(&lost, &mut token))
+    };
+    if let Err(e) = listening {
         tracing::warn!("탭을 누른 것을 알 수 없다: {e}");
     }
 }
@@ -135,11 +160,12 @@ pub fn set_overlays(main: View, hits: Vec<[f64; 4]>, holes: Vec<[f64; 4]>, glass
 
 /// 구멍을 통째로 덮는 면은 앱 화면을 남기지 않고 그 구멍의 입력만 막는다. `(막을 구멍, 나머지 면)`.
 fn split(holes: &[[f64; 4]], hits: Vec<[f64; 4]>) -> (Vec<[f64; 4]>, Vec<[f64; 4]>) {
+    // 창 전체를 덮는 면은 정수로 잘린 창 크기로 온다.
     let covers = |hit: &[f64; 4], hole: &[f64; 4]| {
         hit[0] <= hole[0]
             && hit[1] <= hole[1]
-            && hit[0] + hit[2] >= hole[0] + hole[2]
-            && hit[1] + hit[3] >= hole[1] + hole[3]
+            && hit[0] + hit[2] + 1.0 > hole[0] + hole[2]
+            && hit[1] + hit[3] + 1.0 > hole[1] + hole[3]
     };
     let shut = holes
         .iter()
@@ -344,9 +370,10 @@ mod tests {
     // 잡는 결함: 메뉴가 떠 있는 동안 앱 화면이 구멍을 덮어 웹 페이지가 사라진다. 구멍에 걸친 패널까지 입력만 막아 패널이 안 보인다.
     #[test]
     fn a_face_over_the_whole_hole_only_shuts_its_input() {
-        let hole = [100.0, 50.0, 400.0, 300.0];
+        // 창의 크기는 500.5 x 350.7이고, 화면은 정수로 잘라 알린다.
+        let hole = [100.0, 50.0, 400.5, 300.7];
         let panel = [60.0, 100.0, 120.0, 80.0];
-        let (shut, rest) = split(&[hole], vec![[0.0, 0.0, 1000.0, 700.0], panel]);
+        let (shut, rest) = split(&[hole], vec![[0.0, 0.0, 500.0, 350.0], panel]);
         assert_eq!(shut, [hole]);
         assert_eq!(rest, [panel]);
     }

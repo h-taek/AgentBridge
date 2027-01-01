@@ -233,6 +233,7 @@ fn open<R: Runtime>(
         &ticket.label,
         WebviewUrl::External("about:blank".parse().unwrap()),
     )
+    .additional_browser_args(native::ENGINE_ARGS)
     .window_features(features)
     .title("Ergane")
     .position(at.x, at.y)

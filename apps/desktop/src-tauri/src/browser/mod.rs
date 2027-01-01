@@ -366,6 +366,7 @@ fn attach<R: Runtime>(
     }
     // 다른 앱을 쓰는 동안 에이전트가 탭을 열어도 우리 앱을 앞으로 꺼내지 않는다(wry는 기본으로 앱을 활성화한다).
     let builder = builder
+        .additional_browser_args(crate::platform::window::ENGINE_ARGS)
         .focused(false)
         // 파일 끌기는 Tauri가 가로채지 않고 페이지가 받는다(앱 화면이 넘겨 준다, layer.rs).
         .disable_drag_drop_handler()

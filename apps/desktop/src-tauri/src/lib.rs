@@ -231,6 +231,7 @@ fn create_main_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     };
     let opener = app.clone();
     WebviewWindowBuilder::from_config(app, config)?
+        .additional_browser_args(platform::window::ENGINE_ARGS)
         .initialization_script(media::key_script(app))
         .on_navigation(move |url| is_app_url(url, dev_url.as_ref()))
         .on_new_window(move |url, features| windows::on_new_window(&opener, &url, features))

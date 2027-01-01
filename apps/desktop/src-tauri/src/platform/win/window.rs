@@ -2,12 +2,16 @@
 
 use std::ffi::c_void;
 use std::path::Path;
+use std::sync::Arc;
 
 use tauri::webview::NewWindowFeatures;
 use tauri::{AppHandle, Manager, Runtime, Webview, WebviewWindowBuilder, Window};
 use tokio::sync::oneshot;
-use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
-use webview2_com::NavigationStartingEventHandler;
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC, COREWEBVIEW2_PROCESS_FAILED_KIND,
+    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, ICoreWebView2ProcessFailedEventArgs,
+};
+use webview2_com::{NavigationStartingEventHandler, ProcessFailedEventHandler};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Graphics::Gdi::{
@@ -22,7 +26,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow,
 };
 
-use super::{View, taken};
+use super::{View, taken, view};
+
+/// WebView2를 띄울 때의 인자. 한 앱의 웹뷰는 모두 같아야 한다. 앞의 것은 wry의 기본값이다. 뒤의 것은 열지 못한 페이지를 웹 엔진이
+/// 스스로 다시 여는 것을 끈다 — 다시 열지는 사용자가 정한다.
+pub const ENGINE_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-auto-reload";
 
 /// 배포한 앱의 화면 주소.
 #[cfg(test)]
@@ -110,11 +119,42 @@ pub fn set_menu<R: Runtime>(_app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
+/// 웹뷰의 페이지를 그리는 프로세스가 죽으면 `gone`을 부른다.
 pub fn on_web_process_gone<R: Runtime>(
     builder: tauri::Builder<R>,
-    _gone: impl Fn(&Webview<R>) + Send + Sync + 'static,
+    gone: impl Fn(&Webview<R>) + Send + Sync + 'static,
 ) -> tauri::Builder<R> {
-    builder
+    let gone = Arc::new(gone);
+    let listen = move |webview: Webview<R>| {
+        let (gone, dead) = (gone.clone(), webview.clone());
+        let failed = move |args: Option<ICoreWebView2ProcessFailedEventArgs>| {
+            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+            if let Some(args) = args {
+                // SAFETY: 이 알림이 넘긴 살아 있는 값이다.
+                unsafe { args.ProcessFailedKind(&mut kind)? };
+            }
+            if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                gone(&dead);
+            }
+            Ok(())
+        };
+        let listening = webview.with_webview(move |platform| {
+            let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| failed(args)));
+            // SAFETY: 살아 있는 웹뷰다. 알림은 웹뷰와 함께 사라진다.
+            let added = unsafe { view(&platform).core.add_ProcessFailed(&handler, &mut 0) };
+            if let Err(e) = added {
+                tracing::warn!("웹 프로세스가 죽는 것을 알 수 없다: {e}");
+            }
+        });
+        if let Err(e) = listening {
+            tracing::warn!("웹 프로세스가 죽는 것을 알 수 없다: {e}");
+        }
+    };
+    builder.plugin(
+        tauri::plugin::Builder::<R>::new("ergane-web-process")
+            .on_webview_ready(listen)
+            .build(),
+    )
 }
 
 /// 지금 Shift가 눌려 있는가.
