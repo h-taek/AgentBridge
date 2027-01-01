@@ -30,7 +30,7 @@ impl HomeEnv {
                 .map(PathBuf::from)
         };
         Ok(HomeEnv {
-            home,
+            home: ergane_platform::path::normal(&home),
             codex_home: nonempty("CODEX_HOME"),
             claude_config_dir: nonempty("CLAUDE_CONFIG_DIR"),
         })
@@ -148,7 +148,7 @@ impl Paths {
         let root = workspaces.parent()?;
         // 양쪽을 실경로로 맞춘다(macOS `/tmp` → `/private/tmp`). 없는 경로면 글자 그대로 비교한다.
         let norm = |p: &Path| {
-            std::fs::canonicalize(p).unwrap_or_else(|_| p.components().collect::<PathBuf>())
+            ergane_platform::path::real(p).unwrap_or_else(|_| p.components().collect::<PathBuf>())
         };
         let root = norm(root);
         let dev = if root == norm(&home.installed_root()) {

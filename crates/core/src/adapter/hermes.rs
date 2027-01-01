@@ -246,7 +246,8 @@ async fn conversation(
         match gateway.info(&id).await {
             Ok(chat) => {
                 // 프로젝트 폴더를 옮겼으면 대화도 새 폴더로 옮긴다.
-                let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+                let real =
+                    |p: &Path| ergane_platform::path::real(p).unwrap_or_else(|_| p.to_path_buf());
                 if let Some(cwd) = chat["info"]["cwd"].as_str()
                     && real(Path::new(cwd)) != real(&req.cwd)
                 {

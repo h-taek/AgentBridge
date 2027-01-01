@@ -86,7 +86,11 @@ pub fn resolve_serve_path(root: &Path, url_path: &str) -> Option<PathBuf> {
         if seg == "." || seg.is_empty() {
             continue;
         }
-        if seg.starts_with('.') || seg == "node_modules" {
+        // Windows에서는 이름 안의 `\`나 `:`가 다른 자리를 가리킨다.
+        if seg.starts_with('.')
+            || seg == "node_modules"
+            || ergane_platform::path::name_error(seg).is_some()
+        {
             return None;
         }
     }

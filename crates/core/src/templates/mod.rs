@@ -104,7 +104,11 @@ pub fn render_skill_files(
         let body = pick_lines(raw, coordinator).replace("<SKILL_VERSION>", SKILL_VERSION);
         if dir_name == CLEANUP_SKILL_DIR_NAME {
             let global_dir = global_dir_from_cli_path(cli_path);
-            body.replacen("<globalDir>", &global_dir.to_string_lossy(), 1)
+            body.replacen(
+                "<globalDir>",
+                &ergane_platform::path::stored(&global_dir),
+                1,
+            )
         } else {
             body
         }
@@ -282,10 +286,13 @@ asks for it or `browser` refuses to run here.
 fn render_index_bullet(global_path: Option<&Path>, project_path: Option<&Path>) -> Option<String> {
     let mut files = Vec::with_capacity(2);
     if let Some(g) = global_path {
-        files.push(format!("  - Global: {}", g.to_string_lossy()));
+        files.push(format!("  - Global: {}", ergane_platform::path::stored(g)));
     }
     if let Some(p) = project_path {
-        files.push(format!("  - This project: {}", p.to_string_lossy()));
+        files.push(format!(
+            "  - This project: {}",
+            ergane_platform::path::stored(p)
+        ));
     }
     if files.is_empty() {
         return None;
@@ -387,7 +394,7 @@ pub fn prepare_instruction_args(
             atomic_write(&file, instructions_text.as_bytes())?;
             Ok(vec![
                 "--append-system-prompt-file".into(),
-                file.to_string_lossy().into_owned(),
+                ergane_platform::path::stored(&file),
             ])
         }
         Harness::Codex => {
@@ -401,7 +408,10 @@ pub fn prepare_instruction_args(
             let file = paths.agy_gemini_md(workspace_id, session_id);
             atomic_write(&file, instructions_text.as_bytes())?;
             let dir = paths.agy_instructions_dir(workspace_id, session_id);
-            Ok(vec!["--add-dir".into(), dir.to_string_lossy().into_owned()])
+            Ok(vec![
+                "--add-dir".into(),
+                ergane_platform::path::stored(&dir),
+            ])
         }
         Harness::Opencode | Harness::Hermes => {
             let file = paths.claude_instructions_md(workspace_id, session_id);

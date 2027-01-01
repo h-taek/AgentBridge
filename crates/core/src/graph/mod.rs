@@ -22,7 +22,7 @@ use jobs::Target;
 /// 워크스페이스 폴더의 색인. 폴더가 없거나 '폴더 없음' 워크스페이스면 `None`이다.
 pub(crate) fn workspace_target(core: &Core, ws: &str) -> Option<Target> {
     let root = crate::monitor::watch::workspace_folder(core, ws)?;
-    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
+    let real = |p: &Path| ergane_platform::path::real(p).unwrap_or_else(|_| p.to_owned());
     if real(&root) == real(&core.paths().scratchpad_dir()) {
         return None;
     }
@@ -32,6 +32,12 @@ pub(crate) fn workspace_target(core: &Core, ws: &str) -> Option<Target> {
         db: core.paths().code_graph_db(ws, None),
         from: None,
     })
+}
+
+/// `/`로 이은 상대 경로. 색인은 git이 주는 모양으로 적는다.
+fn slashed(relative: &Path) -> Option<String> {
+    let parts: Option<Vec<&str>> = relative.iter().map(|part| part.to_str()).collect();
+    Some(parts?.join("/"))
 }
 
 fn target_of(core: &Core, ws: &str) -> Result<Target, CoreError> {

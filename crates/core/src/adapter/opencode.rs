@@ -196,7 +196,8 @@ pub(super) async fn prepare(
             Err(e) if e.kind == ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(e),
             Ok(info) => {
-                let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+                let real =
+                    |p: &Path| ergane_platform::path::real(p).unwrap_or_else(|_| p.to_path_buf());
                 let known = info["location"]["directory"].as_str().map(PathBuf::from);
                 if let Some(dir) = known
                     && real(&dir) != real(&req.cwd)
@@ -235,7 +236,7 @@ pub(crate) async fn send_first_prompt(
     if !link.exists() {
         tracing::warn!("opencode 화면이 대화를 열었다는 표시가 없다({id}). 첫 지시는 보낸다");
         std::fs::create_dir_all(core.home().opencode_tabs_dir())?;
-        std::fs::write(&link, instructions.to_string_lossy().as_bytes())?;
+        std::fs::write(&link, ergane_platform::path::stored(instructions))?;
     }
     opencode_server::connected(core.home())
         .await
@@ -267,12 +268,10 @@ pub(crate) fn unlink<'a>(
 ) {
     let mine = core
         .paths()
-        .claude_instructions_md(workspace_id, session_id)
-        .to_string_lossy()
-        .into_owned();
+        .claude_instructions_md(workspace_id, session_id);
     for id in ids {
         let link = core.home().opencode_tabs_dir().join(id);
-        if std::fs::read_to_string(&link).is_ok_and(|text| text == mine) {
+        if std::fs::read_to_string(&link).is_ok_and(|text| Path::new(&text) == mine) {
             let _ = std::fs::remove_file(&link);
         }
     }

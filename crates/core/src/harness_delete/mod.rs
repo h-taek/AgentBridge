@@ -250,10 +250,10 @@ fn check_inside(root: &Path, p: &Path) -> Result<(), String> {
     if meta.file_type().is_symlink() {
         return Err(format!("심링크다: {}", p.display()));
     }
-    let root = std::fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let root = ergane_platform::path::real(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let parent = p
         .parent()
-        .and_then(|d| std::fs::canonicalize(d).ok())
+        .and_then(|d| ergane_platform::path::real(d).ok())
         .ok_or_else(|| format!("상위 폴더를 못 읽었다: {}", p.display()))?;
     if !parent.starts_with(&root) {
         return Err(format!("하니스 폴더 밖이다: {}", p.display()));

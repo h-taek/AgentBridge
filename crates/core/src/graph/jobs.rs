@@ -452,7 +452,7 @@ fn watcher(
 ) -> notify::Result<notify::RecommendedWatcher> {
     use notify::Watcher;
     // 감시가 주는 경로는 링크를 푼 것이다.
-    let real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_owned());
+    let real = ergane_platform::path::real(root).unwrap_or_else(|_| root.to_owned());
     let base = real.clone();
     let mut w = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
         let Ok(ev) = ev else { return };
@@ -466,11 +466,11 @@ fn watcher(
 
 /// 이 파일이 바뀌면 색인이 달라질 수 있는가. 숨김 폴더(`.git` 등)는 색인하지 않는다.
 fn matters(root: &Path, path: &Path) -> bool {
-    let Some(p) = path.strip_prefix(root).ok().and_then(Path::to_str) else {
+    let Some(p) = path.strip_prefix(root).ok().and_then(super::slashed) else {
         return false;
     };
     let hidden = p.split('/').any(|part| part.starts_with('.'));
-    p.ends_with(".gitignore") || !hidden && (source_of(p).is_some() || is_manifest(p))
+    p.ends_with(".gitignore") || !hidden && (source_of(&p).is_some() || is_manifest(&p))
 }
 
 /// 변경이 멈출 때마다 갱신을 부탁한다. 감시가 사라지면 끝난다.

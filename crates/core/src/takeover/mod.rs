@@ -174,16 +174,16 @@ fn same_mark(a: &Option<FolderMark>, b: &FolderMark) -> bool {
 /// 옛 경로는 이미 옮겨져 마지막 조각이 없으므로, 남아 있는 상위 폴더까지 실경로를 풀어 옮기기 전
 /// `canonical_workspace_path`(예: macOS `/var` → `/private/var`)와 맞춘다.
 fn canonicalize_moved_path(p: &Path) -> PathBuf {
-    use unicode_normalization::UnicodeNormalization;
+    use ergane_platform::path::stored;
     let mut tail: Vec<std::ffi::OsString> = vec![];
     let mut cur = ergane_platform::path::normal(p);
     loop {
-        if let Ok(real) = std::fs::canonicalize(&cur) {
+        if let Ok(real) = ergane_platform::path::real(&cur) {
             let mut out = real;
             for t in tail.iter().rev() {
                 out.push(t);
             }
-            return PathBuf::from(out.to_string_lossy().nfc().collect::<String>());
+            return stored(&out).into();
         }
         match (
             cur.parent().map(Path::to_path_buf),
@@ -194,12 +194,7 @@ fn canonicalize_moved_path(p: &Path) -> PathBuf {
                 cur = parent;
             }
             _ => {
-                return PathBuf::from(
-                    ergane_platform::path::normal(p)
-                        .to_string_lossy()
-                        .nfc()
-                        .collect::<String>(),
-                );
+                return stored(&ergane_platform::path::normal(p)).into();
             }
         }
     }
@@ -430,7 +425,7 @@ pub async fn take_over_renamed_workspace(
     folder: &Path,
     deps: &dyn TakeoverDeps,
 ) -> TakeoverResult {
-    let folder_str = folder.to_string_lossy().into_owned();
+    let folder_str = ergane_platform::path::stored(folder);
     let new_id = workspace_id(folder);
     let Some(mark) = deps.read_folder_mark(folder) else {
         return TakeoverResult::None;

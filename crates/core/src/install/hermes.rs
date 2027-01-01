@@ -64,7 +64,10 @@ pub(super) fn write_plugin(home: &HomeEnv, hermes: &Path) -> Result<bool, CoreEr
                 "Ergane가 만들지 않은 플러그인이 있다: {}",
                 path.display()
             ))
-            .with_text("hook.plugin-exists", [("path", path.display().to_string())]));
+            .with_text(
+                "hook.plugin-exists",
+                [("path", ergane_platform::path::stored(path))],
+            ));
         }
     }
     let mut changed = false;

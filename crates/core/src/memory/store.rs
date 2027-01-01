@@ -87,7 +87,7 @@ impl MemoryRecord {
             description: self.fields.description.clone(),
             memory_type: self.fields.memory_type,
             pinned: self.fields.pinned,
-            path: self.path.to_string_lossy().into_owned(),
+            path: ergane_platform::path::stored(&self.path),
         }
     }
 }

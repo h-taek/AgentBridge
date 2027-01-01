@@ -36,7 +36,7 @@ pub fn register(r: &mut Registry) {
             changed(&ctx.core);
         }
         Ok(PathResult {
-            path: path.to_string_lossy().into_owned(),
+            path: ergane_platform::path::stored(&path),
         })
     });
 
@@ -45,7 +45,7 @@ pub fn register(r: &mut Registry) {
         let path = import_attachment(&dir, Path::new(&p.path)).await?;
         changed(&ctx.core);
         Ok(PathResult {
-            path: path.to_string_lossy().into_owned(),
+            path: ergane_platform::path::stored(&path),
         })
     });
 
@@ -142,11 +142,12 @@ pub fn sanitize_attachment_name(raw: &str) -> String {
     let cut = utf16_prefix(trimmed, 80);
     let base = cut.trim_matches(is_js_space);
     let safe = if base.is_empty() { "file" } else { base };
-    if ext.is_empty() {
+    let whole = if ext.is_empty() {
         safe.to_owned()
     } else {
         format!("{safe}.{ext}")
-    }
+    };
+    ergane_platform::path::clean_name(&whole)
 }
 
 /// `dir`에서 처음 비는 첨부 이름의 자리: 정제한 이름, 있으면 확장자 앞에 `-1`, `-2` …. 첨부 폴더 잠금 안에서 부른다.
@@ -225,8 +226,10 @@ async fn import_attachment(dir: &Path, source: &Path) -> Result<PathBuf, CoreErr
     tokio::task::spawn_blocking(move || -> Result<PathBuf, CoreError> {
         if !std::fs::metadata(&src)?.is_file() {
             return Err(
-                CoreError::invalid(format!("파일이 아니다: {}", src.display()))
-                    .with_text("attachment.not-file", [("path", src.display().to_string())]),
+                CoreError::invalid(format!("파일이 아니다: {}", src.display())).with_text(
+                    "attachment.not-file",
+                    [("path", ergane_platform::path::stored(&src))],
+                ),
             );
         }
         std::fs::create_dir_all(&dir)?;
@@ -343,7 +346,7 @@ async fn list_attachments(core: &Core) -> Result<AttachmentListResult, CoreError
                     rows.push((
                         mtime,
                         AttachmentFile {
-                            path: path.to_string_lossy().into_owned(),
+                            path: ergane_platform::path::stored(&path),
                             size: md.len(),
                             added_at: iso_from(mtime),
                             session_id: m.session_id.clone(),
@@ -388,8 +391,10 @@ async fn delete_attachment(core: &Core, path: &Path) -> Result<(), CoreError> {
         Ok(_) => return Err(refuse()),
         Err(_) => {
             return Err(
-                CoreError::not_found(format!("첨부가 없다: {}", path.display()))
-                    .with_text("attachment.missing", [("path", path.display().to_string())]),
+                CoreError::not_found(format!("첨부가 없다: {}", path.display())).with_text(
+                    "attachment.missing",
+                    [("path", ergane_platform::path::stored(path))],
+                ),
             );
         }
     }

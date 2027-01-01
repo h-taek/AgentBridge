@@ -483,7 +483,7 @@ impl PtyProcess {
             return Err(
                 CoreError::failed(format!("작업 폴더가 없다: {}", plan.cwd.display())).with_text(
                     "session.no-folder",
-                    [("path", plan.cwd.display().to_string())],
+                    [("path", ergane_platform::path::stored(&plan.cwd))],
                 ),
             );
         }

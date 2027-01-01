@@ -149,13 +149,16 @@ fn read_or_backup_json_object(
         ))
         .with_text(
             "hook.backup-exists",
-            [("path", backup_path.display().to_string())],
+            [("path", ergane_platform::path::stored(&backup_path))],
         )),
         Err(e) => Err(CoreError::failed(format!(
             "깨진 설정 {}을 백업하지 못해 설치를 멈춘다: {e}",
             path.display()
         ))
-        .with_text("hook.backup-failed", [("path", path.display().to_string())])),
+        .with_text(
+            "hook.backup-failed",
+            [("path", ergane_platform::path::stored(path))],
+        )),
     }
 }
 
@@ -917,7 +920,7 @@ pub fn is_codex_hooks_trusted(home: &HomeEnv) -> bool {
     };
     let trusted_keys = trusted_hooks_state_keys(&toml);
     let mut candidate_paths = vec![hooks_file.to_string_lossy().into_owned()];
-    if let Ok(canon) = std::fs::canonicalize(&hooks_file) {
+    if let Ok(canon) = ergane_platform::path::real(&hooks_file) {
         let s = canon.to_string_lossy().into_owned();
         if !candidate_paths.contains(&s) {
             candidate_paths.push(s);
@@ -1065,7 +1068,7 @@ pub fn inspect_hooks(home: &HomeEnv) -> Vec<InstallItem> {
         .into_iter()
         .map(|harness| InstallItem {
             harness,
-            path: hook_file_path(home, harness).to_string_lossy().into_owned(),
+            path: ergane_platform::path::stored(&hook_file_path(home, harness)),
             installed: is_hook_installed(home, harness),
             version: None,
         })
@@ -1097,15 +1100,13 @@ pub fn inspect_allow_rules(home: &HomeEnv) -> Vec<InstallItem> {
     vec![
         InstallItem {
             harness: Harness::Claude,
-            path: hook_file_path(home, Harness::Claude)
-                .to_string_lossy()
-                .into_owned(),
+            path: ergane_platform::path::stored(&hook_file_path(home, Harness::Claude)),
             installed: is_claude_allow_rule_installed(home),
             version: None,
         },
         InstallItem {
             harness: Harness::Codex,
-            path: codex_rules_path(home).to_string_lossy().into_owned(),
+            path: ergane_platform::path::stored(&codex_rules_path(home)),
             installed: is_codex_allow_rule_installed(home),
             version: None,
         },

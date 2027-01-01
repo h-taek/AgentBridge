@@ -52,7 +52,7 @@ async fn info(
     );
     HarnessInstallInfo {
         harness,
-        path: path.map(|p| p.to_string_lossy().into_owned()),
+        path: path.map(|p| ergane_platform::path::stored(&p)),
         version,
         logged_in,
     }

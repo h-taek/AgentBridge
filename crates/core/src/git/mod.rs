@@ -185,7 +185,7 @@ pub async fn owns_worktree(repo: &Path, tree: &Path, name: &str) -> Result<bool,
             )));
         }
     }
-    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let canon = |p: &Path| ergane_platform::path::real(p).unwrap_or_else(|_| p.to_path_buf());
     let want = canon(tree);
     let branch = format!("refs/heads/{AGENT_BRANCH_PREFIX}{name}");
     let out = run(

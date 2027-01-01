@@ -155,7 +155,7 @@ async fn open(
     if !root_in.is_absolute() {
         return Err(CoreError::invalid("root는 절대 경로여야 한다"));
     }
-    let real_root = std::fs::canonicalize(&root_in)
+    let real_root = ergane_platform::path::real(&root_in)
         .map_err(|_| CoreError::invalid("root 폴더가 없다").with_text("fs.no-folder", []))?;
     let file_in = PathBuf::from(&p.file);
     let file_abs = if file_in.is_absolute() {
@@ -163,7 +163,7 @@ async fn open(
     } else {
         real_root.join(file_in)
     };
-    let real_file = std::fs::canonicalize(&file_abs)
+    let real_file = ergane_platform::path::real(&file_abs)
         .map_err(|_| CoreError::not_found("파일이 없다").with_text("viewer.not-found", []))?;
     let rel = real_file
         .strip_prefix(&real_root)
@@ -260,6 +260,6 @@ fn resolve(t: Table, p: ViewerResolveParams) -> Result<ViewerResolveResult, Core
         .ok_or_else(|| CoreError::not_found("뷰어가 없다"))?;
     let page = v.server.resolve_page(&v.root, &p.url, &v.watch)?;
     Ok(ViewerResolveResult {
-        file: page.to_string_lossy().into_owned(),
+        file: ergane_platform::path::stored(&page),
     })
 }

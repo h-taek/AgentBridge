@@ -235,7 +235,7 @@ fn inspect_status_with(
         None
     };
     InstallStatusResult {
-        cli_path: installed_exe.to_string_lossy().into_owned(),
+        cli_path: ergane_platform::path::stored(&installed_exe),
         cli_version,
         hooks: inspect_hooks(home),
         skills: inspect_skills(home),

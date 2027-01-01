@@ -32,6 +32,11 @@ pub fn name(v: &str) -> Result<String, CoreError> {
             "--name은 소문자·한글·숫자를 하이픈으로 이은 것이다 (예: release-flow)",
         ));
     }
+    if ergane_platform::path::name_error(v).is_some() {
+        return Err(refuse(format!(
+            "{v}은(는) Windows가 파일 이름으로 받지 않는다"
+        )));
+    }
     Ok(v.to_owned())
 }
 

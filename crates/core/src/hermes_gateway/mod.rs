@@ -133,7 +133,7 @@ async fn find(home: &Path) -> Result<Found, CoreError> {
         let Ok(about) = control(&socket, "identify", json!({})).await else {
             continue;
         };
-        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let real = |p: &Path| ergane_platform::path::real(p).unwrap_or_else(|_| p.to_path_buf());
         let served = about["served_profiles"]
             .as_array()
             .into_iter()
@@ -275,7 +275,7 @@ impl Gateway {
         let mut params = json!({
             "request_id": chat.request_id,
             "source": chat.source,
-            "cwd": chat.cwd,
+            "cwd": ergane_platform::path::native(chat.cwd),
             "client_env": chat.env,
         });
         if let Some(title) = chat.title {
@@ -376,7 +376,12 @@ impl Gateway {
     }
 
     pub async fn move_to(&mut self, id: &str, cwd: &Path) -> Result<(), CoreError> {
-        self.mutate(id, "workspace", json!({ "cwd": cwd })).await
+        self.mutate(
+            id,
+            "workspace",
+            json!({ "cwd": ergane_platform::path::native(cwd) }),
+        )
+        .await
     }
 
     pub async fn delete(&mut self, id: &str) -> Result<(), CoreError> {

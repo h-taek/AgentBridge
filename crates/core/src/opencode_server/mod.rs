@@ -250,7 +250,7 @@ impl Server {
         model: Option<&ModelRef>,
         title: Option<&str>,
     ) -> Result<(), CoreError> {
-        let mut body = json!({ "id": id, "location": { "directory": directory } });
+        let mut body = json!({ "id": id, "location": { "directory": ergane_platform::path::native(directory) } });
         if let Some(m) = model {
             body["model"] = json!({ "providerID": m.provider, "id": m.id });
             if let Some(variant) = &m.variant {
@@ -303,7 +303,7 @@ impl Server {
     }
 
     pub async fn move_to(&self, id: &str, directory: &Path) -> Result<(), CoreError> {
-        let body = json!({ "directory": directory });
+        let body = json!({ "directory": ergane_platform::path::native(directory) });
         self.send(Method::POST, &Self::session(id, "/move"), &[], Some(&body))
             .await
             .map(drop)

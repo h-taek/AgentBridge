@@ -33,7 +33,9 @@ pub async fn home(exe: &Path, env: &ShellEnv, profile: Option<&str>) -> Result<P
     let out = proc::capture(&mut command, COMMAND_LIMIT).await?;
     let file = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
     match file.parent() {
-        Some(home) if out.status.success() && file.is_absolute() => Ok(home.to_path_buf()),
+        Some(home) if out.status.success() && file.is_absolute() => {
+            Ok(ergane_platform::path::normal(home))
+        }
         _ => Err(CoreError::failed(format!(
             "Hermes 설정 폴더를 찾지 못했다: {}",
             String::from_utf8_lossy(&out.stderr).trim()
@@ -93,7 +95,12 @@ pub async fn ensure(
 }
 
 pub(crate) fn home_env(home: &Path) -> (&'static str, String) {
-    ("HERMES_HOME", home.to_string_lossy().into_owned())
+    (
+        "HERMES_HOME",
+        ergane_platform::path::native(home)
+            .to_string_lossy()
+            .into_owned(),
+    )
 }
 
 /// 이 홈의 프로필을 고르는 인자. 정해 주지 않으면 `HERMES_HOME`이 있어도 사용자가 마지막에 고른 프로필로 돈다. 이름 붙인

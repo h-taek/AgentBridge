@@ -182,9 +182,9 @@ pub async fn plan(
     env.insert("ERGANE_WS_SESSION".into(), req.session_id.clone());
     env.insert(
         "ERGANE_WS_DIR".into(),
-        ws_dir.to_string_lossy().into_owned(),
+        ergane_platform::path::stored(&ws_dir),
     );
-    env.insert("ERGANE_CLI".into(), cli.to_string_lossy().into_owned());
+    env.insert("ERGANE_CLI".into(), ergane_platform::path::stored(&cli));
 
     let mut user = crate::launch_args::filter_for_session(core, harness, &req.launch_args);
     let prior = req.model_session_id.clone();
@@ -404,7 +404,7 @@ pub fn build_args(home: &HomeEnv, harness: Harness, i: &ArgsInput<'_>) -> BuiltA
                 None => ["--resume".into(), claude_id.into()],
                 Some(id) => ["--session-id".into(), id],
             });
-            a.extend(["--add-dir".into(), i.ws_dir.to_string_lossy().into_owned()]);
+            a.extend(["--add-dir".into(), ergane_platform::path::stored(i.ws_dir)]);
             a.extend(i.instructions.iter().cloned());
             a.extend(model);
             if fresh && let Some(t) = req.title.as_deref().filter(|t| !t.is_empty()) {
@@ -459,7 +459,7 @@ pub fn build_args(home: &HomeEnv, harness: Harness, i: &ArgsInput<'_>) -> BuiltA
                     .cloned(),
             );
             if !req.cwd.as_os_str().is_empty() {
-                a.extend(["--add-dir".into(), req.cwd.to_string_lossy().into_owned()]);
+                a.extend(["--add-dir".into(), ergane_platform::path::stored(&req.cwd)]);
             }
             a.extend(i.instructions.iter().cloned());
             a.extend(model);
@@ -588,7 +588,7 @@ pub fn parse_writable_roots(toml: &str) -> Vec<String> {
 
 /// `-c sandbox_workspace_write.writable_roots=[...]` 한 쌍. `-c`는 배열을 덮어쓰므로 기존 값에 저장소 루트를 합친다.
 pub fn writable_roots_args(storage_root: &Path, existing: &[String]) -> Vec<String> {
-    let root = storage_root.to_string_lossy().into_owned();
+    let root = ergane_platform::path::stored(storage_root);
     let mut roots = existing.to_vec();
     if !roots.contains(&root) {
         roots.push(root);

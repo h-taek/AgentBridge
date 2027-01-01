@@ -372,7 +372,7 @@ fn scan(root: &Path) -> (Vec<Found>, Vec<(String, String)>) {
         .require_git(false)
         .build()
         .flatten()
-        .filter_map(|e| Some(e.path().strip_prefix(root).ok()?.to_str()?.to_owned()));
+        .filter_map(|e| super::slashed(e.path().strip_prefix(root).ok()?));
     let paths: BTreeSet<String> = walked.chain(tracked(root)).collect();
     for path in &paths {
         let full = root.join(path);

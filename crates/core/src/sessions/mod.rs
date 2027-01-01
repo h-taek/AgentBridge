@@ -400,7 +400,7 @@ async fn keep_hermes_chat(
     if s.hermes_home.as_ref() != Some(home) || s.model_session_id.as_ref() != Some(id) {
         let patch = SessionPatch {
             model_session_id: Some(Some(id.clone())),
-            hermes_home: Some(home.to_string_lossy().into_owned()),
+            hermes_home: Some(ergane_platform::path::stored(home)),
             ..Default::default()
         };
         workspace_store::update_session(core, &s.ws, &s.sid, patch).await?;
@@ -961,7 +961,7 @@ async fn list_items(core: &Core, hub: &Hub, ws: &str) -> Result<Vec<SessionListI
                 meta: m,
                 running,
                 activity,
-                cwd: cwd.to_string_lossy().into_owned(),
+                cwd: ergane_platform::path::stored(&cwd),
                 viewers,
             }
         })

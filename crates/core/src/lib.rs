@@ -293,8 +293,8 @@ pub async fn start_with(
 fn check_installed(home: &HomeEnv, exe: &Path) -> Result<(), String> {
     let installed = home.installed_exe();
     let same = match (
-        std::fs::canonicalize(exe),
-        std::fs::canonicalize(&installed),
+        ergane_platform::path::real(exe),
+        ergane_platform::path::real(&installed),
     ) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,

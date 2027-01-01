@@ -75,7 +75,8 @@ fn base_name(canonical: &str) -> &str {
 }
 
 fn safe_name(canonical: &str) -> String {
-    let raw = base_name(canonical);
+    // 드라이브 뿌리는 이름이 `C:`다.
+    let raw = path::clean_name(base_name(canonical));
     let replaced: String = raw
         .chars()
         .map(|c| {
