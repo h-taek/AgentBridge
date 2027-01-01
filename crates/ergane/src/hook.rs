@@ -109,6 +109,7 @@ fn ask_core(agent: Harness, event: &str, ws_dir: PathBuf) -> Option<Value> {
         env: HookEnv {
             codex_thread_id: env_nonempty("CODEX_THREAD_ID"),
             antigravity_conversation_id: env_nonempty("ANTIGRAVITY_CONVERSATION_ID"),
+            claude_code_entrypoint: env_nonempty("CLAUDE_CODE_ENTRYPOINT"),
         },
     };
     let params = serde_json::to_value(params).ok()?;

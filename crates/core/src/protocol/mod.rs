@@ -1382,7 +1382,7 @@ impl CliRunResult {
     }
 }
 
-/// 훅 헬퍼가 함께 보내는 세션 id 폴백용 환경 변수.
+/// 훅 헬퍼가 함께 보내는 환경 변수.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
 pub struct HookEnv {
     #[serde(
@@ -1399,6 +1399,14 @@ pub struct HookEnv {
     )]
     #[ts(optional)]
     pub antigravity_conversation_id: Option<String>,
+    /// claude의 진입 방식. 화면은 `cli`, `claude -p`는 `sdk-cli`다.
+    #[serde(
+        rename = "CLAUDE_CODE_ENTRYPOINT",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    pub claude_code_entrypoint: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

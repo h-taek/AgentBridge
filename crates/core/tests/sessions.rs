@@ -1173,6 +1173,101 @@ async fn a_turn_without_a_stop_is_read_from_the_start_mark() {
     assert_eq!(users(&turns), ["q0", "q1", "q2", "q3"]);
 }
 
+// 잡는 결함: 세션 안에서 띄운 하니스(`claude -p`, `codex exec`, 다른 하니스, 내장 서브에이전트)가 물려받은 환경으로 부른 훅이
+//   바깥 세션의 대화 id나 턴 표시를 바꾼다. 반대로 화면의 신호(entrypoint `cli`, rollout source `cli`)를 버린다.
+// 기대값 출처: spec/03 10.3절, 실측(claude 2.1.358의 `CLAUDE_CODE_ENTRYPOINT`, codex 0.180.0의 `session_meta.source`, agy
+//   1.6.7의 `rootConversationId`).
+// 경우: claude 세션에 `-p`·다른 하니스·서브에이전트의 턴 시작, codex 세션에 id를 확정하기 전과 뒤의 `exec`, 확정한 뒤의
+//   `--ephemeral`(경로 null)과 지금 대화의 경로 없는 종료 신호, agy 서브에이전트.
+#[tokio::test(flavor = "multi_thread")]
+async fn signals_of_a_harness_started_inside_a_session_are_dropped() {
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let msid = |sid: &str| rig.session_json(&ws, sid)["modelSessionId"].clone();
+    let start_mark = |sid: &str| std::fs::read(rig.core.paths().turn_start_json(&ws, sid)).ok();
+    let from_env = async |sid: &str, entrypoint: &str, id: &str| {
+        let mut c = common::Client::connect(&rig.sock()).await;
+        c.hello_hook(&rig.core.paths().workspace_dir(&ws), sid)
+            .await
+            .unwrap();
+        let stdin = json!({ "session_id": id }).to_string();
+        let env = json!({ "CLAUDE_CODE_ENTRYPOINT": entrypoint });
+        let params =
+            json!({ "agent": "claude", "event": "UserPromptSubmit", "stdin": stdin, "env": env });
+        c.request("hook.event", params).await.unwrap();
+    };
+    let inner = "3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a";
+
+    let (claude, _) = rig.create(&mut a, "claude", json!({})).await;
+    from_env(&claude, "cli", &claude).await;
+    let own = start_mark(&claude);
+    assert!(own.is_some(), "화면의 신호를 버렸다");
+    from_env(&claude, "sdk-cli", inner).await;
+    rig.hook(
+        &ws,
+        &claude,
+        "codex",
+        "UserPromptSubmit",
+        json!({ "session_id": inner }),
+    )
+    .await;
+    rig.hook(
+        &ws,
+        &claude,
+        "claude",
+        "UserPromptSubmit",
+        json!({ "session_id": inner, "agent_id": "a1" }),
+    )
+    .await;
+    assert_eq!((msid(&claude), start_mark(&claude)), (json!(claude), own));
+
+    let rollout = |name: &str, source: &str| {
+        let f = rig.home.path().join(name);
+        let meta = json!({ "type": "session_meta", "payload": { "source": source } });
+        std::fs::write(&f, format!("{meta}\n")).unwrap();
+        f
+    };
+    let (screen, exec) = (
+        rollout("screen.jsonl", "cli"),
+        rollout("exec.jsonl", "exec"),
+    );
+    let (codex, _) = rig.create(&mut a, "codex", json!({})).await;
+    let start = async |id: &str, f: &std::path::Path| {
+        let p = json!({ "session_id": id, "transcript_path": f });
+        rig.hook(&ws, &codex, "codex", "UserPromptSubmit", p).await;
+    };
+    start("exec-1", &exec).await;
+    assert_eq!(
+        (msid(&codex), start_mark(&codex)),
+        (Value::Null, None),
+        "id를 확정하기 전"
+    );
+    start("screen-1", &screen).await;
+    let own = start_mark(&codex);
+    start("exec-2", &exec).await;
+    // `--ephemeral`은 rollout을 남기지 않아 경로가 null이다.
+    let none = json!({ "session_id": "exec-3", "transcript_path": null });
+    rig.hook(&ws, &codex, "codex", "UserPromptSubmit", none)
+        .await;
+    assert_eq!((msid(&codex), start_mark(&codex)), (json!("screen-1"), own));
+    let none = json!({ "session_id": "screen-1", "transcript_path": null });
+    rig.hook(&ws, &codex, "codex", "Stop", none).await;
+    assert!(
+        rig.core.paths().hook_error_json(&ws, &codex).exists(),
+        "지금 대화의 신호는 버리지 않는다"
+    );
+
+    let (agy, _) = rig.create(&mut a, "agy", json!({})).await;
+    let invoke = async |id: &str| {
+        let p = json!({ "conversationId": id, "rootConversationId": "root" });
+        rig.hook(&ws, &agy, "agy", "PreInvocation", p).await;
+    };
+    invoke("root").await;
+    let own = start_mark(&agy);
+    invoke("child").await;
+    assert_eq!((msid(&agy), start_mark(&agy)), (json!("root"), own));
+}
+
 // 잡는 결함: 하니스에 이름을 넣지 못했을 때, 하니스 이름을 읽지 못한 것(권한 오류)을 '이름 없음'으로 보고 표시 이름을 지운 채
 // 하니스 이름으로 되돌렸다고 한다.
 // 기대값 출처: spec/02 2.5절 '반영에 실패하면 하니스 이름으로 되돌린다' — 되돌릴 하니스 이름을 확인했을 때만 되돌린다(최종

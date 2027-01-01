@@ -535,6 +535,7 @@ fn samples() -> Vec<Sample> {
                 env: HookEnv {
                     codex_thread_id: Some("t1".into()),
                     antigravity_conversation_id: None,
+                    claude_code_entrypoint: None,
                 },
             },
         )

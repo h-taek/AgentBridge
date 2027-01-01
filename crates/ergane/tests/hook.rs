@@ -12,7 +12,7 @@ use ergane_core::Core;
 use ergane_core::contracts::fake::FakeSessionDirectory;
 use ergane_core::protocol::{HookOutput, methods};
 
-/// 받은 stdin을 적어 두고 `{"decision":"seen"}`으로 답하는 core.
+/// 받은 stdin을 적어 두고 `{"decision":"seen"}`으로 답하는 core. 헬퍼가 `CLAUDE_CODE_ENTRYPOINT`를 실어 보내면 그 값으로 답한다.
 async fn recording_core(home: &std::path::Path) -> (Core, Arc<Mutex<Vec<String>>>) {
     let seen: Arc<Mutex<Vec<String>>> = Arc::default();
     let s2 = seen.clone();
@@ -23,7 +23,7 @@ async fn recording_core(home: &std::path::Path) -> (Core, Arc<Mutex<Vec<String>>
             async move {
                 s.lock().unwrap().push(p.stdin);
                 Ok(HookOutput {
-                    decision: Some("seen".into()),
+                    decision: Some(p.env.claude_code_entrypoint.unwrap_or("seen".into())),
                     ..Default::default()
                 })
             }
@@ -54,7 +54,8 @@ fn no_core_gives_empty_response() {
     );
 }
 
-// 잡는 결함: 사람이 터미널에서 헬퍼를 부르면 stdin을 기다리며 멈춘다.
+// 잡는 결함: 사람이 터미널에서 헬퍼를 부르면 stdin을 기다리며 멈춘다. 헬퍼가 `CLAUDE_CODE_ENTRYPOINT`를 싣지 않아 core가
+// `claude -p`의 신호를 가르지 못한다.
 #[tokio::test(flavor = "multi_thread")]
 async fn tty_stdin_is_empty() {
     let home = common::temp_home();
@@ -77,13 +78,14 @@ async fn tty_stdin_is_empty() {
     let mut m = std::fs::File::from(master);
     m.write_all(b"typed\n").unwrap();
     let mut cmd = hook_cmd(home.path());
+    cmd.env("CLAUDE_CODE_ENTRYPOINT", "sdk-cli");
     let out = tokio::task::spawn_blocking(move || cmd.stdin(Stdio::from(slave)).output().unwrap())
         .await
         .unwrap();
     drop(m);
     assert_eq!(
         String::from_utf8(out.stdout).unwrap().trim(),
-        r#"{"decision":"seen"}"#
+        r#"{"decision":"sdk-cli"}"#
     );
     assert_eq!(*seen.lock().unwrap(), vec![String::new()]);
 }

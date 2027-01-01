@@ -12,6 +12,8 @@
 //!   대화가 지금 것과 다르고 다른 Ergane 세션의 것도 아니면 새 대화(`/clear`·`/new`)라 덮어쓴다. 앞 id는 적지 않는다. 다섯
 //!   하니스가 같은 길을 쓴다.
 //! - 턴 기록은 신호가 온 세션에서, 신호가 가리키는 대화로 한다. 도는 턴(`turn-start.json`)과 다른 대화의 종료 신호는 버린다.
+//! - 세션 안에서 띄운 하니스는 `ERGANE_WS_*`를 물려받아 이 세션의 훅을 부른다. 세션의 하니스와 다른 하니스, `claude -p`
+//!   (`CLAUDE_CODE_ENTRYPOINT=sdk-cli`), `codex exec` 대화, 하니스 내장 서브에이전트의 신호는 아무것도 건드리지 않고 버린다.
 //! - 삭제와의 경계(`hold_for_delete`): 처리 중인 훅을 세션마다 센다. 삭제는 세션을 끝낸 뒤 지울 목록을 확정하기 전에 새 훅을
 //!   막고 처리 중인 훅이 다 끝나기를 기다린다. 그래서 이미 받은 훅의 하니스 대화 id가 목록에 들고, 그 뒤 온 훅은 삭제 중인
 //!   세션을 고치지 않는다. 훅 처리는 세션 줄을 잡지 않으므로 삭제가 세션 줄을 쥔 채 기다려도 막히지 않는다. 기다림에는
@@ -22,6 +24,7 @@
 //!   남긴다(spec/03 8.1·10.3절).
 
 use std::collections::HashMap;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -94,6 +97,31 @@ fn conversation_id(agent: Harness, payload: &Value, env: &HookEnv) -> Option<Str
     ok.then_some(id)
 }
 
+/// 하니스 내장 서브에이전트의 신호인가. claude·codex는 `agent_id`가 있고(codex의 `session_id`는 부모의 것이다), agy는
+/// `rootConversationId`(부모)가 자기 대화 id와 다르다(1.6.7 실측).
+fn from_sub_agent(agent: Harness, p: &Value, conversation: Option<&str>) -> bool {
+    text(p, "agent_id").is_some()
+        || agent == Harness::Agy
+            && text(p, "rootConversationId")
+                .zip(conversation)
+                .is_some_and(|(root, id)| root != id)
+}
+
+/// `codex exec`가 만든 대화인 것이 확인되는가. rollout 첫 줄(`session_meta`)의 `source`가 `codex exec`는 `exec`, 화면에서 연
+/// 대화는 `cli`다(0.180.0 실측). 화면의 `/resume`에는 다른 앱에서 연 대화(`vscode` 등)도 나와 `exec`만 가른다. 파일이 없거나 못
+/// 읽거나 칸이 없으면 확인하지 못한 것이다.
+fn from_codex_exec(p: &Value) -> bool {
+    let Some(path) = text(p, "transcript_path") else {
+        return false;
+    };
+    let mut line = String::new();
+    std::fs::File::open(path)
+        .and_then(|f| BufReader::new(f).read_line(&mut line))
+        .is_ok()
+        && serde_json::from_str::<Value>(&line)
+            .is_ok_and(|v| v["type"] == "session_meta" && v["payload"]["source"] == "exec")
+}
+
 /// 하니스가 준 오류 항목을 고치지 않고 담는다(spec/03 10.3절 '실패 종료'). 온 칸만 싣는다.
 fn pick(p: &Value, keys: &[&str]) -> Value {
     Value::Object(
@@ -156,7 +184,6 @@ pub fn turn_signal_json(agent: Harness, event: &str, p: &Value, at: u64) -> Valu
             "event": event,
             "sessionId": s("session_id"),
             "transcriptPath": s("transcript_path"),
-            "agentId": s("agent_id"),
             "error": s("error"),
         }),
     };
@@ -266,7 +293,6 @@ async fn end_failed_turn(
         "event": event,
         "sessionId": conversation.clone().unwrap_or_default(),
         "transcriptPath": transcript.clone().unwrap_or_default(),
-        "agentId": "",
         "error": error.unwrap_or_default(),
         "complete": false,
         "failed": true,
@@ -646,7 +672,19 @@ pub(crate) async fn process(
     let Ok(meta) = workspace_store::get_session(core.paths(), &ws, &sid) else {
         return out;
     };
-    if meta.kind == Some(SessionKind::Shell) {
+    let conversation = conversation_id(agent, &payload, &p.env);
+    // 안쪽 하니스의 신호(모듈 설명).
+    if meta.kind == Some(SessionKind::Shell)
+        || meta.model.is_some_and(|h| h != agent)
+        || from_sub_agent(agent, &payload, conversation.as_deref())
+        || agent == Harness::Claude && p.env.claude_code_entrypoint.as_deref() == Some("sdk-cli")
+        // 지금 대화는 견주지 않는다. 이어 열어 화면에 띄운 대화다. `codex exec --ephemeral`은 rollout이 없어 경로가
+        // null이다(0.180.0 실측). 화면의 대화는 `/new`로 만든 것도 경로가 있다.
+        || agent == Harness::Codex
+            && conversation != meta.model_session_id
+            && (from_codex_exec(&payload)
+                || meta.model_session_id.is_some() && text(&payload, "transcript_path").is_none())
+    {
         return out;
     }
     if event == PLUGIN_ERROR {
@@ -659,7 +697,6 @@ pub(crate) async fn process(
         .then(|| core.turn_events().current_generation(&sid))
         .flatten();
     let live = hub.get(&sid).filter(|l| l.ws == ws);
-    let conversation = conversation_id(agent, &payload, &p.env);
     let mut target = TurnTarget {
         workspace_id: ws.clone(),
         session_id: sid.clone(),
@@ -677,13 +714,11 @@ pub(crate) async fn process(
         pause.release.notified().await;
     }
 
-    // 하니스 내장 서브에이전트의 신호는 대화를 바꾸지 않는다(agy는 `agent_id`가 없다).
-    let own = conversation
-        .as_deref()
-        .filter(|_| text(&payload, "agent_id").is_none());
     let first = matches!(agent, Harness::Codex | Harness::Agy) && meta.model_session_id.is_none();
     let take = async || {
-        let Some(id) = own else { return };
+        let Some(id) = conversation.as_deref() else {
+            return;
+        };
         let live = live.as_ref();
         if let Err(e) = take_conversation(core, hub, &meta, &target, live, id, is_start).await {
             let why = format!("대화 id를 바꾸지 못했다 — {}", e.message);
@@ -695,12 +730,11 @@ pub(crate) async fn process(
     }
 
     let paths = core.paths();
-    // 턴 시작·종료 표시. 하니스 내장 서브에이전트의 종료는 부모 턴이 아니다.
-    let sub_stop = is_stop && agent != Harness::Agy && text(&payload, "agent_id").is_some();
+    // 턴 시작·종료 표시.
     let mark = if is_start {
         let body = turn_start_json(agent, event, conversation.as_deref(), &payload);
         Some((paths.turn_start_json(&ws, &sid), body))
-    } else if is_stop && !sub_stop {
+    } else if is_stop {
         let mut body = turn_signal_json(agent, event, &payload, now_ms());
         if let Some(id) = &conversation {
             body["sessionId"] = json!(id);
