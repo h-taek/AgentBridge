@@ -34,6 +34,11 @@ impl Group {
 
     pub fn hold(&self) {}
 
+    pub fn running(&self) -> bool {
+        // SAFETY: 신호 0은 보내지 않고 있는지만 본다.
+        self.0 > 0 && unsafe { libc::killpg(self.0, 0) } == 0
+    }
+
     pub fn terminate(&self) {
         self.signal(libc::SIGTERM);
     }

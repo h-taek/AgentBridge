@@ -63,6 +63,11 @@ impl Group {
         self.0.hold();
     }
 
+    /// 아직 도는 것이 있는가.
+    pub fn running(&self) -> bool {
+        self.0.running()
+    }
+
     /// 끝내 달라고 알린다(SIGTERM). Windows에는 알릴 방법이 없어 `kill`과 같다.
     pub fn terminate(&self) {
         self.0.terminate();

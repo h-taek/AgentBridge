@@ -57,6 +57,14 @@ impl Group {
         let _ = grow(&mut members);
     }
 
+    pub fn running(&self) -> bool {
+        let mut members = self.0.lock().expect("members");
+        let _ = grow(&mut members);
+        members
+            .iter()
+            .any(|m| m.process.as_ref().is_some_and(Process::running))
+    }
+
     pub fn terminate(&self) {
         self.kill();
     }
