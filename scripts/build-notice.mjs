@@ -135,10 +135,11 @@ function rustEntries(rootName, manifest, target) {
       stack.push(dep.pkg);
     }
   }
-  // 우리 크레이트(워크스페이스 멤버)는 고지 대상이 아니다. 경로 의존인 벤더 crates/vt100은 멤버가 아니라 들어간다.
+  // 우리 크레이트는 고지 대상이 아니다. 데스크톱 워크스페이스에서는 crates/platform · shared가 멤버가 아니라 이름으로 가린다.
+  // 경로 의존인 벤더 crates/vt100은 들어간다.
   return [...seen]
-    .filter((id) => !members.has(id))
     .map((id) => packages.get(id))
+    .filter((p) => !members.has(p.id) && !(p.source === null && p.name.startsWith('ergane')))
     .map((p) => ({
       name: p.name,
       version: p.version,

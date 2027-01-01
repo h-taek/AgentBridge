@@ -1,0 +1,36 @@
+{
+  "core": [
+    "crates/core/src/usage/credentials.rs"
+  ],
+  "desktop": [
+    "apps/desktop/src-tauri/src/browser/dialog.rs",
+    "apps/desktop/src-tauri/src/browser/emulation.rs",
+    "apps/desktop/src-tauri/src/browser/files.rs",
+    "apps/desktop/src-tauri/src/browser/input.rs",
+    "apps/desktop/src-tauri/src/browser/layer.rs",
+    "apps/desktop/src-tauri/src/browser/mod.rs",
+    "apps/desktop/src-tauri/src/browser/native.rs",
+    "apps/desktop/src-tauri/src/browser/popup.rs",
+    "apps/desktop/src-tauri/src/browser/stage.rs",
+    "apps/desktop/src-tauri/src/browser/world.rs",
+    "apps/desktop/src-tauri/src/diag.rs",
+    "apps/desktop/src-tauri/src/display.rs",
+    "apps/desktop/src-tauri/src/drop/mod.rs",
+    "apps/desktop/src-tauri/src/fs/ops.rs",
+    "apps/desktop/src-tauri/src/fs/pieces.rs",
+    "apps/desktop/src-tauri/src/glass.rs",
+    "apps/desktop/src-tauri/src/keys/mod.rs",
+    "apps/desktop/src-tauri/src/lib.rs",
+    "apps/desktop/src-tauri/src/mobile/ios_capture.rs",
+    "apps/desktop/src-tauri/src/mobile/ios_power.rs",
+    "apps/desktop/src-tauri/src/mobile/mod.rs",
+    "apps/desktop/src-tauri/src/mobile/stream.rs",
+    "apps/desktop/src-tauri/src/mobile/types.rs",
+    "apps/desktop/src-tauri/src/quit.rs",
+    "apps/desktop/src-tauri/src/updater/staged.rs",
+    "apps/desktop/src-tauri/src/wheel.rs",
+    "apps/desktop/src-tauri/src/windows.rs"
+  ],
+  "screen": [],
+  "ext": []
+}

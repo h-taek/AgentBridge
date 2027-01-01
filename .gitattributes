@@ -1,0 +1,13 @@
+# 글 파일은 어느 운영체제에서 받아도 LF다(spec/03 15.7절).
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.icns binary
+*.woff2 binary
+
+# 받은 바이트 그대로 둔다: 터미널 출력 기록과 들여온 아이콘.
+*.fixture -text
+apps/desktop/vendor/** -text
