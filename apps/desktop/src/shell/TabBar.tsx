@@ -1,4 +1,5 @@
 import { commandKeyLabel } from '../commands/registry';
+import { WindowControls } from './WindowControls';
 // 윗단 탭바(spec/02 6.1절, 목업 01·02 .tbar): 맨 앞 홈 탭(아이콘만), 워크스페이스마다 탭 하나(Chrome형).
 // 나란히 띄운 워크스페이스(둘 이상)는 한 묶음(.pair)으로 붙는다. 빈 자리는 창 끌기 자리다.
 // 워크스페이스 탭이 많으면 탭 줄이 가로로 스크롤되고 초점 탭이 보이게 옮겨진다. 탭은 경로로 묶는다.
@@ -111,6 +112,7 @@ export function TabBar() {
         <button type="button" class="ib tool" title={t('shell.tabbar.openRight')} onClick={() => setRightPanel({ open: true })}>
           <Icon name="panel-r" />
         </button>
+        <WindowControls />
       </Show>
     </div>
   );

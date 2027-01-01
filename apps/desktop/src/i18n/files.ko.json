@@ -2,6 +2,7 @@
   "newFile": "새 파일",
   "newFolder": "새 폴더",
   "reveal": "Finder에서 보기",
+  "reveal.windows": "파일 탐색기에서 보기",
   "copyPath": "경로 복사",
   "copyRelativePath": "상대 경로 복사",
   "rename": "이름 변경",

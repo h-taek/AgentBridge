@@ -8,6 +8,7 @@ import { resizeRight, setRightPanel, state } from '../state/store';
 import { getPanel, type PanelId } from '../panels/registry';
 import { Icon } from '../ui/icons';
 import { dragWithPointer } from './drag';
+import { WindowControls } from './WindowControls';
 
 const SIDES: { id: PanelId; icon: string; label: string; size: number }[] = [
   { id: 'files', icon: 'files', label: 'shell.right.files', size: 17 },
@@ -48,29 +49,32 @@ export function RightPanel() {
     <aside class="right" style={{ width: `${state.rightPanel.width}px` }} data-probe="shell.right">
       <div class="resize" onPointerDown={startResize} />
       <div class="rh" data-probe="shell.right.head" data-tauri-drag-region>
-        <For each={SIDES}>
-          {(side) => (
-            <button
-              type="button"
-              class="rt"
-              classList={{ on: state.rightPanel.side === side.id }}
-              title={t(side.label)}
-              data-probe={`shell.right.${side.id}`}
-              onClick={() => setRightPanel({ side: side.id })}
-            >
-              <span class="ri">
-                <Icon name={side.icon} size={side.size} />
-                <Show when={sideContext(side.id) && getPanel(side.id)?.badge?.(sideContext(side.id)!)}>
-                  {(n) => <span class="rc">{n()}</span>}
-                </Show>
-              </span>
-            </button>
-          )}
-        </For>
-        <span class="sp" data-tauri-drag-region />
-        <button type="button" class="ib" title={t('shell.right.close')} onClick={() => setRightPanel({ open: false })}>
-          <Icon name="panel-r" />
-        </button>
+        <WindowControls />
+        <div class="right-tabs" data-tauri-drag-region>
+          <For each={SIDES}>
+            {(side) => (
+              <button
+                type="button"
+                class="rt"
+                classList={{ on: state.rightPanel.side === side.id }}
+                title={t(side.label)}
+                data-probe={`shell.right.${side.id}`}
+                onClick={() => setRightPanel({ side: side.id })}
+              >
+                <span class="ri">
+                  <Icon name={side.icon} size={side.size} />
+                  <Show when={sideContext(side.id) && getPanel(side.id)?.badge?.(sideContext(side.id)!)}>
+                    {(n) => <span class="rc">{n()}</span>}
+                  </Show>
+                </span>
+              </button>
+            )}
+          </For>
+          <span class="sp" data-tauri-drag-region />
+          <button type="button" class="ib" title={t('shell.right.close')} onClick={() => setRightPanel({ open: false })}>
+            <Icon name="panel-r" />
+          </button>
+        </div>
       </div>
       <div class="rbody">
         <Show when={ctx() && panel()}>

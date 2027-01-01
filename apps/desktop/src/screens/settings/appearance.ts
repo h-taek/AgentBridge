@@ -2,6 +2,7 @@
 // 투명 효과를 끄면 창 흐림을 걷고(glass_set) 불투명한 바탕, 켜면 투명도(0~100)에 따른 반투명 바탕이다. html[data-transparency]도 붙인다.
 // 앱이 뜰 때 한 번 읽어 맞추고(index.ts가 모듈을 불러올 때), 바꿀 때마다 즉시 바꾼다.
 import { onAppSettings, readAppSettings } from '../../app_store/api';
+import { hostOs } from '@ergane/ui/platform';
 import { DEFAULT_APP_SETTINGS, type AppSettings } from '../../app_store/files';
 import { call } from '../../invoke';
 import { applyMonoFont } from '../../ui/monoFont';
@@ -17,11 +18,12 @@ let glassOn: boolean | undefined;
 
 export function applyAppearance(a: Pick<AppSettings['appearance'], 'transparency' | 'glassLevel'>): void {
   const root = document.documentElement;
-  root.dataset.transparency = a.transparency ? 'on' : 'off';
-  root.style.setProperty('--glass', a.transparency ? `rgba(16, 16, 16, ${glassAlpha(a.glassLevel)})` : '#101010');
-  if (a.transparency !== glassOn) {
-    glassOn = a.transparency;
-    void call('glass_set', { on: a.transparency }).catch(() => undefined);
+  const transparency = hostOs === 'macos' && a.transparency;
+  root.dataset.transparency = transparency ? 'on' : 'off';
+  root.style.setProperty('--glass', transparency ? `rgba(16, 16, 16, ${glassAlpha(a.glassLevel)})` : '#101010');
+  if (hostOs === 'macos' && transparency !== glassOn) {
+    glassOn = transparency;
+    void call('glass_set', { on: transparency }).catch(() => undefined);
   }
 }
 

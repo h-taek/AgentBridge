@@ -5,11 +5,12 @@
 // 기기 목록은 탭이 보이는 동안 2초마다 다시 읽는다(켜짐·꺼짐이 바뀌면 스트림을 새로 열거나 멈춘다). 탭이 가려지면 스트림을 멈추고
 // 목록 읽기도 쉰다.
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, untrack } from 'solid-js';
+import { hostOs, path as paths } from '@ergane/ui/platform';
 import { errorSentence, t } from '../../i18n';
 import { openMenu, toast } from '../../overlays';
 import type { Tab } from '../../state/model';
 import { online } from '../../core/devices';
-import { deviceOf } from '../../core/ref';
+import { deviceOf, LOCAL, pathOf } from '../../core/ref';
 import { findTab } from '../../state/actions';
 import { errorText, setTabData, state } from '../../state/store';
 import { Chevron } from '../../ui/chevron';
@@ -53,7 +54,9 @@ export function MobileBody(props: { tab: Tab & { data: MobileData }; visible: bo
   let nameButton!: HTMLButtonElement;
 
   // 그 워크스페이스의 기기에 붙은 시뮬레이터 · 에뮬레이터를 본다. 탭은 다른 기기로 옮기지 않는다.
-  const host = untrack(() => deviceOf(findTab(state, props.tab.id)?.path));
+  const workspacePath = untrack(() => findTab(state, props.tab.id)?.path ?? '');
+  const host = deviceOf(workspacePath);
+  const os = host === LOCAL ? hostOs : paths.isWindows(pathOf(workspacePath)) ? 'windows' : 'macos';
   const chosen = () => props.tab.data.device;
   const current = createMemo(() => resolveDevice(list(), chosen()));
 
@@ -221,8 +224,8 @@ export function MobileBody(props: { tab: Tab & { data: MobileData }; visible: bo
     const c = current();
     if (!c) {
       if (!l.ios.available && !l.android.available) {
-        const reasons = [l.ios, l.android].map((p) => t(reasonKey(p.reason)));
-        return { text: t('mobile.state.install'), lines: [...reasons, t('mobile.state.installHint')], probe: 'mobile.state' };
+        const reasons = [l.ios, l.android].map((p) => t(reasonKey(p.reason), undefined, os));
+        return { text: t('mobile.state.install'), lines: [...reasons, t('mobile.state.installHint', undefined, os)], probe: 'mobile.state' };
       }
       return { text: t('mobile.state.none'), probe: 'mobile.state' };
     }

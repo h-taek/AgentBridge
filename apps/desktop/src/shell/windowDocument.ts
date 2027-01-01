@@ -83,7 +83,8 @@ function followRoot(doc: Document): () => void {
   const to = doc.documentElement;
   const sync = () => {
     to.lang = from.lang;
-    Object.assign(to.dataset, from.dataset);
+    const { browserHoles: _browserHoles, ...shared } = from.dataset;
+    Object.assign(to.dataset, shared);
     for (const name of from.style) if (name !== '--layer-win') to.style.setProperty(name, from.style.getPropertyValue(name));
   };
   sync();

@@ -1,9 +1,10 @@
-import { path as paths } from '@ergane/ui/platform';
+import { hostOs, path as paths } from '@ergane/ui/platform';
 // 노트북의 HTML · JS 출력을 그리는 격리된 틀(spec/03 14절 보안 경계). 출력마다 HTML 파일을 임시 폴더에 쓰고, core 뷰어 서버
 // (127.0.0.1의 다른 출처)가 그 폴더를 내보낸다. 앱 화면과 출처가 달라 틀 안 스크립트는 앱 명령을 부르지 못한다. 앱 문서의 CSP도
 // 그 출처의 틀만 허용한다(`frame-src http://127.0.0.1:*`). 틀은 출력을 감싼 칸의 높이를 부모에 알린다(`abNbHeight`) — 문서 높이는
 // 틀 높이 아래로 줄지 않아 쓰지 않는다.
 import { tempDir } from '@tauri-apps/api/path';
+import { WINDOWS_TEXT_FONT } from '../../../ui/fontNames';
 import { request } from '../../../core/client';
 import { fsCreate, fsWrite } from '../../../panels/files/api';
 
@@ -19,7 +20,7 @@ const ignore = () => undefined;
 /** 출력 한 덩어리를 틀 문서로 감싼다. 글꼴 · 색은 앱의 어두운 바탕에 맞춘다. */
 export function frameDocument(name: string, body: string): string {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
-html,body{margin:0;background:transparent;color:#cccccc;font:13px -apple-system,sans-serif}
+html,body{margin:0;background:transparent;color:#cccccc;font:13px ${hostOs === 'windows' ? WINDOWS_TEXT_FONT : '-apple-system,sans-serif'}}
 table{border-collapse:collapse}th,td{padding:2px 8px;border-bottom:1px solid #3c3c3c;text-align:right}
 #ab-root{display:flow-root}
 </style></head><body><div id="ab-root">${body}</div><script>

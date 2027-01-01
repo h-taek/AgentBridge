@@ -40,6 +40,8 @@
   /* 글자 크기·줄 높이(앱 설정, settings/appearance.ts가 바꾼다). */
   /* 고정폭 글꼴(앱 설정 font, ui/monoFont.ts가 바꾼다). */
   --mono-font: ui-monospace, Menlo, Monaco, monospace;
+  --ui-mono-font: ui-monospace, Menlo, monospace;
+  --ui-sans-font: -apple-system, sans-serif;
   --editor-font-size: 12px;
   --editor-line-height: 1.5;
   --preview-font-size: 13px;
@@ -48,6 +50,22 @@
   --tl-btn-top: calc(12.5px / var(--zoom) - 13px);
 
   --font: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
+}
+
+:root[data-os='windows'] {
+  color-scheme: dark;
+  --tl-btn-left: 0px;
+  --tl-btn-top: 0px;
+  --font: 'Segoe UI', 'Malgun Gothic', sans-serif;
+  --mono-font: 'Cascadia Mono', Consolas, 'Malgun Gothic', monospace;
+  --ui-mono-font: var(--mono-font);
+  --ui-sans-font: var(--font);
+  --glass: #101010;
+}
+
+:where(:root[data-os='windows'], :root[data-os='windows'] *) {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
 }
 
 * {

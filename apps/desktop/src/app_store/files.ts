@@ -1,5 +1,6 @@
 // 앱 저장소 파일 셋의 형식(계획 3.3절). 파일마다 `version: 1`은 읽고 쓰는 감싸기(api.ts)가 붙이고 뗀다.
 import type { GraphStyle } from '../screens/graph/style';
+import { DEFAULT_MONO } from '../ui/fontNames';
 
 export interface AppSettings {
   language?: 'ko' | 'en';
@@ -29,7 +30,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   restoreWindow: true,
   confirmClose: true,
   terminal: { shell: null, fontSize: 12, lineHeight: 1.1, gpu: true },
-  font: 'SF Mono',
+  font: DEFAULT_MONO,
   editor: { fontSize: 12, lineHeight: 1.5 },
   preview: { fontSize: 13, lineHeight: 1.5 },
   appearance: { snow: true, transparency: true, glassLevel: 15, graphStyle: 'mono' },

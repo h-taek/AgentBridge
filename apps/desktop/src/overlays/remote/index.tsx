@@ -1,12 +1,14 @@
 // SSH 원격 연결 창(spec/02 6.12절, 목업 11 '원격 연결'): 호스트 고르기 · 호스트 추가 · 원격 폴더 고르기, 그리고 `ssh`가 묻는 비밀번호 · 키 암호 ·
 // 처음 보는 호스트 키. 물음 창은 어느 화면에서든 물음이 오면 맨 위에 뜬다.
 import { For, Match, Show, Switch, createComputed, createEffect, createMemo, createSignal, on, onCleanup, untrack } from 'solid-js';
+import { path as paths } from '@ergane/ui/platform';
+import { connOf } from '../../core/client';
 import { addConfigHost, answerQuestion, configHosts, connectHost, hostState, online, onHostState, questions, savedHosts, type Question } from '../../core/devices';
 import { homeOf } from '../../core/home';
 import { refOf, type Device } from '../../core/ref';
 import { t } from '../../i18n';
 import { AppError } from '../../invoke';
-import { fsList } from '../../panels/files/api';
+import { fsDrives, fsList } from '../../panels/files/api';
 import { errorText } from '../../state/store';
 import { Icon } from '../../ui/icons';
 import { createFloat } from '../float';
@@ -207,31 +209,44 @@ function AddHost() {
 
 function FolderPicker(props: { host: Device }) {
   const home = () => homeOf(props.host) ?? '/';
-  const [text, setText] = createSignal(`${home().replace(/\/$/, '')}/`);
+  const os = () => connOf(props.host).platform?.os ?? (paths.isWindows(home()) ? 'windows' : 'macos');
+  const [text, setText] = createSignal(paths.show(paths.join(home(), ''), os()));
   const typed = createMemo(() => splitTyped(text(), home()));
-  const dir = createMemo(() => typed().dir);
+  const dir = createMemo(() => os() === 'windows' && !text().trim() ? null : typed().dir);
   const [entries, setEntries] = createSignal<{ name: string; isDir: boolean }[]>([]);
   const [error, setError] = createSignal<string | null>(null);
   let seq = 0;
   createEffect(
     on(dir, (d) => {
       const mine = ++seq;
-      fsList(refOf(props.host, d)).then(
+      const pending = d === null
+        ? fsDrives(props.host).then((drives) => drives.map((drive) => ({ name: drive.slice(0, 2), isDir: true })))
+        : fsList(refOf(props.host, d));
+      pending.then(
         (list) => mine === seq && (setEntries(list), setError(null)),
         (e) => mine === seq && (setEntries([]), setError(errorText(e))),
       );
     }),
   );
-  const rows = createMemo(() => [...(dir() === '/' ? [] : ['..']), ...foldersShown(entries(), typed().name)]);
+  const rows = createMemo(() => [...(dir() === null || dir() === '/' ? [] : ['..']), ...foldersShown(entries(), dir() === null ? '' : typed().name)]);
   const list = createList(() => rows().length);
   let input!: HTMLInputElement;
   const enter = (name: string) => {
-    setText(name === '..' ? parentDir(dir()) : `${dir()}${name}/`);
+    const at = dir();
+    if (at === null) setText(paths.show(paths.read(name), os()));
+    else if (name === '..') setText(os() === 'windows' && paths.parent(at) === null ? '' : paths.show(parentDir(at), os()));
+    else setText(paths.show(paths.join(at, name, ''), os()));
     list.setHi(0);
     input.focus();
   };
   const open = async () => {
-    const path = `${dir()}${typed().name}`.replace(/(.)\/+$/, '$1');
+    const at = dir();
+    if (at === null) {
+      const drive = rows()[list.hi()];
+      if (drive) enter(drive);
+      return;
+    }
+    const path = paths.normalize(paths.join(at, typed().name)) ?? at;
     const f = flow();
     try {
       await fsList(refOf(props.host, path));

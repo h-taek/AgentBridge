@@ -10,6 +10,7 @@
 // - 창(메인 창과 새 창)마다 따로 한다. 좌표는 모두 그 창의 것이다.
 // - 앱 화면의 입력 칸에 초점이 가면 키보드 초점을 앱 화면으로 돌린다(웹뷰를 누른 뒤에는 키가 웹뷰로 간다).
 import { invoke } from '@tauri-apps/api/core';
+import { hostOs } from '@ergane/ui/platform';
 import { overlayOpen } from '../../overlays';
 import { everyWindow, isTextField, windowIdOf, type AppWindow } from '../../ui/windows';
 
@@ -134,6 +135,7 @@ function createLayer(win: AppWindow): Layer {
   function frame(): void {
     raf = 0;
     const list = [...holes.values()];
+    if (hostOs === 'windows') doc.documentElement.toggleAttribute('data-browser-holes', list.length > 0);
     const W = win.innerWidth;
     const H = win.innerHeight;
 
@@ -160,7 +162,7 @@ function createLayer(win: AppWindow): Layer {
         if (!r) continue;
         const cs = getComputedStyle(el);
         if (!modal && cs.pointerEvents !== 'none') hits.push([n(r.left), n(r.top), n(r.width), n(r.height)]);
-        if (cs.backdropFilter && cs.backdropFilter !== 'none') {
+        if (hostOs === 'macos' && cs.backdropFilter && cs.backdropFilter !== 'none') {
           const face = { x: n(r.left), y: n(r.top), width: n(r.width), height: n(r.height) };
           glass.push(...glassPieces(face, parseFloat(cs.borderTopLeftRadius) || 0, list));
         }

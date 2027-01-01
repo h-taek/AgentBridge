@@ -1,3 +1,5 @@
+import { hostOs } from '@ergane/ui/platform';
+import { WINDOWS_TEXT_FONT } from '../../ui/fontNames';
 // 코드 그래프의 캔버스(spec/02 6.13절). 점의 자리와 보는 자리를 쥐고, 바뀐 것이 있을 때만 다시 그린다. 화면 틀과 core 요청은
 // GraphScreen.tsx가 맡는다.
 import type { GraphFileResult } from '@ergane/ui/protocol';
@@ -39,7 +41,7 @@ interface Lit {
 }
 
 const BACK = '#191919';
-const FONT = '-apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif';
+const FONT = hostOs === 'windows' ? WINDOWS_TEXT_FONT : '-apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif';
 const MOVE_MS = 500;
 /** 마우스를 올리고 뗄 때 화면이 바뀌는 시간. */
 const GLOW_MS = 140;

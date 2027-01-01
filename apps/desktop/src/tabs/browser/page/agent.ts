@@ -246,8 +246,13 @@ export function installAgent(): void {
   document.addEventListener('ergane-rec', (event) => {
     try {
       const rec: unknown = JSON.parse((event as CustomEvent<string>).detail);
-      const webkit = (window as unknown as { webkit?: { messageHandlers?: { ergane?: { postMessage: (msg: unknown) => void } } } }).webkit;
-      webkit?.messageHandlers?.ergane?.postMessage({ type: 'rec', rec });
+      type MessagePort = { postMessage: (msg: unknown) => void };
+      const frame = window as unknown as {
+        webkit?: { messageHandlers?: { ergane?: MessagePort } };
+        chrome?: { webview?: MessagePort };
+      };
+      const port = frame.webkit?.messageHandlers?.ergane ?? frame.chrome?.webview;
+      port?.postMessage({ type: 'rec', rec });
     } catch { /* 페이지가 보낸 잘못된 JSON은 무시한다. */ }
   });
 }

@@ -4,6 +4,7 @@
   "empty": "No files",
   "insert": "Add to session input",
   "reveal": "Show in Finder",
+  "reveal.windows": "Reveal in File Explorer",
   "delete": "Delete",
   "viewer.close": "Close"
 }
