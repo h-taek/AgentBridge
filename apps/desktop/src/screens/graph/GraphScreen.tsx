@@ -1,4 +1,3 @@
-import { hostOs } from '@ergane/ui/platform';
 // 코드 그래프 화면(spec/02 6.13절, 목업 14). 초점 워크스페이스의 색인을 core에서 받아 캔버스(scene.ts)에 그린다. 배치는 워커가
 // 계산한다. 화면이 떠 있는 동안 core가 파일을 감시하고, graph.changed가 오면 다시 받는다.
 import { Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
@@ -341,11 +340,7 @@ export function GraphScreen() {
     // 한 줄 단위로 오는 휠은 픽셀로 바꾼다.
     const unit = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
     // 두 손가락 벌리기를 ctrl이 붙은 작은 값의 휠로 보내는 웹뷰가 있다. ⌘을 누른 휠도 확대 · 축소다.
-    if (hostOs === 'windows') {
-      scene.zoom(Math.exp(-e.deltaY * unit * 0.0022), ...spot(e));
-      return;
-    }
-    const wheel = e.ctrlKey ? null : wheelZoom(e.deltaY * unit);
+    const wheel = wheelZoom(e.deltaY * unit, e.ctrlKey);
     if (wheel !== null) scene.zoom(wheel, ...spot(e));
     else if (e.ctrlKey || e.metaKey) scene.zoom(Math.exp(-e.deltaY * unit * (e.ctrlKey ? 0.012 : 0.0022)), ...spot(e));
     else scene.pan(-e.deltaX * unit, -e.deltaY * unit);

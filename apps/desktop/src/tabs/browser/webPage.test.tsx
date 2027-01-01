@@ -309,10 +309,13 @@ describe('WebPage', () => {
 
   // 잡는 결함: 이동이 실패해도 앞 페이지가 그대로 보여 끊긴 줄 모르거나, 다시 불러오기가 열려던 주소가 아니라 앞 페이지를 다시 연다
   // (spec/02 6.3절).
-  it('covers a failed load with the error and its address, and retries that address', async () => {
+  it.each([
+    { domain: 'NSURLErrorDomain', code: -1009, message: 'system text' },
+    { domain: 'WebView2', code: 11, message: '' },
+  ])('covers a failed load with the error and its address, and retries that address ($domain)', async ({ domain, code, message }) => {
     await mount();
     m.calls.length = 0;
-    m.handler!({ type: 'failed', id: 't-1', domain: 'NSURLErrorDomain', code: -1009, message: 'system text', url: 'https://down.example/x' });
+    m.handler!({ type: 'failed', id: 't-1', domain, code, message, url: 'https://down.example/x' });
     await flush();
     const box = host.querySelector('[data-probe="browser.state"]')!;
     expect(box.getAttribute('data-state')).toBe('loadFailed');

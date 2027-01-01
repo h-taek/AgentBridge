@@ -52,10 +52,26 @@ function snap(win: AppWindow, r: DOMRect): api.Bounds {
 const closings = new Map<string, Promise<void>>();
 
 const STATE_POLL_MS = 1000;
-/** 자주 나는 연결 오류(NSURLErrorDomain)는 앱 언어의 문구로 보인다. 나머지는 웹 엔진의 문구(시스템 언어)다. */
+/** 자주 나는 연결 오류는 웹 엔진과 관계없이 같은 앱 문구를 쓴다. */
 const KNOWN_FAILURES = new Set([-1001, -1003, -1004, -1005, -1009, -1200, -1202]);
+/** COREWEBVIEW2_WEB_ERROR_STATUS → 같은 뜻의 browser.fail 키. */
+const WEBVIEW2_FAILURES: Partial<Record<number, number>> = {
+  1: 1202, // CertificateCommonNameIsIncorrect
+  2: 1202, // CertificateExpired
+  3: 1200, // ClientCertificateContainsErrors
+  4: 1202, // CertificateRevoked
+  5: 1202, // CertificateIsInvalid
+  6: 1004, // ServerUnreachable
+  7: 1001, // Timeout
+  9: 1005, // ConnectionAborted
+  10: 1005, // ConnectionReset
+  11: 1009, // Disconnected
+  12: 1004, // CannotConnect
+  13: 1003, // HostNameNotResolved
+};
 function failureText(domain: string, code: number, message: string): string {
-  return domain === 'NSURLErrorDomain' && KNOWN_FAILURES.has(code) ? t(`browser.fail.${-code}`) : message;
+  const key = domain === 'WebView2' ? WEBVIEW2_FAILURES[code] : domain === 'NSURLErrorDomain' && KNOWN_FAILURES.has(code) ? -code : undefined;
+  return key === undefined ? message : t(`browser.fail.${key}`);
 }
 /** 불러오는 동안은 진행 막대가 따라가게 더 자주 읽는다. */
 const LOADING_POLL_MS = 100;
