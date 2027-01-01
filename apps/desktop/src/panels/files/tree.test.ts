@@ -19,7 +19,13 @@ describe('tree rows', () => {
         '/r/crates/core/src': [file('/r/crates/core/src/b.rs'), dir('/r/crates/core/src/pty')],
         '/r/crates/core/src/pty': [file('/r/crates/core/src/pty/host.rs')],
       },
-      expanded: { '/r': true, '/r/crates/core/src': true, '/r/crates/core/src/pty': true },
+      expanded: {
+        '/r': true,
+        '/r/crates': true,
+        '/r/crates/core': true,
+        '/r/crates/core/src': true,
+        '/r/crates/core/src/pty': true,
+      },
     };
     const rows = flatten(data, ['/r']).filter((r): r is EntryRow => r.kind === 'entry');
     expect(rows.map((r) => [r.label, r.depth])).toEqual([

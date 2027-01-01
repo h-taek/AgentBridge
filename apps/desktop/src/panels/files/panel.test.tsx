@@ -215,6 +215,39 @@ describe('files panel multi-select', () => {
   });
 });
 
+describe('files panel compacted folders', () => {
+  // 잡는 결함: 합친 폴더를 접어도 읽어 둔 하위 폴더 이름이 줄에 남는다. 접고 펼 때 줄이 가리키는 폴더가 바뀌어 선택 표시가
+  // 사라진다(새 파일 칸을 취소해 다시 합쳐질 때도). 기대값: 접으면 바깥 폴더 이름만, 펼치면 `a/b/c`.
+  it('shows only the outer name when collapsed and keeps the row selected across both states', async () => {
+    disk.set('/t', [dir('/t/a')]);
+    disk.set('/t/a', [dir('/t/a/b')]);
+    disk.set('/t/a/b', [dir('/t/a/b/c')]);
+    disk.set('/t/a/b/c', [file('/t/a/b/c/x.ts')]);
+    store.openWorkspace('/t');
+    const tree = treeFor('/t');
+    await tree.load('/t');
+    const { dispose, sc } = mount('/t');
+    await settle();
+    const first = () => {
+      const row = sc.querySelector<HTMLElement>('.fr')!;
+      return [row.textContent, row.dataset.path, row.classList.contains('sel')];
+    };
+    const press = async () => {
+      sc.querySelector('.fr')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await settle();
+    };
+    await press();
+    expect(first()).toEqual(['a/b/c', '/t/a/b/c', true]);
+    await press();
+    expect(first()).toEqual(['a', '/t/a', true]);
+    await tree.startNew(false, { path: '/t/a', isDir: true });
+    tree.setEditing(null);
+    await settle();
+    expect(first()).toEqual(['a/b/c', '/t/a/b/c', true]);
+    dispose();
+  });
+});
+
 describe('files panel drag', () => {
   // 잡는 결함: 줄 아이콘(<img>)을 WebKit이 기본으로 끌어 가 줄 끌기(포인터)가 멈춘다 — 이름표가 그 자리에 굳고 놓을 자리가 뜨지
   // 않으며 놓아도 아무 일이 없다(research 13 8절). jsdom은 WebKit 끌기를 돌리지 않아 그 막음 속성으로 본다.
