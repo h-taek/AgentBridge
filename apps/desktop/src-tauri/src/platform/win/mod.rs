@@ -1,6 +1,7 @@
 pub mod browser;
 pub mod display;
 pub mod fs;
+pub mod git;
 pub mod glass;
 pub mod keys;
 pub mod mobile;

@@ -152,11 +152,11 @@ pub fn for_size(bytes: u64) -> Duration {
     SHORT + Duration::from_secs(bytes / 5_000_000)
 }
 
-/// 내용(blob)의 앞 `most` 바이트. 나머지는 읽지 않고 끝낸다.
-pub async fn blob_head(cwd: &Path, sha: &str, most: u64) -> AppResult<Vec<u8>> {
+/// `args`가 내는 내용(blob)의 앞 `most` 바이트. 나머지는 읽지 않고 끝낸다.
+pub async fn blob_head(cwd: &Path, args: &[String], most: u64) -> AppResult<Vec<u8>> {
     let mut cmd = base().await?;
     cmd.current_dir(cwd)
-        .args(["cat-file", "blob", sha])
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -172,12 +172,12 @@ pub async fn blob_head(cwd: &Path, sha: &str, most: u64) -> AppResult<Vec<u8>> {
     Ok(head)
 }
 
-/// 내용(blob) 하나를 파일로 꺼낸다. 메모리에 올리지 않는다.
-pub async fn blob_to(cwd: &Path, sha: &str, to: std::fs::File, size: u64) -> AppResult<()> {
-    let args = ["cat-file", "blob", sha];
+/// `args`가 내는 내용(blob) 하나를 파일로 꺼낸다. 메모리에 올리지 않는다.
+pub async fn blob_to(cwd: &Path, args: &[String], to: std::fs::File, size: u64) -> AppResult<()> {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let mut cmd = base().await?;
     cmd.current_dir(cwd)
-        .args(args)
+        .args(&args)
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .stdout(Stdio::from(to))

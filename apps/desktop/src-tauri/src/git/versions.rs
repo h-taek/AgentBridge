@@ -18,6 +18,7 @@ use crate::fs::MAX_READ_BYTES as MAX_BYTES;
 use super::history;
 use super::repo::Repo;
 use super::run;
+use crate::platform::git::blob as blob_args;
 
 /// 한쪽이 있는 곳. 내용은 아직 읽지 않았다.
 enum Side {
@@ -27,6 +28,8 @@ enum Side {
     /// git 객체.
     Blob {
         sha: String,
+        /// 저장소 안 경로.
+        path: String,
         size: u64,
     },
     /// 작업 트리의 파일.
@@ -64,7 +67,9 @@ impl Side {
         Ok(match self {
             Side::Missing => Vec::new(),
             Side::Text(b) => b.clone(),
-            Side::Blob { sha, .. } => run::blob_head(&repo.top, sha, 8000).await?,
+            Side::Blob { sha, path, .. } => {
+                run::blob_head(&repo.top, &blob_args(sha, path), 8000).await?
+            }
             Side::File { path, .. } => {
                 use std::io::Read;
                 let mut head = Vec::new();
@@ -80,14 +85,16 @@ impl Side {
         Ok(Some(match self {
             Side::Missing => return Ok(None),
             Side::Text(b) => Content::Memory(b),
-            Side::Blob { sha, size } if size <= IN_MEMORY => {
-                let args = ["cat-file", "blob", &sha];
+            Side::Blob { sha, path, size } if size <= IN_MEMORY => {
+                let args = blob_args(&sha, &path);
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
                 Content::Memory(run::run_ok(&repo.top, &args).await?.stdout)
             }
-            Side::Blob { sha, size } => {
-                let (path, file) = Content::temp()?;
-                let done = run::blob_to(&repo.top, &sha, file, size).await;
-                Content::spooled(&path, done)?
+            Side::Blob { sha, path, size } => {
+                let args = blob_args(&sha, &path);
+                let (to, file) = Content::temp()?;
+                let done = run::blob_to(&repo.top, &args, file, size).await;
+                Content::spooled(&to, done)?
             }
             Side::File { path, meta } => {
                 tauri::async_runtime::spawn_blocking(move || Content::of_file(&path, meta.len()))
@@ -181,6 +188,7 @@ async fn blob(repo: &Repo, rev: Option<&str>, path: &str) -> AppResult<Side> {
     Ok(Side::Blob {
         size: size.text().trim().parse().unwrap_or(0),
         sha: e.sha,
+        path: path.into(),
     })
 }
 
