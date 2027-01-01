@@ -164,7 +164,7 @@ fn version_change_rebuilds_readonly_box_without_touching_symlink_target() {
         .unwrap()
         .unwrap();
     assert_eq!(key, "CODEX_HOME");
-    assert_eq!(fs::read_link(box_dir.join("auth.json")).unwrap(), auth);
+    assert!(fs::symlink_metadata(box_dir.join("auth.json")).is_err());
     assert!(
         fs::read_to_string(box_dir.join("config.toml"))
             .unwrap()
@@ -190,40 +190,81 @@ fn version_change_rebuilds_readonly_box_without_touching_symlink_target() {
     fs::write(&executable, b"second").unwrap();
     home::prepare(&home_env, &paths, Harness::Codex, &executable).unwrap();
     assert!(!readonly.exists());
-    assert_eq!(fs::read_link(box_dir.join("auth.json")).unwrap(), auth);
+
+    // 옛 판이 남긴 링크가 있으면 같은 버전이어도 다시 만든다.
+    std::os::unix::fs::symlink(&auth, box_dir.join("auth.json")).unwrap();
+    fs::write(box_dir.join("marker"), b"old box").unwrap();
+    home::prepare(&home_env, &paths, Harness::Codex, &executable).unwrap();
+    assert!(!box_dir.join("marker").exists());
+    assert!(fs::symlink_metadata(box_dir.join("auth.json")).is_err());
     assert_eq!(fs::read(&auth).unwrap(), b"dummy");
     assert_eq!(
         fs::metadata(auth).unwrap().permissions().mode() & 0o777,
         0o400
     );
+
+    // `CODEX_HOME`이 박스 자리면 사용자의 폴더다. 지우지도 설정을 덮어쓰지도 않는다.
+    let shared = HomeEnv {
+        codex_home: Some(box_dir.clone()),
+        ..home_env.clone()
+    };
+    fs::write(box_dir.join("auth.json"), "user login").unwrap();
+    fs::write(box_dir.join("config.toml"), "user = true").unwrap();
+    fs::write(&executable, b"third").unwrap();
+    assert!(home::prepare(&shared, &paths, Harness::Codex, &executable).is_err());
+    for (file, text) in [("auth.json", "user login"), ("config.toml", "user = true")] {
+        assert_eq!(fs::read_to_string(box_dir.join(file)).unwrap(), text);
+    }
 }
 
 #[test]
-fn agy_seeds_onboarding_in_the_box_with_shared_macos_services() {
+fn agy_box_holds_only_the_onboarding_marker_and_the_keychain_link() {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
     let dir = tempfile::tempdir().unwrap();
     let home_env = HomeEnv::isolated(dir.path());
     let paths = Paths::new(&home_env, false);
     let executable = dir.path().join("bin");
-    std::fs::write(&executable, b"fake").unwrap();
-    let (key, box_dir) = home::prepare(&home_env, &paths, Harness::Agy, &executable)
-        .unwrap()
-        .unwrap();
+    fs::write(&executable, b"fake").unwrap();
+    let prepare = || {
+        home::prepare(&home_env, &paths, Harness::Agy, &executable)
+            .unwrap()
+            .unwrap()
+    };
+    let (key, box_dir) = prepare();
     assert_eq!(key, "HOME");
-    for rel in [
-        "Library/Keychains",
-        "Library/Caches",
-        ".gemini/antigravity-cli/bin",
-    ] {
-        assert_eq!(
-            std::fs::read_link(box_dir.join(rel)).unwrap(),
-            dir.path().join(rel)
-        );
+    let keychains = box_dir.join("Library/Keychains");
+    assert_eq!(
+        fs::read_link(&keychains).unwrap(),
+        dir.path().join("Library/Keychains")
+    );
+    let old = ["Library/Caches", ".gemini/antigravity-cli/bin"];
+    for rel in old {
+        assert!(fs::symlink_metadata(box_dir.join(rel)).is_err(), "{rel}");
     }
     let marker: Value = serde_json::from_slice(
-        &std::fs::read(box_dir.join(".gemini/antigravity-cli/cache/onboarding.json")).unwrap(),
+        &fs::read(box_dir.join(".gemini/antigravity-cli/cache/onboarding.json")).unwrap(),
     )
     .unwrap();
     assert_eq!(marker["onboardingComplete"], true);
+
+    // agy가 스스로 만든 폴더는 두고, 옛 판이 남긴 링크는 하나만 있어도 박스를 다시 만든다.
+    fs::create_dir_all(box_dir.join(old[0])).unwrap();
+    prepare();
+    assert!(box_dir.join(old[0]).is_dir());
+    for rel in old {
+        let target = dir.path().join(rel);
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("kept"), b"user").unwrap();
+        let link = box_dir.join(rel);
+        let _ = fs::remove_dir(&link);
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        symlink(&target, &link).unwrap();
+        prepare();
+        assert!(fs::symlink_metadata(&link).is_err(), "{rel}");
+        assert!(target.join("kept").is_file(), "{rel}");
+    }
 }
 
 #[tokio::test]
@@ -650,14 +691,16 @@ async fn claude_error_result_fails_even_with_exit_code_zero() {
 }
 
 /// 가짜 하니스 실행 파일. 받은 표준 입력을 옆의 `stdin`에, 인자를 `argv`에 남기고 `body`를 돈다.
+/// 실행 파일은 한 번만 쓴다(바뀌면 박스를 다시 만든다).
 fn fake_harness(dir: &Path, body: &str) -> Command {
     use std::os::unix::fs::PermissionsExt;
     let exe = dir.join("harness");
-    let script = format!(
-        "#!/bin/sh\nout=$(dirname \"$0\")\nprintf '%s\\n' \"$@\" > \"$out/argv\"\ncat > \"$out/stdin\"\n{body}\n"
-    );
-    std::fs::write(&exe, script).unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(dir.join("body"), body).unwrap();
+    if !exe.exists() {
+        let script = "#!/bin/sh\nout=$(dirname \"$0\")\nprintf '%s\\n' \"$@\" > \"$out/argv\"\ncat > \"$out/stdin\"\n. \"$out/body\"\n";
+        std::fs::write(&exe, script).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     Command::new(exe)
 }
 
@@ -691,7 +734,16 @@ async fn prompt_goes_to_stdin_not_the_command_line() {
         let dir = tempfile::tempdir().unwrap();
         let command = fake_harness(dir.path(), &format!("printf '%s\\n' '{stdout}'"));
         let core = core_in(dir.path());
-        let out = run_headless(&core, harness, command, dir.path(), prompt, None).await;
+        let out = run_headless(
+            &core,
+            harness,
+            command,
+            no_renew(),
+            dir.path(),
+            prompt,
+            None,
+        )
+        .await;
         assert_eq!(out.as_deref(), Ok("ok"), "{harness}");
         let argv = std::fs::read_to_string(dir.path().join("argv")).unwrap();
         assert!(!argv.contains("둘째"), "{harness}: {argv}");
@@ -706,5 +758,289 @@ async fn prompt_goes_to_stdin_not_the_command_line() {
         } else {
             assert_eq!(stdin, prompt, "{harness}");
         }
+    }
+}
+
+type Renew = BoxFuture<'static, Result<Command, CoreError>>;
+
+fn no_renew() -> Renew {
+    Box::pin(async { Err(CoreError::failed("갱신하지 않는 시험이다")) })
+}
+
+/// `exp`만 든 가짜 JWT.
+fn fake_jwt(expires_in: u64) -> String {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    let now = SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let claims = serde_json::json!({ "exp": now + expires_in }).to_string();
+    format!("e30.{}.sig", URL_SAFE_NO_PAD.encode(claims))
+}
+
+fn login(access: &str) -> Value {
+    serde_json::json!({
+        "auth_mode": "chatgpt",
+        "tokens": {
+            "id_token": "fake-id",
+            "access_token": access,
+            "refresh_token": "fake-refresh",
+            "account_id": "fake-account",
+        },
+        "last_refresh": "2026-12-31T00:00:00Z",
+    })
+}
+
+/// 사용자의 `~/.codex/auth.json`을 둔다.
+fn write_login(home: &Path, text: &str) -> PathBuf {
+    let path = home.join(".codex/auth.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+/// 박스의 로그인 파일을 옆의 `seen`에 권한째 남기는 가짜 codex. 그 뒤에 `body`를 돈다.
+fn fake_codex(dir: &Path, body: &str) -> Command {
+    fake_harness(
+        dir,
+        &format!(
+            "rm -f \"$out/seen\" \"$out/link\"\n[ -L \"$CODEX_HOME/auth.json\" ] && touch \"$out/link\"\n[ -f \"$CODEX_HOME/auth.json\" ] && cp -p \"$CODEX_HOME/auth.json\" \"$out/seen\"\n{body}"
+        ),
+    )
+}
+
+const CODEX_OK: &str = r#"printf '%s\n' '{"type":"item.completed","item":{"text":"ok"}}'"#;
+
+async fn run_codex(
+    core: &Core,
+    dir: &Path,
+    body: &str,
+    renew: Renew,
+) -> Result<String, RefineOutcome> {
+    let command = fake_codex(dir, body);
+    run_headless(core, Harness::Codex, command, renew, dir, "요약해", None).await
+}
+
+fn box_login(core: &Core) -> PathBuf {
+    core.paths().cli_home(Harness::Codex).join("auth.json")
+}
+
+fn gone(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_err()
+}
+
+async fn until_exists(path: PathBuf) {
+    let wait = async {
+        while !path.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let waited = tokio::time::timeout(Duration::from_secs(10), wait).await;
+    assert!(waited.is_ok(), "생기지 않았다: {}", path.display());
+}
+
+// 잡는 결함: 사본에 리프레시 토큰이 남거나 다른 사용자가 읽는다. 호출이 성공 · 실패하거나 도중에 버려진 뒤 사본이 남는다.
+// 옛 심링크를 따라가 사용자의 auth.json을 바꾸거나 지운다. 기대값 출처: spec/03 8.5절.
+#[tokio::test]
+async fn codex_gets_a_login_copy_that_never_outlives_the_call() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let access = fake_jwt(86400);
+    let original = login(&access).to_string();
+    let user = write_login(dir.path(), &original);
+    let core = core_in(dir.path());
+    let mut copied = login(&access);
+    copied["tokens"]["refresh_token"] = "".into();
+
+    for (body, want) in [
+        (CODEX_OK, Ok("ok".to_owned())),
+        ("exit 1", Err(RefineOutcome::SpawnError)),
+    ] {
+        assert_eq!(run_codex(&core, dir.path(), body, no_renew()).await, want);
+        let seen = dir.path().join("seen");
+        let sent: Value = serde_json::from_slice(&std::fs::read(&seen).unwrap()).unwrap();
+        assert_eq!(sent, copied, "{body}");
+        let mode = std::fs::metadata(&seen).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{body}");
+        assert!(gone(&dir.path().join("link")), "{body}");
+        assert!(gone(&box_login(&core)), "{body}");
+        assert_eq!(std::fs::read_to_string(&user).unwrap(), original, "{body}");
+
+        // 다음 경우는 옛 판이 남긴 심링크에서 시작한다.
+        std::os::unix::fs::symlink(&user, box_login(&core)).unwrap();
+    }
+
+    std::fs::remove_file(box_login(&core)).unwrap();
+    std::fs::remove_file(dir.path().join("seen")).unwrap();
+    let run = run_codex(&core, dir.path(), "exec sleep 30", no_renew());
+    tokio::select! {
+        out = run => panic!("끝나면 안 된다: {out:?}"),
+        () = until_exists(dir.path().join("seen")) => {}
+    }
+    assert!(gone(&box_login(&core)));
+    assert_eq!(std::fs::read_to_string(&user).unwrap(), original);
+}
+
+// 잡는 결함: core가 내려가면서 도는 codex 요약을 기다리지 않고 끝나 로그인 사본이 남는다. 기대값 출처: spec/03 8.5절.
+#[tokio::test]
+async fn closing_core_waits_until_the_login_copy_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    write_login(dir.path(), &login(&fake_jwt(86400)).to_string());
+    let core = core_in(dir.path());
+    let (running, at) = (core.clone(), dir.path().to_owned());
+    // SIGTERM을 무시해 사본이 1초 넘게 남는다(같이 도는 시험이 대기를 잠깐 늘려도 결함이 드러난다).
+    let body = "trap '' TERM; exec sleep 30";
+    let run = tokio::spawn(async move { run_codex(&running, &at, body, no_renew()).await });
+    until_exists(dir.path().join("seen")).await;
+    core.shutdown(crate::protocol::CloseReason::Idle).await;
+    wait_closed().await;
+    assert!(gone(&box_login(&core)));
+    assert_eq!(run.await.unwrap(), Err(RefineOutcome::SpawnError));
+
+    // 모델 조회나 토큰 갱신 사이에 내려가기가 시작됐으면 사본을 만들지 않는다(대기가 이미 지나갔을 수 있다).
+    std::fs::remove_file(dir.path().join("seen")).unwrap();
+    let out = run_codex(&core, dir.path(), CODEX_OK, no_renew()).await;
+    assert_eq!(out, Err(RefineOutcome::SpawnError));
+    assert!(gone(&dir.path().join("seen")));
+}
+
+/// `CODEX_HOME`이 `~/.codex`일 때 그 `auth.json`을 `renewed` 토큰으로 바꾸는 가짜 갱신. 돌 때마다 `renewals`에 한 줄을 남긴다.
+fn fake_renewal(dir: &Path, succeeds: bool) -> Renew {
+    std::fs::write(dir.join("renewed.json"), login("renewed").to_string()).unwrap();
+    let write = if succeeds {
+        "[ \"$CODEX_HOME\" = \"$0/.codex\" ] && cp \"$0/renewed.json\" \"$0/.codex/auth.json\""
+    } else {
+        "exit 1"
+    };
+    let script = format!("cat >/dev/null; echo run >> \"$0/renewals\"; sleep 0.3; {write}");
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", &script]).arg(dir);
+    Box::pin(async move { Ok(command) })
+}
+
+// 잡는 결함: 곧 만료될 토큰을 갱신하지 않고 사본을 만들어 요약이 로그인 오류로 끝난다. 갱신에 실패하면 요약을 버린다.
+// 사용량 쪽 갱신이 도는 동안 갱신을 하나 더 띄워 이미 쓴 리프레시 토큰을 보내거나, 바뀌는 중인 파일로 사본을 만든다.
+// 갱신 줄을 기다리는 사이 core가 내려가기 시작했는데 갱신을 새로 띄운다. 범위를 넘는 `exp`에 패닉한다.
+// 만료를 본 홈이 아닌 곳의 로그인을 갱신한다.
+// 기대값 출처: spec/03 8.5절(5분), spec/02 5절.
+#[tokio::test]
+async fn expiring_token_is_renewed_before_the_copy() {
+    // 만료까지, 요약의 갱신 성공, 도는 사용량 갱신의 성공, 그 사이 core 종료, 갱신 횟수, 사본이 새 토큰인가(None은 사본 없음)
+    for (expires_in, succeeds, usage_renewal, closing, renewals, copied) in [
+        (240, true, None, false, 1, Some(true)),
+        (600, true, None, false, 0, Some(false)),
+        (240, false, None, false, 1, Some(false)),
+        (u64::MAX / 2, true, None, false, 0, Some(false)),
+        (240, true, Some(true), false, 1, Some(true)),
+        (600, true, Some(true), false, 1, Some(true)),
+        (240, true, Some(false), true, 1, None),
+    ] {
+        let case = format!("{expires_in} {succeeds} {usage_renewal:?} {closing}");
+        let dir = tempfile::tempdir().unwrap();
+        let old = fake_jwt(expires_in);
+        write_login(dir.path(), &login(&old).to_string());
+        let mut registry = Registry::new();
+        crate::usage::register(&mut registry);
+        let home = HomeEnv::isolated(dir.path());
+        let core = Core::new(
+            home.clone(),
+            Paths::new(&home, false),
+            "test".into(),
+            Default::default(),
+            Duration::from_secs(5),
+            registry,
+        );
+        let usage = core.usage_view();
+        let codex = home.codex_dir();
+        let renew = fake_renewal(dir.path(), succeeds);
+        let summary = run_codex(&core, dir.path(), CODEX_OK, renew);
+        let out = if let Some(succeeds) = usage_renewal {
+            let renew = fake_renewal(dir.path(), succeeds);
+            let first = async { drop(usage.codex_login("test", &codex, &|| true, renew).await) };
+            let close = async {
+                if closing {
+                    core.shutdown(crate::protocol::CloseReason::Idle).await;
+                }
+            };
+            tokio::join!(biased; first, summary, close).1
+        } else {
+            summary.await
+        };
+        let want = copied.map(|_| "ok".to_owned());
+        assert_eq!(out, want.ok_or(RefineOutcome::SpawnError), "{case}");
+        let ran = std::fs::read_to_string(dir.path().join("renewals")).unwrap_or_default();
+        assert_eq!(ran.lines().count(), renewals, "{case}");
+        let seen = std::fs::read(dir.path().join("seen")).ok();
+        let seen = seen.map(|raw| serde_json::from_slice::<Value>(&raw).unwrap());
+        let seen = seen.as_ref().map(|v| &v["tokens"]["access_token"]);
+        let want = copied.map(|new| Value::from(if new { "renewed" } else { &old }));
+        assert_eq!(seen, want.as_ref(), "{case}");
+    }
+}
+
+// 잡는 결함: API 키로 로그인한 사용자의 codex 요약에 로그인이 실리지 않는다. 사용자의 auth.json이 없거나 깨졌을 때 하니스를
+// 돌리지 않는다. 기대값 출처: spec/03 8.5절.
+#[tokio::test]
+async fn login_without_tokens_is_copied_and_unreadable_login_is_left_out() {
+    let api_key = r#"{"OPENAI_API_KEY":"sk-fake","auth_mode":"apikey"}"#;
+    for (user, copied) in [
+        (Some(api_key), Some(api_key)),
+        (Some("not json"), None),
+        (None, None),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        if let Some(text) = user {
+            write_login(dir.path(), text);
+        }
+        let core = core_in(dir.path());
+        let out = run_codex(&core, dir.path(), CODEX_OK, no_renew()).await;
+        assert_eq!(out.as_deref(), Ok("ok"), "{user:?}");
+        let seen = std::fs::read(dir.path().join("seen")).ok();
+        let seen = seen.map(|raw| serde_json::from_slice::<Value>(&raw).unwrap());
+        let want = copied.map(|text| serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(seen, want, "{user:?}");
+    }
+}
+
+// 잡는 결함: 요약 도중 꺼진 core의 로그인 사본이 다음 요약 때까지 남는다. 박스가 링크이거나 사용자의 codex 홈이면 기동
+// 정리가 사용자의 auth.json을 지운다. 리프레시 토큰이 남은, 우리 사본이 아닌 파일을 지운다.
+// 기대값 출처: spec/03 8.5절(사본은 리프레시 토큰을 빈 글자로 바꾼 것).
+#[tokio::test]
+async fn core_start_removes_only_a_login_copy_left_behind() {
+    use std::os::unix::fs::symlink;
+
+    let copy = r#"{"tokens":{"refresh_token":""}}"#;
+    let cut = r#"{"tokens":{"refr"#;
+    let api_key = r#"{"OPENAI_API_KEY":"sk-fake"}"#;
+    let foreign = r#"{"tokens":{"refresh_token":"fake-refresh"}}"#;
+    for (links, left, removed) in [
+        (None, copy, true),
+        (None, cut, true),
+        (None, api_key, true),
+        (None, foreign, false),
+        (Some("box to codex home"), copy, false),
+        (Some("codex home to box"), copy, false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let home = HomeEnv::isolated(dir.path());
+        let boxed = Paths::new(&home, false).cli_home(Harness::Codex);
+        let codex = home.codex_dir();
+        std::fs::create_dir_all(boxed.parent().unwrap()).unwrap();
+        match links {
+            Some("box to codex home") => {
+                std::fs::create_dir(&codex).unwrap();
+                symlink(&codex, &boxed).unwrap();
+            }
+            Some(_) => {
+                std::fs::create_dir(&boxed).unwrap();
+                symlink(&boxed, &codex).unwrap();
+            }
+            None => std::fs::create_dir(&boxed).unwrap(),
+        }
+        std::fs::write(boxed.join("auth.json"), left).unwrap();
+        let core = Core::start_in_process(dir.path(), false).await.unwrap();
+        assert_eq!(gone(&boxed.join("auth.json")), removed, "{links:?} {left}");
+        core.shutdown(crate::protocol::CloseReason::Idle).await;
     }
 }

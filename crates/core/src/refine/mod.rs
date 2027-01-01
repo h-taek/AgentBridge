@@ -16,6 +16,7 @@ use tokio::sync::Mutex;
 
 use crate::contracts::UsageView;
 use crate::core::{Core, NewNotice, NoticeTarget};
+use crate::error::CoreError;
 use crate::harness::Harness;
 use crate::ir::{self, Body};
 use crate::models::{self, ListedModel, ModelScores};
@@ -26,7 +27,12 @@ use crate::types::ModelTier;
 
 pub(crate) use served::{SourceChat, opencode_running, sweep_hermes, sweep_opencode, wait_closed};
 
-pub fn register(_r: &mut Registry) {}
+pub fn register(r: &mut Registry) {
+    r.on_startup(|core: Core| async move {
+        home::sweep_login_copy(core.home(), core.paths());
+        Ok(())
+    });
+}
 
 const LIMIT: Duration = Duration::from_secs(60);
 /// Collected assistant text (and claude·agy error results).
@@ -86,7 +92,8 @@ impl Runner for Headless {
                     return Err(RefineOutcome::Unavailable);
                 }
             };
-            run_headless(core, harness, command, cwd, prompt, model).await
+            let renew = Box::pin(crate::env_probe::command(Harness::Codex));
+            run_headless(core, harness, command, renew, cwd, prompt, model).await
         })
     }
 }
@@ -362,6 +369,7 @@ async fn run_headless(
     core: &Core,
     harness: Harness,
     mut command: Command,
+    renew: BoxFuture<'_, Result<Command, CoreError>>,
     cwd: &Path,
     prompt: &str,
     model: Option<&str>,
@@ -380,6 +388,30 @@ async fn run_headless(
                 tracing::warn!(%harness, %err, "정제 HOME 준비 실패");
                 RefineOutcome::SpawnError
             })?;
+    // `_login`은 이 함수가 어떻게 끝나든(버려져도) 떨어지며 사본을 지운다.
+    let _login = match &prepared {
+        Some((_, dir)) if harness == Harness::Codex => {
+            // 사용량 조회의 갱신과 같은 줄에서 갱신하고, 갱신이 파일을 바꾸는 도중에 읽지 않게 사본까지 만든다.
+            let usage = core.usage_view();
+            // 줄을 기다리는 동안 내려가기가 시작됐으면 갱신을 새로 띄우지 않는다.
+            let expiring = || !core.is_closing() && home::login_expiring(core.home());
+            let codex_home = core.home().codex_dir();
+            let _lane = usage
+                .codex_login(core.version(), &codex_home, &expiring, renew)
+                .await;
+            // 사본의 수를 먼저 올리고 닫힘을 본다. 거꾸로면 그 사이에 종료 대기가 사본이 없다고 보고 지나갈 수 있다.
+            let login = home::LoginCopy::reserve(core.home(), dir);
+            if core.is_closing() {
+                return Err(RefineOutcome::SpawnError);
+            }
+            login.write().map_err(|err| {
+                tracing::warn!(%err, "codex 로그인 사본을 만들지 못했다");
+                RefineOutcome::SpawnError
+            })?;
+            Some(login)
+        }
+        _ => None,
+    };
     if let Some((key, dir)) = prepared {
         command.env(key, dir);
     }
