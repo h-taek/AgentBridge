@@ -16,6 +16,10 @@
   padding-top: 36px;
 }
 
+:root[data-os='windows'] .snav {
+  padding-top: 0;
+}
+
 .snav .back {
   display: flex;
   align-items: center;
