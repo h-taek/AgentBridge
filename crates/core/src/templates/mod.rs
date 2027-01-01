@@ -93,12 +93,22 @@ pub fn global_dir_from_cli_path(cli_path: &Path) -> PathBuf {
 }
 
 /// 스킬 폴더 이름으로 그 스킬의 파일을 쓰는 순서대로 만든다. 모르는 이름이면 `None`이다.
-/// 정리 스킬의 `<globalDir>`와 모든 파일의 `<SKILL_VERSION>`을 치환하고, `coordinator`(설정 `experimental.coordinator`)에 맞는 줄만
-/// 남긴다(spec/04 1절).
+/// 정리 스킬의 `<globalDir>`와 모든 파일의 `<SKILL_VERSION>`을 치환하고, `coordinator`(설정 `experimental.coordinator`)와 이
+/// 운영체제에 맞는 줄만 남긴다(spec/04 1절).
 pub fn render_skill_files(
     dir_name: &str,
     cli_path: &Path,
     coordinator: bool,
+) -> Option<Vec<SkillFile>> {
+    render_skill_files_for(dir_name, cli_path, coordinator, imp::WINDOWS)
+}
+
+/// `render_skill_files`의 본체. 어느 운영체제의 글을 만들지도 받는다.
+pub fn render_skill_files_for(
+    dir_name: &str,
+    cli_path: &Path,
+    coordinator: bool,
+    windows: bool,
 ) -> Option<Vec<SkillFile>> {
     let files = match dir_name {
         SKILL_DIR_NAME => CLI_FILES,
@@ -109,7 +119,7 @@ pub fn render_skill_files(
         _ => return None,
     };
     let render = |raw: &str| {
-        let body = pick_lines(raw, coordinator).replace("<SKILL_VERSION>", SKILL_VERSION);
+        let body = pick_lines(raw, coordinator, windows).replace("<SKILL_VERSION>", SKILL_VERSION);
         if dir_name == CLEANUP_SKILL_DIR_NAME {
             let global_dir = global_dir_from_cli_path(cli_path);
             body.replacen(
@@ -132,15 +142,17 @@ pub fn render_skill_files(
     )
 }
 
-/// `<!-- if coordinator -->`와 `<!-- if not coordinator -->`부터 `<!-- end -->`까지의 줄을 `on`에 맞는 것만 남긴다. 표시 줄은 싣지
+/// `<!-- if coordinator -->` · `<!-- if windows -->`와 그 `not`부터 `<!-- end -->`까지의 줄을 값에 맞는 것만 남긴다. 표시 줄은 싣지
 /// 않는다.
-fn pick_lines(raw: &str, on: bool) -> String {
+fn pick_lines(raw: &str, coordinator: bool, windows: bool) -> String {
     let mut keep = true;
     let mut out = String::with_capacity(raw.len());
     for line in raw.split_inclusive('\n') {
         match line.trim_end() {
-            "<!-- if coordinator -->" => keep = on,
-            "<!-- if not coordinator -->" => keep = !on,
+            "<!-- if coordinator -->" => keep = coordinator,
+            "<!-- if not coordinator -->" => keep = !coordinator,
+            "<!-- if windows -->" => keep = windows,
+            "<!-- if not windows -->" => keep = !windows,
             "<!-- end -->" => keep = true,
             _ if keep => out.push_str(line),
             _ => {}

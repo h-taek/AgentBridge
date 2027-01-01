@@ -20,7 +20,7 @@ use ergane_core::paths::HomeEnv;
 use ergane_core::templates::{
     CLEANUP_SKILL_DIR_NAME, COORDINATOR_SKILL_DIR_NAME, GUIDE_SKILL_DIR_NAME, InstructionsInput,
     ORCHESTRATION_SKILL_DIR_NAME, SKILL_DIR_NAME, SKILL_INSTALL_ORDER, SKILL_VERSION,
-    render_instructions, render_run_command, render_skill_files, render_skill_md,
+    render_instructions, render_run_command, render_skill_files_for, render_skill_md,
 };
 use ergane_core::trust::{trust_agy_workspace, trust_claude_folder};
 use ergane_core::types::Seat;
@@ -138,30 +138,25 @@ fn golden_pure_and_spec_blocks_match() {
     assert_eq!(run, "'/Users/O'\"'\"'Brien/my home/ergane/bin/ergane'");
     let skills = spec["skills"].as_object().unwrap();
     assert_eq!(skills.len(), SKILL_INSTALL_ORDER.len());
-    // 코디네이터를 껐을 때는 켰을 때와 다른 파일만 따로 적혀 있다(spec/04 1절).
-    let without = spec["skillsWithoutCoordinator"].as_object().unwrap();
-    for (dir, expected, on) in skills
-        .iter()
-        .map(|(dir, files)| (dir, files.clone(), true))
-        .chain(
-            skills
-                .iter()
-                .filter(|(dir, _)| *dir != COORDINATOR_SKILL_DIR_NAME)
-                .map(|(dir, files)| {
-                    let mut files = files.clone();
-                    for (path, body) in without
-                        .get(dir)
-                        .and_then(Value::as_object)
-                        .into_iter()
-                        .flatten()
-                    {
-                        files[path] = body.clone();
-                    }
-                    (dir, files, false)
-                }),
-        )
-    {
-        let actual: BTreeMap<String, String> = render_skill_files(dir, cli_path, on)
+    // 코디네이터를 껐을 때와 윈도우의 글은 다른 파일만 따로 적혀 있다(spec/04 1절).
+    let with = |changed: &str, dir: &str| {
+        let mut files = skills[dir].clone();
+        let changed = spec[changed].get(dir).and_then(Value::as_object);
+        for (path, body) in changed.into_iter().flatten() {
+            files[path] = body.clone();
+        }
+        files
+    };
+    let mut cases = vec![];
+    for (dir, files) in skills {
+        cases.push((dir, files.clone(), true, false));
+        cases.push((dir, with("skillsOnWindows", dir), true, true));
+        if dir != COORDINATOR_SKILL_DIR_NAME {
+            cases.push((dir, with("skillsWithoutCoordinator", dir), false, false));
+        }
+    }
+    for (dir, expected, on, windows) in cases {
+        let actual: BTreeMap<String, String> = render_skill_files_for(dir, cli_path, on, windows)
             .unwrap()
             .into_iter()
             .map(|f| (f.path.to_owned(), f.content))
@@ -179,7 +174,7 @@ fn golden_pure_and_spec_blocks_match() {
                 (path.clone(), body)
             })
             .collect();
-        assert_eq!(actual, expected, "{dir} {on}");
+        assert_eq!(actual, expected, "{dir} 코디네이터 {on} 윈도우 {windows}");
     }
 
     let g_idx = Path::new("/Users/a/ergane/global/profiles/default/index.md");
