@@ -7,7 +7,9 @@ use tokio::process::Command;
 
 use crate::{harness::Harness, registry::Registry};
 
-mod mac;
+#[cfg_attr(windows, path = "win.rs")]
+#[cfg_attr(not(windows), path = "mac.rs")]
+mod imp;
 
 pub type ShellEnv = env::Env;
 
@@ -55,7 +57,7 @@ pub async fn shell_env() -> ShellEnv {
 
 /// 하니스의 실행 파일.
 pub async fn resolve(harness: Harness) -> Option<PathBuf> {
-    mac::find(harness).await
+    imp::find(harness).await
 }
 
 /// A harness command for headless runs: the login environment without the `KEEP_OUT` variables and

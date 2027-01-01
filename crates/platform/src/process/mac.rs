@@ -60,3 +60,24 @@ pub fn alive(pid: u32) -> bool {
     // SAFETY: 신호 0은 보내지 않고 있는지만 본다.
     pid > 0 && unsafe { libc::kill(pid as libc::pid_t, 0) } == 0
 }
+
+pub fn started_ms(pid: u32) -> Option<u64> {
+    let pid = i32::try_from(pid).ok()?;
+    // SAFETY: zeroed는 이 C 구조체의 유효한 값이고, 크기를 넘겨 커널이 그 안에만 쓴다.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: info는 size 바이트의 쓰기 가능한 버퍼다.
+    let n =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    if n != size || info.pbi_status == libc::SZOMB {
+        return None;
+    }
+    Some(info.pbi_start_tvsec * 1000 + info.pbi_start_tvusec / 1000)
+}
+
+pub fn kill(pid: u32) {
+    if pid > 0 {
+        // SAFETY: 이미 끝났으면 ESRCH로 실패하고 만다.
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+    }
+}

@@ -1,6 +1,5 @@
 use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -11,6 +10,10 @@ use serde_json::Value;
 use crate::fsutil::atomic_write;
 use crate::harness::Harness;
 use crate::paths::{HomeEnv, Paths};
+
+#[cfg_attr(windows, path = "home/win.rs")]
+#[cfg_attr(not(windows), path = "home/mac.rs")]
+mod imp;
 
 /// 요약은 글만 정리한다. 코딩용 시스템 프롬프트·도구·프로젝트 지시를 빼 입력을 줄인다.
 const CODEX_CONFIG: &str = r#"model_instructions_file = "instructions.md"
@@ -80,13 +83,12 @@ pub(super) fn prepare(
 
     let key = match harness {
         Harness::Agy => {
-            let keychains = "Library/Keychains";
-            link_once(&home.home.join(keychains), &dir.join(keychains))?;
+            imp::share_credentials(&home.home, &dir)?;
             seed(
                 &dir.join(".gemini/antigravity-cli/cache/onboarding.json"),
                 AGY_ONBOARDING,
             )?;
-            "HOME"
+            ergane_platform::env::HOME_VAR
         }
         Harness::Codex => {
             // 이미 있는 박스에도 지금 설정이 들어가게 매번 쓴다.
@@ -125,8 +127,9 @@ pub(super) fn copies() -> usize {
 
 /// 박스가 사용자의 codex 홈과 같은 폴더인가(`CODEX_HOME`이 박스이거나 `~/.codex`가 박스로 이어진 경우).
 fn is_user_codex_home(home: &HomeEnv, dir: &Path) -> bool {
-    match (fs::metadata(dir), fs::metadata(home.codex_dir())) {
-        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+    use ergane_platform::fs::stat;
+    match (stat(dir), stat(&home.codex_dir())) {
+        (Ok(a), Ok(b)) => a.id == b.id,
         _ => false,
     }
 }
@@ -184,11 +187,9 @@ impl LoginCopy {
         if let Some(tokens) = login.get_mut("tokens").and_then(Value::as_object_mut) {
             tokens.insert("refresh_token".into(), "".into());
         }
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)?;
+        let mut options = fs::OpenOptions::new();
+        let mut file =
+            ergane_platform::fs::private(options.write(true).create_new(true)).open(&path)?;
         file.write_all(login.to_string().as_bytes())
     }
 }
@@ -270,31 +271,6 @@ fn seed(path: &Path, text: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn link_once(target: &Path, path: &Path) -> io::Result<()> {
-    if !present(path)? {
-        fs::create_dir_all(path.parent().expect("box link parent"))?;
-        symlink(target, path)?;
-    }
-    Ok(())
-}
-
-fn make_writable(path: &Path, meta: &fs::Metadata) -> io::Result<()> {
-    if meta.file_type().is_symlink() {
-        return Ok(());
-    }
-    let mode = meta.permissions().mode();
-    if mode & 0o200 == 0 {
-        fs::set_permissions(path, fs::Permissions::from_mode(mode | 0o200))?;
-    }
-    if meta.is_dir() {
-        for entry in fs::read_dir(path)? {
-            let entry = entry?;
-            make_writable(&entry.path(), &fs::symlink_metadata(entry.path())?)?;
-        }
-    }
-    Ok(())
-}
-
 fn remove_box(path: &Path) -> io::Result<()> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
@@ -305,7 +281,7 @@ fn remove_box(path: &Path) -> io::Result<()> {
         return fs::remove_file(path);
     }
 
-    make_writable(path, &meta)?;
+    imp::make_writable(path, &meta)?;
     for _ in 0..5 {
         match fs::remove_dir_all(path) {
             Err(err) if err.kind() == io::ErrorKind::DirectoryNotEmpty => {

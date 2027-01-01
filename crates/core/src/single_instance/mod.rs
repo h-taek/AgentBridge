@@ -1,7 +1,7 @@
 //! 한 기기 하나 보장: `core.lock` 배타 잠금, `core.json`, 남은 소켓 지우기(spec/03 2.1절).
 //! `self-install`(B2-4)도 같은 잠금을 잡는다(spec/03 12.1절).
 
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
 
 use ergane_platform::ipc::Endpoint;
@@ -28,15 +28,15 @@ impl InstanceLock {
             .read(true)
             .write(true)
             .open(path)?;
-        match rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+        match file.try_lock() {
             Ok(()) => Ok(Some(InstanceLock { file })),
-            Err(e) if e == rustix::io::Errno::WOULDBLOCK => Ok(None),
-            Err(e) => Err(e.into()),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(e)) => Err(e),
         }
     }
 
     pub fn release(self) {
-        let _ = rustix::fs::flock(&self.file, rustix::fs::FlockOperation::Unlock);
+        let _ = self.file.unlock();
     }
 }
 

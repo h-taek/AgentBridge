@@ -368,7 +368,7 @@ async fn agy_presence_lock_is_busy() {
 
     // 이 core가 돌리는 세션인데 다른 프로세스가 잠금을 쥐었다: 세션을 끝낸 뒤 busy.
     let holder = std::fs::File::open(&lock).unwrap();
-    rustix::fs::flock(&holder, rustix::fs::FlockOperation::LockExclusive).unwrap();
+    holder.lock().unwrap();
     let e = delete(&mut host, &sid).await.unwrap_err();
     assert_eq!(
         (kind(&e), e["message"].as_str().unwrap()),

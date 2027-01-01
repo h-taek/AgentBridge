@@ -20,7 +20,6 @@ serde_json.workspace = true
 ts-rs.workspace = true
 vt100.workspace = true
 notify.workspace = true
-rustix.workspace = true
 reqwest.workspace = true
 axum.workspace = true
 sha2.workspace = true

@@ -16,11 +16,13 @@
 //! 방식으로 잠그는지는 재지 않았다(메인 List B). 이 core가 그 세션을 돌리고 있으면 잠금을 쥔 것이 우리 agy 자신이므로
 //! 3단계에서 끝낸 뒤에 본다.
 
+use std::fs::TryLockError;
 use std::io::ErrorKind as IoKind;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
+use ergane_platform::process;
 use serde::{Deserialize, Serialize};
 
 use crate::adapter::HarnessLocator;
@@ -308,10 +310,10 @@ pub fn agy_presence_held(home: &HomeEnv, id: &str) -> Result<bool, CoreError> {
         Err(e) => return Err(unreadable(&path, e)),
     };
     // 잡았으면 파일을 닫을 때 풀린다.
-    match rustix::fs::flock(&f, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+    match f.try_lock() {
         Ok(()) => Ok(false),
-        Err(e) if e == rustix::io::Errno::WOULDBLOCK => Ok(true),
-        Err(e) => Err(CoreError::failed(format!(
+        Err(TryLockError::WouldBlock) => Ok(true),
+        Err(TryLockError::Error(e)) => Err(CoreError::failed(format!(
             "{}을 잠가 보지 못했다: {e}",
             path.display()
         ))),
@@ -332,21 +334,6 @@ fn busy_agy() -> CoreError {
 }
 
 // ─── 프로세스 ───
-
-/// 커널이 기록한 그 프로세스의 시작 시각(epoch ms). 없거나 좀비면 `None`.
-pub(crate) fn process_start_ms(pid: u32) -> Option<u64> {
-    let pid = i32::try_from(pid).ok()?;
-    // SAFETY: zeroed는 이 C 구조체의 유효한 값이고, 크기를 넘겨 커널이 그 안에만 쓴다.
-    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-    // SAFETY: info는 size 바이트의 쓰기 가능한 버퍼다.
-    let n =
-        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
-    if n != size || info.pbi_status == libc::SZOMB {
-        return None;
-    }
-    Some(info.pbi_start_tvsec * 1000 + info.pbi_start_tvusec / 1000)
-}
 
 fn now_ms() -> u64 {
     crate::sessions::list::now_ms()
@@ -369,16 +356,12 @@ async fn wait_recorded_command(mark: &CommandMark) {
         tokio::time::sleep(Duration::from_millis(left)).await;
         return;
     };
-    let same = || process_start_ms(pid) == Some(mark.started_at);
+    let same = || process::started_ms(pid) == Some(mark.started_at);
     let deadline = tokio::time::Instant::now() + COMMAND_LIMIT;
     while same() {
         if tokio::time::Instant::now() >= deadline {
-            tracing::warn!(
-                pid,
-                "남은 삭제 명령이 60초 안에 끝나지 않아 SIGKILL을 보낸다"
-            );
-            // SAFETY: 같은 시작 시각을 확인한 pid다.
-            unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+            tracing::warn!(pid, "남은 삭제 명령이 60초 안에 끝나지 않아 강제로 끝낸다");
+            process::kill(pid);
             for _ in 0..50 {
                 if !same() {
                     break;
@@ -469,7 +452,7 @@ async fn run_command(
     if let Some(pid) = child.id() {
         rec.command = Some(CommandMark {
             pid: Some(pid),
-            started_at: process_start_ms(pid).unwrap_or(0),
+            started_at: process::started_ms(pid).unwrap_or(0),
         });
         if let Err(e) = write_record(rec_path, rec) {
             return Ran::Abandoned(e);

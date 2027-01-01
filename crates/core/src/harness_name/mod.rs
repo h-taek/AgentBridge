@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ergane_platform::net;
+use ergane_platform::{ipc, net};
 use serde_json::{Value, json};
 
 use crate::chat_server::ServerKey;
@@ -195,7 +195,8 @@ async fn rename_claude_via_socket(home: &HomeEnv, id: &str, name: &str) -> Resul
         );
         let send = async {
             use tokio::io::AsyncWriteExt;
-            let mut s = tokio::net::UnixStream::connect(sock.unwrap_or_default()).await?;
+            let endpoint = ipc::Endpoint::named(sock.unwrap_or_default());
+            let mut s = ipc::connect(&endpoint).await?;
             s.write_all(frames.as_bytes()).await?;
             s.shutdown().await
         };

@@ -333,6 +333,7 @@ name = "ergane"
 version = "0.13.0"
 dependencies = [
  "ergane-core",
+ "ergane-platform",
  "libc",
  "serde",
  "serde_json",
@@ -358,7 +359,6 @@ dependencies = [
  "regex",
  "reqwest",
  "rusqlite",
- "rustix",
  "serde",
  "serde_json",
  "sha2",

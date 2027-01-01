@@ -10,7 +10,6 @@ use super::names;
 use crate::error::CoreError;
 use crate::fsutil::atomic_write_preserving;
 use crate::git::AGENT_BRANCH_PREFIX;
-use crate::harness_delete::process_start_ms;
 use crate::paths::HomeEnv;
 
 /// 이전이 끝나지 않았음을 알리는 표시(`<루트>/migrate.json`).
@@ -113,7 +112,7 @@ fn is_live(file: &Path, at_key: &str) -> bool {
     };
     u32::try_from(pid)
         .ok()
-        .and_then(process_start_ms)
+        .and_then(ergane_platform::process::started_ms)
         .is_some_and(|started| started <= at)
 }
 

@@ -12,6 +12,9 @@
 mod cli;
 mod client;
 mod hook;
+#[cfg_attr(windows, path = "win.rs")]
+#[cfg_attr(not(windows), path = "mac.rs")]
+mod imp;
 mod limits;
 mod relay;
 
@@ -76,12 +79,9 @@ fn serve(args: &[String]) -> i32 {
     let code = rt.block_on(async move {
         // 신호(로그아웃·kill)를 받아도 화면이 모두 떨어졌을 때와 같은 절차로 내려간다(spec/03 2.1절).
         // core를 띄우는 동안 온 신호도 놓치지 않게 먼저 등록한다.
-        let (mut sigterm, mut sigint) = match (
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()),
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()),
-        ) {
-            (Ok(t), Ok(i)) => (t, i),
-            (Err(e), _) | (_, Err(e)) => {
+        let mut signals = match imp::Signals::listen() {
+            Ok(s) => s,
+            Err(e) => {
                 eprintln!("ergane: 신호 처리기를 등록하지 못했다: {e}");
                 return 1;
             }
@@ -101,8 +101,7 @@ fn serve(args: &[String]) -> i32 {
             Ok(core) => {
                 tokio::select! {
                     () = core.wait_stopped() => {}
-                    _ = sigterm.recv() => core.shutdown(CloseReason::Idle).await,
-                    _ = sigint.recv() => core.shutdown(CloseReason::Idle).await,
+                    () = signals.recv() => core.shutdown(CloseReason::Idle).await,
                 }
                 core.wait_stopped().await;
                 0

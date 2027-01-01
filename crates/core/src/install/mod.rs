@@ -4,6 +4,9 @@
 mod harnesses;
 mod hermes;
 mod hooks;
+#[cfg_attr(windows, path = "win.rs")]
+#[cfg_attr(not(windows), path = "mac.rs")]
+mod imp;
 mod opencode;
 mod skills;
 mod state;
@@ -12,7 +15,6 @@ mod version;
 use std::cmp::Ordering;
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -148,7 +150,7 @@ fn copy_executable_atomically(src: &Path, dst: &Path) -> std::io::Result<()> {
         let mut writer = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         std::io::copy(&mut reader, &mut writer)?;
         writer.flush()?;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+        imp::mark_executable(&tmp)?;
         writer.sync_all()?;
         drop(writer);
         std::fs::rename(&tmp, dst)
@@ -183,14 +185,14 @@ pub fn self_install(home: &HomeEnv, exe: &Path) -> Result<SelfInstallOutcome, Co
     let self_ver = read_binary_version(exe)?;
 
     let paths = Paths::new(home, false);
-    if rename::move_root(home)? == rename::MoveOutcome::OldWindows {
+    if imp::move_old_root(home)? == rename::MoveOutcome::OldWindows {
         return Ok(SelfInstallOutcome::OldWindows);
     }
     std::fs::create_dir_all(paths.root())?;
     let Some(lock) = InstanceLock::try_acquire(&paths.core_lock())? else {
         return Ok(SelfInstallOutcome::CoreRunning);
     };
-    rename::finish_move(home)?;
+    imp::finish_move(home)?;
 
     let installed = home.installed_exe();
     if std::fs::symlink_metadata(&installed).is_ok()

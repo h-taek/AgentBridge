@@ -27,7 +27,6 @@ serde_json = { version = "1.0.157", features = ["preserve_order"] }
 ts-rs = { version = "12.0.1", features = ["serde-json-impl", "no-serde-warnings"] }
 portable-pty = "0.9.0"
 notify = "9.0.0"
-rustix = { version = "1.1.6", features = ["fs"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"] }
 axum = "0.8.9"
 sha2 = "0.11.3"

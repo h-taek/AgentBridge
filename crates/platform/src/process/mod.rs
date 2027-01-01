@@ -79,6 +79,16 @@ impl Group {
     }
 }
 
+/// 이 프로세스 하나가 시작한 시각(1970년부터의 ms). 이미 끝났으면 없다. 번호가 다른 프로세스에 다시 쓰였는지 가릴 때 쓴다.
+pub fn started_ms(pid: u32) -> Option<u64> {
+    imp::started_ms(pid)
+}
+
+/// 우리가 거두지 않는 프로세스를 강제로 끝낸다(앞 core가 남긴 것). Windows는 자손까지 끝낸다.
+pub fn kill(pid: u32) {
+    imp::kill(pid);
+}
+
 /// 현재 사용자의 이 프로세스가 아직 있는가.
 pub fn alive(pid: u32) -> bool {
     imp::alive(pid)

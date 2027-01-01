@@ -78,11 +78,7 @@ pub fn run(args: &[String]) -> i32 {
         .build()
         .expect("tokio runtime");
     let result = rt.block_on(async {
-        tokio::time::timeout(
-            limit,
-            client::call(&paths.core_sock(), &hello, "cli.run", params),
-        )
-        .await
+        tokio::time::timeout(limit, client::call(&paths, &hello, "cli.run", params)).await
     });
     match result {
         Err(_) => {

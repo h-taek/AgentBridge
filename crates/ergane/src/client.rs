@@ -1,19 +1,18 @@
 //! CLI·훅이 core에 요청 하나를 보내고 답을 받는 짧은 연결.
 
 use std::collections::VecDeque;
-use std::path::Path;
 
 use ergane_core::CoreError;
+use ergane_core::paths::Paths;
 use ergane_core::protocol::codec::{LineSplitter, encode_request};
 use ergane_core::protocol::{HelloParams, RpcError};
+use ergane_platform::ipc::{self, Endpoint, ReadHalf};
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::UnixStream;
-use tokio::net::unix::OwnedReadHalf;
 
 #[derive(Debug)]
 pub enum CallError {
-    /// 소켓에 붙지 못했다(core가 떠 있지 않다).
+    /// core에 붙지 못했다(core가 떠 있지 않다).
     Connect,
     /// core가 오류로 답했다.
     Rpc(CoreError),
@@ -23,7 +22,7 @@ pub enum CallError {
 
 /// 답 줄 읽기. 16MiB를 넘는 줄은 오류다.
 struct Reader {
-    rd: OwnedReadHalf,
+    rd: ReadHalf,
     splitter: LineSplitter,
     lines: VecDeque<Vec<u8>>,
 }
@@ -71,14 +70,14 @@ impl Reader {
 
 /// `hello` 뒤에 요청 하나를 보내고 결과를 받는다.
 pub async fn call(
-    sock: &Path,
+    paths: &Paths,
     hello: &HelloParams,
     method: &str,
     params: Value,
 ) -> Result<Value, CallError> {
-    let stream = UnixStream::connect(sock)
-        .await
-        .map_err(|_| CallError::Connect)?;
+    let connect =
+        async { ipc::connect(&Endpoint::find(&paths.core_sock(), &paths.core_json())?).await };
+    let stream = connect.await.map_err(|_| CallError::Connect)?;
     let (rd, mut wr) = stream.into_split();
     let mut reader = Reader {
         rd,
