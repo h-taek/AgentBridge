@@ -829,6 +829,11 @@ dependencies = [
 [[package]]
 name = "ergane-shared"
 version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tokio",
+]
 
 [[package]]
 name = "errno"
