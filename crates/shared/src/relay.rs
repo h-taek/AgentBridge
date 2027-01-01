@@ -127,6 +127,8 @@ struct Inner {
 #[derive(Default)]
 struct State {
     closed: bool,
+    /// 상대가 통로를 열 수 있다(`relay` 쪽). 통로는 앱만 연다.
+    accepts: bool,
     last: u32,
     channels: HashMap<u32, Channel>,
     /// 여유와 상관없이 먼저 보낼 프레임.
@@ -149,6 +151,8 @@ struct Channel {
     at: usize,
     /// 읽어 냈지만 아직 여유로 돌려주지 않은 양.
     eaten: usize,
+    /// 상대가 더 보내도 되는 양.
+    room: usize,
     outbox: Vec<u8>,
     credit: usize,
     /// `ready`에 들어 있다.
@@ -181,6 +185,7 @@ impl State {
             inbox: VecDeque::new(),
             at: 0,
             eaten: 0,
+            room: WINDOW,
             outbox: Vec::new(),
             credit: WINDOW,
             queued: false,
@@ -246,18 +251,22 @@ impl State {
 
     fn receive(&mut self, id: u32, kind: u8, body: Vec<u8>) -> io::Result<Option<Asked>> {
         match kind {
-            OPEN => {
+            OPEN if self.accepts => {
                 let to = serde_json::from_slice(&body)?;
                 self.add(id);
                 return Ok(Some(Asked::Open(id, to)));
             }
             DATA => {
-                if let Some(c) = self.channels.get_mut(&id)
-                    && !c.left
-                    && !body.is_empty()
-                {
-                    c.inbox.push_back(body);
-                    wake(&mut c.reader);
+                // 없는 통로면 이쪽이 먼저 닫은 것이다.
+                if let Some(c) = self.channels.get_mut(&id) {
+                    c.room = c
+                        .room
+                        .checked_sub(body.len())
+                        .ok_or(ErrorKind::InvalidData)?;
+                    if !c.left && !body.is_empty() {
+                        c.inbox.push_back(body);
+                        wake(&mut c.reader);
+                    }
                 }
             }
             CLOSE => self.end(id, Peer::Closed),
@@ -287,7 +296,7 @@ impl State {
                     });
                 }
             }
-            // 모르는 종류는 프레임이 어긋난 것이다.
+            // 모르는 종류이거나 앱에 온 '열기'다. 규약이 어긋났다.
             _ => return Err(ErrorKind::InvalidData.into()),
         }
         Ok(None)
@@ -352,10 +361,14 @@ impl Mux {
     fn start(
         from: impl AsyncRead + Send + Unpin + 'static,
         to: impl AsyncWrite + Send + Unpin + 'static,
+        accepts: bool,
     ) -> (Mux, mpsc::UnboundedReceiver<Asked>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let inner = Arc::new(Inner {
-            state: Mutex::default(),
+            state: Mutex::new(State {
+                accepts,
+                ..State::default()
+            }),
             work: Notify::new(),
             closed: watch::Sender::new(false),
         });
@@ -377,7 +390,7 @@ impl Mux {
         from: impl AsyncRead + Send + Unpin + 'static,
         to: impl AsyncWrite + Send + Unpin + 'static,
     ) -> Mux {
-        Mux::start(from, to).0
+        Mux::start(from, to, false).0
     }
 
     /// 통로를 연다. 답을 기다리지 않는다: 그곳에 붙지 못했으면 읽을 때 그 사유로 실패한다.
@@ -483,6 +496,7 @@ impl AsyncRead for Stream {
             c.eaten += n;
             // 읽을 때마다 돌려주면 작은 프레임이 오가기만 한다.
             if c.eaten >= WINDOW / 4 {
+                c.room += c.eaten;
                 let back = (std::mem::take(&mut c.eaten) as u32).to_be_bytes();
                 st.first.push_back(frame(self.id, CREDIT, &back));
                 self.mux.work.notify_one();
@@ -572,7 +586,7 @@ pub async fn serve(
     let line = format!("{MARK}{PROTOCOL} {}\n", serde_json::to_string(hello)?);
     to.write_all(line.as_bytes()).await?;
     to.flush().await?;
-    let (mux, mut asked) = Mux::start(from, to);
+    let (mux, mut asked) = Mux::start(from, to, true);
     let door = Arc::new(door);
     while let Some(new) = asked.recv().await {
         let (door, inner) = (door.clone(), mux.0.clone());
@@ -676,5 +690,32 @@ mod tests {
         // 여유에 더해 프레임 하나와 중간 버퍼만큼만 앞서 나간다.
         let sent = *flood.borrow();
         assert!(sent < WINDOW + 2 * FRAME, "{sent}");
+    }
+
+    // 잡는 결함: 규약이 어긋난 상대가 보낸 것을 받아들여, 통로를 제멋대로 열거나 데이터를 메모리에 끝없이 쌓는다.
+    #[tokio::test]
+    async fn a_peer_that_breaks_the_protocol_is_cut_off() {
+        for opens in [true, false] {
+            let (near, mut far) = tokio::io::duplex(4 * FRAME);
+            let (from, to) = tokio::io::split(near);
+            let mux = Mux::attach(from, to);
+            let mut stream = mux.open(To::Core);
+            if opens {
+                let open = frame(2, OPEN, &encode(&To::Core));
+                far.write_all(&open).await.unwrap();
+            } else {
+                // 준 여유까지는 받는다.
+                for _ in 0..WINDOW / FRAME {
+                    let full = frame(1, DATA, &vec![0; FRAME]);
+                    far.write_all(&full).await.unwrap();
+                }
+                stream.read_exact(&mut [0; 1]).await.unwrap();
+                assert!(!mux.is_closed());
+                far.write_all(&frame(1, DATA, &[0])).await.unwrap();
+            }
+            tokio::time::timeout(Duration::from_secs(5), mux.closed())
+                .await
+                .unwrap_or_else(|_| panic!("연결을 끝낸다(열기 {opens})"));
+        }
     }
 }
