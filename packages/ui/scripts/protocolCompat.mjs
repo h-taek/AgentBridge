@@ -61,8 +61,8 @@ export function checkCompat(oldDir, newDir, tsc) {
     writeFileSync(check, compatSource(oldDir, newDir, names));
     try {
       execFileSync(
-        tsc,
-        ['--noEmit', '--strict', '--target', 'es2022', '--module', 'esnext', '--moduleResolution', 'bundler', '--skipLibCheck', check],
+        process.execPath,
+        [tsc, '--noEmit', '--strict', '--target', 'es2022', '--module', 'esnext', '--moduleResolution', 'bundler', '--skipLibCheck', check],
         { stdio: 'pipe', encoding: 'utf8' },
       );
     } catch (e) {

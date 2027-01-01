@@ -5,12 +5,14 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { claimDevNumber } from './devBuild.mjs';
+import { windows } from './platform/win.mjs';
 
 const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const number = claimDevNumber(repo);
 const version = `${JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version}-dev.${number}`;
 console.log(`package-extension-dev: ${version}`);
-execFileSync('npm', ['run', 'package', '--', version, '--no-update-package-json'], {
+execFileSync(windows ? 'npm.cmd' : 'npm', ['run', 'package', '--', version, '--no-update-package-json'], {
+  shell: windows,
   cwd: repo,
   stdio: 'inherit',
   env: { ...process.env, ERGANE_DEV_NUMBER: String(number) },

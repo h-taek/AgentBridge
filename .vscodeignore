@@ -21,6 +21,7 @@
 # schemas/   — 설정 파일 스키마 (매니페스트 jsonValidation이 가리킨다)
 !apps/extension/out/**
 !apps/extension/bin/ergane
+!apps/extension/bin/ergane.exe
 !apps/extension/media/**
 !apps/extension/l10n/**
 !schemas/settings.schema.json

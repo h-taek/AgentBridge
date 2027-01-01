@@ -25,7 +25,7 @@ import { checkCompat, readProtocol, release, releasedDirs } from '../packages/ui
 const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const repoSamplesDir = join(repo, 'crates/core/tests/protocol_samples');
 const protocolDir = join(repo, 'packages/ui/src/protocol');
-const tsc = join(repo, 'node_modules/.bin/tsc');
+const tsc = join(repo, 'node_modules/typescript/bin/tsc');
 const releasedRoot = join(repo, 'packages/ui/protocol-released');
 const update = process.argv.includes('--update');
 const releasing = process.argv.includes('--release');
@@ -149,8 +149,8 @@ try {
   writeFileSync(check, lines.join('\n') + '\n');
   try {
     execFileSync(
-      tsc,
-      ['--noEmit', '--strict', '--target', 'es2022', '--module', 'esnext', '--moduleResolution', 'bundler', '--skipLibCheck', check],
+      process.execPath,
+      [tsc, '--noEmit', '--strict', '--target', 'es2022', '--module', 'esnext', '--moduleResolution', 'bundler', '--skipLibCheck', check],
       { stdio: 'pipe', encoding: 'utf8' },
     );
   } catch (e) {

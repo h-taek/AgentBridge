@@ -8,7 +8,7 @@ import { checkCompat } from '../scripts/protocolCompat.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const protocol = join(here, '../src/protocol');
-const tsc = join(here, '../../../node_modules/.bin/tsc');
+const tsc = join(here, '../../../node_modules/typescript/bin/tsc');
 
 /** 지금 타입을 복사하고 파일마다 [찾을 글, 바꿀 글]을 적용한다. 찾을 글이 없으면 시험 준비가 틀린 것이다. */
 function variant(root: string, name: string, edits: Record<string, [string, string][]>): string {

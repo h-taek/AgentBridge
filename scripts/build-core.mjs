@@ -13,10 +13,11 @@
 // cargo만으로 만든 빌드는 '<version>+dev.local'이다(crates/core/build.rs).
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { coreVersion } from './devBuild.mjs';
+import { windows } from './platform/win.mjs';
 
 const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const dist = process.argv.includes('--dist');
@@ -71,18 +72,26 @@ function devVersion() {
 const devNumber = process.env.ERGANE_DEV_NUMBER;
 const version = !dist ? devVersion() : devNumber ? `${semver}-dev.${devNumber}` : semver;
 
-run('cargo', ['build', '--release', '-p', 'ergane'], {
+const triple = windows ? 'x86_64-pc-windows-msvc' : null;
+const exeName = windows ? 'ergane.exe' : 'ergane';
+const targetDir = resolve(repo, process.env.CARGO_TARGET_DIR || 'target');
+run('cargo', ['build', '--release', '-p', 'ergane', ...(triple ? ['--target', triple] : [])], {
   env: { ...process.env, ERGANE_BUILD_VERSION: version },
 });
 
 // 제자리에서 덮어쓰지 않고 새 파일로 바꿔 넣는다. 도는 개발 core가 같은 파일을 쓰고 있을 때 제자리에 쓰면
 // macOS가 서명 캐시가 어긋난 새 실행을 SIGKILL로 죽인다(다른 창의 F5·개발 앱이 띄운 core가 돌 때).
 function place(binDir) {
-  const target = join(binDir, 'ergane');
+  const target = join(binDir, exeName);
   mkdirSync(binDir, { recursive: true });
   const tmp = `${target}.${process.pid}.tmp`;
-  copyFileSync(join(repo, 'target/release/ergane'), tmp);
-  chmodSync(tmp, 0o755);
+  copyFileSync(join(targetDir, ...(triple ? [triple] : []), 'release', exeName), tmp);
+  if (!windows) chmodSync(tmp, 0o755);
+  if (windows && existsSync(target)) {
+    const old = `${target}.old`;
+    rmSync(old, { force: true });
+    renameSync(target, old);
+  }
   renameSync(tmp, target);
   return target;
 }
@@ -93,11 +102,11 @@ if (wantExtension) {
   const schema = execFileSync(exe, ['settings-schema'], { encoding: 'utf8' });
   mkdirSync(join(repo, 'schemas'), { recursive: true });
   writeFileSync(join(repo, 'schemas/settings.schema.json'), schema);
-  placed.push('apps/extension/bin/ergane', 'schemas/settings.schema.json');
+  placed.push(`apps/extension/bin/${exeName}`, 'schemas/settings.schema.json');
 }
 if (wantDesktop) {
   place(join(repo, 'apps/desktop/src-tauri/bin'));
-  placed.push('apps/desktop/src-tauri/bin/ergane');
+  placed.push(`apps/desktop/src-tauri/bin/${exeName}`);
 }
 
 console.log(`build-core: ${version} → ${placed.join(', ')}`);
