@@ -255,7 +255,7 @@ async fn open_page(tc: &TestCore) -> Page {
     let real = ergane_platform::path::real(&root)
         .unwrap()
         .join("page.html");
-    assert_eq!(resolved["file"].as_str().unwrap(), real.to_str().unwrap());
+    assert_eq!(resolved["file"], ergane_platform::path::stored(&real));
     Page {
         host,
         viewer_id,
@@ -622,14 +622,24 @@ async fn viewer_server_sends_no_cors_headers_and_listens_on_loopback_only() {
         assert!(!head.contains("access-control-"), "{method} {path}: {head}");
     }
 
-    let out = std::process::Command::new("lsof")
-        .args(["-nP", &format!("-iTCP:{}", p.port), "-sTCP:LISTEN"])
+    let (tool, args) = if cfg!(windows) {
+        ("netstat", ["-a", "-n", "-p", "tcp"])
+    } else {
+        ("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-a"])
+    };
+    let out = std::process::Command::new(tool)
+        .args(args)
         .output()
-        .expect("lsof");
+        .expect(tool);
     let text = String::from_utf8_lossy(&out.stdout);
-    let listens: Vec<&str> = text.lines().filter(|l| l.contains("LISTEN")).collect();
+    let listens: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains("LISTEN"))
+        .flat_map(str::split_whitespace)
+        .filter(|w| w.ends_with(&format!(":{}", p.port)))
+        .collect();
     assert!(!listens.is_empty(), "듣는 소켓을 찾지 못했다: {text}");
     for l in listens {
-        assert!(l.contains(&format!("127.0.0.1:{}", p.port)), "{l}");
+        assert_eq!(l, format!("127.0.0.1:{}", p.port));
     }
 }

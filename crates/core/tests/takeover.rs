@@ -101,7 +101,7 @@ fn list_tree(dir: &Path) -> Vec<String> {
         es.sort_by_key(|e| e.file_name());
         for e in es {
             let p = e.path();
-            let rel = p.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+            let rel = ergane_platform::path::stored(p.strip_prefix(root).unwrap());
             if p.is_dir() && !p.is_symlink() {
                 out.push(format!("{rel}/"));
                 walk(&p, root, out);
@@ -123,7 +123,7 @@ fn mask_marks(s: &str) -> String {
 }
 
 fn result_json(r: &TakeoverResult, base: &Path) -> Value {
-    let rel = |s: &str| s.replace(&base.to_string_lossy().into_owned(), "<base>");
+    let rel = |s: &str| s.replace(&ergane_platform::path::stored(base), "<base>");
     match r {
         TakeoverResult::None => json!({"kind": "none"}),
         TakeoverResult::TookOver { from_id, to_id } => {
@@ -180,7 +180,7 @@ fn run_setup(sc: &Scene, name: &str) -> (PathBuf, Vec<(&'static str, PathBuf)>) 
             m.insert("workspaceId".into(), json!("copy-0000"));
             m.insert(
                 "workspacePath".into(),
-                json!(p("proj-copy").to_string_lossy()),
+                json!(ergane_platform::path::stored(&p("proj-copy"))),
             );
             write_raw(&copy.join("workspace.json"), &m).unwrap();
             let new = p("renamed");
@@ -271,9 +271,7 @@ async fn golden_takeover_scenes() {
             .iter()
             .map(|(repo, trees)| {
                 let rel = |p: &Path| {
-                    p.strip_prefix(&sc.base)
-                        .unwrap()
-                        .to_string_lossy()
+                    ergane_platform::path::stored(p.strip_prefix(&sc.base).unwrap())
                         .replacen("h/ergane/", "store/", 1)
                 };
                 json!({"repo": rel(repo), "trees": trees.iter().map(|t| rel(t)).collect::<Vec<_>>()})
@@ -300,7 +298,7 @@ async fn golden_takeover_scenes() {
             "projects": list_tree(&sc.base.join("projects")),
         });
         let mut text = serde_json::to_string(&got).unwrap();
-        text = text.replace(&sc.base.to_string_lossy().into_owned(), "<base>");
+        text = text.replace(&ergane_platform::path::stored(&sc.base), "<base>");
         // 기억 키(`<이름>-<8자>`)가 id(`<이름>-<4자>`)를 앞에 품으므로 키를 먼저 바꾼다.
         for (label, dir) in &labels {
             text = text.replace(

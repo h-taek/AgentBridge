@@ -57,3 +57,8 @@ pub fn on_stop(log: Option<&str>, exit: Option<i32>) {
 pub fn on_hangup(log: &str) {
     on_stop(Some(log), Some(129));
 }
+
+/// 메모리를 잘못 건드린 것처럼 끝난다(`STATUS_ACCESS_VIOLATION`).
+pub fn crash() -> ! {
+    std::process::exit(0xC000_0005_u32 as i32)
+}

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use ergane_core::Core;
 use ergane_core::contracts::fake::FakeSessionDirectory;
 use ergane_core::protocol::CliRunResult;
+use ergane_platform::ipc::Listener;
 
 // 잡는 결함: 우리 앱 밖 세션·루트 밖 신원·core 없음에서 문구나 종료 코드가 spec과 달라 에이전트가 잘못 판단한다.
 #[test]
@@ -142,34 +143,37 @@ fn unrepresentable_for_is_argument_error() {
     );
 }
 
-/// `hello`에 오류로 답하는 가짜 core. 받은 첫 줄을 읽고 `kind`·`message`로 답한 뒤 닫는다.
+/// `hello`에 오류로 답하는 가짜 core를 홈에 둔다. 받은 첫 줄을 읽고 `kind`·`message`로 답한 뒤 닫는다.
 fn fake_core_rejecting_hello(
-    sock: &std::path::Path,
+    root: &std::path::Path,
     kind: &'static str,
-) -> std::thread::JoinHandle<()> {
-    use std::io::{BufRead, BufReader, Write};
-    let listener = std::os::unix::net::UnixListener::bind(sock).unwrap();
-    std::thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
-        let mut line = String::new();
-        BufReader::new(&stream).read_line(&mut line).unwrap();
+) -> tokio::task::JoinHandle<()> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let mut listener = Listener::bind(&root.join("core.sock")).unwrap();
+    let info = serde_json::json!({ "endpoint": listener.endpoint().published() });
+    std::fs::write(root.join("core.json"), info.to_string()).unwrap();
+    tokio::spawn(async move {
+        let mut stream = BufReader::new(listener.accept().await.unwrap());
+        stream.read_line(&mut String::new()).await.unwrap();
         let reply = serde_json::json!({
             "jsonrpc": "2.0", "id": 1,
             "error": { "code": -32000, "message": format!("거절 {kind}"), "data": { "kind": kind } }
         });
-        let mut w = &stream;
-        writeln!(w, "{reply}").unwrap();
+        let reply = format!("{reply}\n");
+        stream.write_all(reply.as_bytes()).await.unwrap();
+        // 상대가 답을 읽고 끊을 때까지 둔다. Windows pipe는 먼저 닫으면 읽지 않은 답이 사라진다.
+        let _ = stream.read_line(&mut String::new()).await;
     })
 }
 
 // 잡는 결함: core가 `hello`·요청 단계에서 오류로 답할 때 CLI 종료 코드가 spec과 다르다. 신원·인자 거절(`invalid`)은 2,
 // 버전 불일치·못 찾음·내려가는 중 같은 나머지는 1이어야 에이전트가 '다시 시도할 일'과 '고칠 일'을 가른다.
-#[test]
-fn core_errors_before_the_handler_map_to_exit_codes() {
+#[tokio::test(flavor = "multi_thread")]
+async fn core_errors_before_the_handler_map_to_exit_codes() {
     let home = common::temp_home();
     let ws = home.path().join("ergane/workspaces/app-1a2b");
-    std::fs::create_dir_all(home.path().join("ergane")).unwrap();
-    let sock = home.path().join("ergane/core.sock");
+    let root = home.path().join("ergane");
+    std::fs::create_dir_all(&root).unwrap();
     for (kind, want_code, want_err) in [
         ("invalid", 2, "ergane: 거절 invalid\n"),
         ("not-found", 1, "ergane: 거절 not-found\n"),
@@ -180,15 +184,15 @@ fn core_errors_before_the_handler_map_to_exit_codes() {
             "CLI와 core의 버전이 맞지 않는다. Ergane 화면을 다시 연다.\n",
         ),
     ] {
-        let _ = std::fs::remove_file(&sock);
-        let server = fake_core_rejecting_hello(&sock, kind);
+        let _ = std::fs::remove_file(root.join("core.sock"));
+        let server = fake_core_rejecting_hello(&root, kind);
         let out = common::command(home.path())
             .arg("context")
             .env("ERGANE_WS_DIR", &ws)
             .env("ERGANE_WS_SESSION", "s1")
             .output()
             .unwrap();
-        server.join().unwrap();
+        server.await.unwrap();
         assert_eq!(out.status.code(), Some(want_code), "{kind}");
         assert_eq!(String::from_utf8_lossy(&out.stderr), want_err, "{kind}");
     }

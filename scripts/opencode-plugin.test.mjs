@@ -1,10 +1,11 @@
 // opencode 플러그인(crates/core/src/install/opencode/)의 동작 시험. 채울 자리는 설치 때 core가 채우는 값의 모양으로 채운다.
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
+import { writeFake } from './fakeProgram.mjs';
 
 const src = resolve(fileURLToPath(new URL('../crates/core/src/install/opencode', import.meta.url)));
 
@@ -71,9 +72,7 @@ test('화면 플러그인은 자기가 시작을 알린 턴의 종료만 순서�
   delete process.env.ERGANE_WS_SESSION;
   const dir = mkdtempSync(join(tmpdir(), 'erg-oc-'));
   const log = join(dir, 'log');
-  const cli = join(dir, 'cli');
-  writeFileSync(cli, `#!/bin/sh\nread -r line\necho "$5 $line" >> '${log}'\n`);
-  chmodSync(cli, 0o755);
+  const cli = writeFake(join(dir, 'cli'), [['log-hook', log]]);
   const tabs = join(dir, 'tabs');
   const plugin = await load('tui.js', dir, { TABS: tabs, CLI: cli });
   let view = 'ses_a';
@@ -86,7 +85,7 @@ test('화면 플러그인은 자기가 시작을 알린 턴의 종료만 순서�
   Object.assign(process.env, { ERGANE_WS_SESSION: 's1', ERGANE_WS_DIR: '/w' });
   const stop = plugin.setup(ctx);
   t.after(stop);
-  assert.equal(readFileSync(join(tabs, 'ses_a'), 'utf8'), '/w/sessions/s1/ergane-instructions.md');
+  assert.equal(readFileSync(join(tabs, 'ses_a'), 'utf8'), join('/w/sessions/s1/ergane-instructions.md'));
 
   const fire = (kind, sessionID) => on[`session.execution.${kind}`]({ data: { sessionID } });
   fire('started', 'ses_a');
@@ -97,8 +96,8 @@ test('화면 플러그인은 자기가 시작을 알린 턴의 종료만 순서�
   for (let i = 0; i < 100 && (!existsSync(log) || readFileSync(log, 'utf8').split('\n').length < 3); i++)
     await new Promise((r) => setTimeout(r, 50));
   assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [
-    'session.execution.started {"session_id":"ses_a"}',
-    'session.execution.interrupted {"session_id":"ses_a"}',
+    '/w|s1|session.execution.started|{"session_id":"ses_a"}',
+    '/w|s1|session.execution.interrupted|{"session_id":"ses_a"}',
   ]);
   stop();
   assert.equal(existsSync(join(tabs, 'ses_a')), false);

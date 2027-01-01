@@ -597,14 +597,17 @@ mod tests {
         install_hooks(&home, Harness::Codex).unwrap();
         assert!(!is_codex_hooks_trusted(&home));
 
-        let hooks_path = hook_file_path(&home, Harness::Codex);
+        let hooks_path = ergane_platform::path::native(&hook_file_path(&home, Harness::Codex));
+        // codex는 `\\`가 든 키를 작은따옴표로 적는다.
+        let quote = if cfg!(windows) { '\'' } else { '"' };
+        let key = |rest: &str| format!("{quote}{}:{rest}{quote}", hooks_path.display());
         let toml_path = codex_config_toml_path(&home);
         let mut toml = std::fs::read_to_string(&toml_path).unwrap();
         toml.push_str(&format!(
-            "\n[hooks.state.\"{}:user_prompt_submit:1:0\"]\ntrusted_hash = \"sha256:aaa\"\n\n\
-             [hooks.state.\"{}:stop:0:0\"]\ntrusted_hash = \"sha256:bbb\"\n",
-            hooks_path.display(),
-            hooks_path.display()
+            "\n[hooks.state.{}]\ntrusted_hash = \"sha256:aaa\"\n\n\
+             [hooks.state.{}]\ntrusted_hash = \"sha256:bbb\"\n",
+            key("user_prompt_submit:1:0"),
+            key("stop:0:0")
         ));
         std::fs::write(&toml_path, &toml).unwrap();
         assert!(
@@ -612,8 +615,8 @@ mod tests {
             "새로 더한 Interrupt 훅을 신뢰하지 않았으면 안내가 떠야 한다"
         );
         toml.push_str(&format!(
-            "\n[hooks.state.\"{}:interrupt:0:0\"]\ntrusted_hash = \"sha256:ccc\"\n",
-            hooks_path.display()
+            "\n[hooks.state.{}]\ntrusted_hash = \"sha256:ccc\"\n",
+            key("interrupt:0:0")
         ));
         std::fs::write(&toml_path, toml).unwrap();
         assert!(is_codex_hooks_trusted(&home));

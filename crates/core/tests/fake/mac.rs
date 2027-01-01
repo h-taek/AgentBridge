@@ -45,3 +45,10 @@ pub fn on_stop(log: Option<&str>, exit: Option<i32>) {
 pub fn on_hangup(log: &str) {
     on(libc::SIGHUP, "STOP", Some(log), Some(129));
 }
+
+/// 메모리를 잘못 건드린 것처럼 끝난다.
+pub fn crash() -> ! {
+    // SAFETY: 이 프로세스에만 보낸다.
+    unsafe { libc::kill(libc::getpid(), libc::SIGKILL) };
+    unreachable!()
+}

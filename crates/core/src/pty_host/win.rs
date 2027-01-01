@@ -479,7 +479,7 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
-    use crate::contracts::{PtyHandle, PtyHost};
+    use crate::contracts::PtyHost;
     use crate::pty_host::SystemPtyHost;
     use crate::types::SessionKind;
 

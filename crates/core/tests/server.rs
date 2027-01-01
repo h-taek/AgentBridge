@@ -1925,8 +1925,11 @@ async fn deferred_rename_failure_raises_notice_and_reverts_only_known_name() {
             std::fs::create_dir_all(&annotations).unwrap();
             ergane_platform::testing::deny_write(&annotations);
         } else {
-            // annotations 폴더 자리가 파일이라 넣기도 읽기도 실패한다.
-            std::fs::write(&annotations, "막는 파일").unwrap();
+            // 넣기도 읽기도 실패한다.
+            std::fs::create_dir_all(&annotations).unwrap();
+            std::fs::write(annotations.join("g9.pbtxt"), "title:\"하니스 이름\"").unwrap();
+            ergane_platform::testing::deny_write(&annotations);
+            ergane_platform::testing::deny_read(&annotations);
         }
         a.request("session.detach", json!({ "sessionId": sid }))
             .await
@@ -1944,9 +1947,7 @@ async fn deferred_rename_failure_raises_notice_and_reverts_only_known_name() {
             .next_event_named("notice", Duration::from_secs(10))
             .await
             .expect("rename-failed 알림");
-        if readable {
-            ergane_platform::testing::allow(&annotations);
-        }
+        ergane_platform::testing::allow(&annotations);
         assert_eq!(
             notice["params"]["kind"], "rename-failed",
             "readable={readable}"

@@ -7,7 +7,7 @@ use std::process::Command;
 pub const BIN: &str = env!("CARGO_BIN_EXE_ergane");
 
 /// 지우는 환경 변수.
-const CLEARED_ENV: &[&str] = &[
+pub const CLEARED_ENV: &[&str] = &[
     "CODEX_HOME",
     "CLAUDE_CONFIG_DIR",
     "CODEX_THREAD_ID",

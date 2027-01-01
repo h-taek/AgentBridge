@@ -11,6 +11,8 @@ use ergane_core::registry::BoxFuture;
 use ergane_core::types::SessionKind;
 use ergane_core::workspace_store::{self, SessionPatch};
 use ergane_core::{Core, CoreError};
+use ergane_platform::ipc::Listener;
+use ergane_platform::path::stored;
 use ergane_platform::testing::{allow, deny_read, deny_write, freeze};
 use fake_harness::{Rig, RigOptions, after, run_script, until};
 use serde_json::{Value, json};
@@ -31,7 +33,7 @@ async fn new_and_resumed_args_follow_harness_table() {
         .as_str()
         .unwrap()
         .to_owned();
-    let root = rig.core.paths().root().to_string_lossy().into_owned();
+    let root = stored(rig.core.paths().root());
     let extra = json!({ "title": "이름", "prompt": "첫 말", "model": "m1", "effort": "high" });
     let turns = rig.core.paths().turns_jsonl(&ws);
 
@@ -41,7 +43,7 @@ async fn new_and_resumed_args_follow_harness_table() {
         let sdir = rig.core.paths().session_dir(&ws, &sid);
         let s = |x: &str| x.to_owned();
         assert_eq!(plan.env["ERGANE_WS_SESSION"], sid);
-        assert_eq!(plan.env["ERGANE_WS_DIR"], ws_dir.to_string_lossy());
+        assert_eq!(plan.env["ERGANE_WS_DIR"], stored(&ws_dir));
         assert!(plan.env.contains_key("ERGANE_CLI"));
         assert_eq!((plan.cols, plan.rows), (100, 30));
         let args = plan.args.clone();
@@ -54,9 +56,9 @@ async fn new_and_resumed_args_follow_harness_table() {
                         s("--session-id"),
                         sid.clone(),
                         s("--add-dir"),
-                        ws_dir.to_string_lossy().into_owned(),
+                        stored(&ws_dir),
                         s("--append-system-prompt-file"),
-                        file.to_string_lossy().into_owned(),
+                        stored(&file),
                         s("--model"),
                         s("m1"),
                         s("--effort"),
@@ -110,7 +112,7 @@ async fn new_and_resumed_args_follow_harness_table() {
                         s("--add-dir"),
                         proj.clone(),
                         s("--add-dir"),
-                        agy_dir.to_string_lossy().into_owned(),
+                        stored(&agy_dir),
                         s("--model"),
                         s("m1-high"),
                         s("--dangerously-skip-permissions"),
@@ -242,16 +244,16 @@ async fn claude_launch_trusts_workspace_data_folder_only() {
 
     rig.create(&mut a, "claude", json!({})).await;
     let plan = rig.pty.last_plan();
-    assert_eq!(after(&plan.args, "--add-dir"), ws_dir.to_str());
+    assert_eq!(after(&plan.args, "--add-dir"), Some(&*stored(&ws_dir)));
 
     let parsed: Value = serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
     let projects = parsed["projects"].as_object().unwrap();
     assert_eq!(
-        projects[ws_dir.to_str().unwrap()]["hasTrustDialogAccepted"],
+        projects[&stored(&ws_dir)]["hasTrustDialogAccepted"],
         json!(true)
     );
     assert!(
-        !projects.contains_key(plan.cwd.to_str().unwrap()),
+        !projects.contains_key(&stored(&plan.cwd)),
         "사용자 프로젝트 폴더는 기록하지 않는다: {projects:?}"
     );
 }
@@ -1557,7 +1559,6 @@ async fn another_sessions_conversation_is_not_taken() {
 // 지우면 삭제 목록에 그 id가 없어 새 하니스 기록이 남는다. 실패로 답하면서 띄운 PTY를 남긴다.
 // 기대값 출처: spec/03 7.2절(띄운 직후 그 id를 `modelSessionId`로 적는다), 7.6절 전부 되거나 전부 안 됨(최종 수정 라운드 3
 // 메인 판정 H1-3). 기록 쓰기만 실패시키려고 `workspace.json`에 변경 불가 표시를 건다(macOS).
-#[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread")]
 async fn open_fails_when_fresh_claude_id_is_not_recorded() {
     let rig = Rig::start().await;
@@ -1616,10 +1617,10 @@ async fn claude_socket_rename_without_confirmation_fails() {
     // 받기만 하고 기록에 이름을 쓰지 않는 claude 세션 소켓.
     let sessions = claude.join("sessions");
     std::fs::create_dir_all(&sessions).unwrap();
-    let sock = sessions.join("c.sock");
-    let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+    let mut listener = Listener::bind(&sessions.join("c.sock")).unwrap();
+    let sock = listener.endpoint().name().to_owned();
     tokio::spawn(async move {
-        while let Ok((mut s, _)) = listener.accept().await {
+        while let Ok(mut s) = listener.accept().await {
             let mut buf = vec![];
             let _ = tokio::io::AsyncReadExt::read_to_end(&mut s, &mut buf).await;
         }

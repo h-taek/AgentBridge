@@ -67,7 +67,6 @@ pub(crate) async fn has_clients(server_pid: u32, port: u16) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Stdio;
     use tokio::process::Command;
 
     // 잡는 결함: 기다리는 동안 새 탭이 붙은 서버를 끈다. 탭을 열 때 재기 시작한 시간으로, 닫자마자 끈다.
@@ -106,9 +105,8 @@ mod tests {
         let _ours_accepted = listener.accept().await.unwrap();
         assert_eq!(has_clients(me, port).await, Some(false));
 
-        let _screen = Command::new("nc")
-            .args(["127.0.0.1", &port.to_string()])
-            .stdin(Stdio::piped())
+        let fake = ergane_platform::testing::fake(&[&["connect", &port.to_string()]]);
+        let _screen = Command::from(fake.command())
             .kill_on_drop(true)
             .spawn()
             .unwrap();

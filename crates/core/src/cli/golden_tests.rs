@@ -14,9 +14,12 @@ fn golden(name: &str) -> Value {
     serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap()
 }
 
-fn write_scene(root: &Path, scene: &Value) {
+/// 프로젝트 기억 폴더의 이름은 경로에서 나오고 정답의 것은 macOS 경로의 값이다. 이 운영체제의 이름으로 바꿔 쓴다.
+fn write_scene(root: &Path, scenes: &Value, scene: &Value) {
+    let golden_key = scenes["projectKey"].as_str().unwrap();
+    let key = crate::git_remote::profile_id_for_path(Path::new("/ab-golden/no-such-repo"));
     for (rel, text) in scene["files"].as_object().unwrap() {
-        let f = root.join(rel);
+        let f = root.join(rel.replace(golden_key, &key));
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
         std::fs::write(f, text.as_str().unwrap()).unwrap();
     }
@@ -59,7 +62,7 @@ async fn read_commands_match_ts_golden() {
         assert_eq!(name, exp["name"].as_str().unwrap());
         let tmp = tempfile::tempdir().unwrap();
         let core = core_in(tmp.path());
-        write_scene(core.paths().root(), scene);
+        write_scene(core.paths().root(), &scenes, scene);
         let ws_dir = core.paths().workspace_dir(ws_id);
         for case in exp["cases"].as_array().unwrap() {
             let argv: Vec<String> = case["argv"]
@@ -114,14 +117,16 @@ async fn read_commands_match_ts_golden() {
     }
 }
 
+// 정답이 macOS 경로의 값이라 macOS에서만 견준다. Windows에는 TS가 남긴 기억이 없다.
 // 잡는 결함: 프로젝트 기억 폴더의 키가 TS와 달라 같은 저장소의 기억이 다른 폴더에서 읽힌다.
+#[cfg(unix)]
 #[tokio::test]
 async fn project_key_matches_ts() {
     let scenes = golden("scenes.json");
     let tmp = tempfile::tempdir().unwrap();
     let core = core_in(tmp.path());
     let ws_id = scenes["workspaceId"].as_str().unwrap();
-    write_scene(core.paths().root(), &scenes["scenes"][0]);
+    write_scene(core.paths().root(), &scenes, &scenes["scenes"][0]);
     let key =
         crate::memory::project_key_for_workspace_dir(&core, &core.paths().workspace_dir(ws_id))
             .await;

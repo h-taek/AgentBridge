@@ -12,7 +12,7 @@ use ergane_core::pty_host::SystemPtyHost;
 use ergane_core::types::SessionKind;
 use ergane_platform::env::Program;
 use ergane_platform::process::alive;
-use ergane_platform::testing::{Stalled, Steps, fake};
+use ergane_platform::testing::{Steps, fake};
 
 /// 끝내 달라는 알림으로 끝난 것과 강제로 끝낸 것의 종료 코드.
 #[cfg(unix)]
@@ -89,7 +89,7 @@ async fn late_viewer_sees_same_screen_as_from_start() {
     let snap = h.snapshot();
     let mut rest = h.subscribe(snap.seq).unwrap();
     h.resize(50, 12).unwrap();
-    h.write(b"go\n").unwrap();
+    h.write(b"go\r").unwrap();
     let exit = tokio::time::timeout(Duration::from_secs(10), h.wait())
         .await
         .expect("자식이 끝나지 않는다");
@@ -166,6 +166,7 @@ async fn late_viewer_sees_same_screen_as_from_start() {
 // 기존 시험이 못 잡는 이유: 위 시험은 스냅숏 호출이 답하는 것만 보고 출력이 계속 나오는지는 보지 않는다.
 // 기대값 출처: 지시(기록이 막힌 동안에도 상한 안에서 출력이 진행되고, 닫으면 기록이 다 써진다). 기록 내용은 자식이 낸 바이트 수.
 // 경우: `replay.log`가 가득 찬 파이프인 채 2MB를 내고 끝 표지를 찍는다 → 화면에 표지가 보인다 → 파이프를 비우며 닫으면 2MB+표지가 다 써진다.
+#[cfg(unix)]
 #[tokio::test]
 async fn output_flows_while_replay_log_stalls_and_close_writes_it_all() {
     use std::io::Read as _;
@@ -210,17 +211,53 @@ async fn output_flows_while_replay_log_stalls_and_close_writes_it_all() {
     assert_eq!(total, 2_000_000 + "DONE-MARK\r\n".len());
 }
 
-/// `replay.log` 자리에 읽지 않으면 막히는 파이프를 둔다.
-fn stalled_log(tmp: &Path) -> Stalled {
+/// `replay.log` 자리에 읽지 않으면 막히는 파이프를 두고 읽는 쪽을 준다(쓰는 쪽 열기가 막히지 않게 먼저 연다). Windows에는 덧붙이는
+/// 쓰기가 멈추는 파일을 만들 방법이 없다. 거기서는 `pty_host`의 단위 시험이 막힌 기록을 본다.
+#[cfg(unix)]
+fn stalled_log(tmp: &Path) -> std::fs::File {
+    use std::os::unix::fs::OpenOptionsExt as _;
     let session = tmp.join("session");
     std::fs::create_dir_all(&session).unwrap();
-    Stalled::at(session.join("replay.log"))
+    let log = session.join("replay.log");
+    let made = std::process::Command::new("mkfifo").arg(&log).status();
+    assert!(made.unwrap().success());
+    let mut options = std::fs::File::options();
+    options.read(true).custom_flags(libc::O_NONBLOCK);
+    options.open(&log).unwrap()
+}
+
+/// 연 뒤에 쓰기가 실패하게 할 수 있는 `replay.log`.
+#[cfg(unix)]
+fn breakable_log(tmp: &Path) -> std::fs::File {
+    stalled_log(tmp)
+}
+
+/// 읽는 쪽이 없어진 파이프에는 쓰지 못한다.
+#[cfg(unix)]
+fn break_writes(log: std::fs::File) -> Option<std::fs::File> {
+    drop(log);
+    None
+}
+
+#[cfg(windows)]
+fn breakable_log(tmp: &Path) -> std::fs::File {
+    let session = tmp.join("session");
+    std::fs::create_dir_all(&session).unwrap();
+    std::fs::File::create(session.join("replay.log")).unwrap()
+}
+
+/// 다른 쪽이 잠근 자리에는 쓰지 못한다. 받은 값을 버리면 풀린다.
+#[cfg(windows)]
+fn break_writes(log: std::fs::File) -> Option<std::fs::File> {
+    log.lock().unwrap();
+    Some(log)
 }
 
 // 잡는 결함(G3-1): 기록 장치가 멈춘 채면 세션 종료가 `replay.log` 닫기를 끝없이 기다려 SIGTERM이 나가지 않는다(종료가 밀린다).
 // 기존 시험이 못 잡는 이유: 위 시험은 닫기 전에 파이프를 비워 주므로 닫기가 끝나는 경우만 본다. 안 비워 주면 어떻게 되는지는 본 적이 없다.
 // 기대값 출처: 지시(replay 닫기에 시한 3초, 넘으면 오류로 알리고 다음 단계로) + spec/03 7.4절(SIGTERM, 3초 뒤 SIGKILL). 순서는 닫기 → terminate.
 // 경우: `replay.log`가 읽는 쪽이 없는 가득 찬 파이프다 → 닫기는 3초 안팎에 오류로 돌아온다 → 이어 terminate가 SIGTERM으로 끝낸다(SIGKILL 아님).
+#[cfg(unix)]
 #[tokio::test]
 async fn stalled_replay_close_gives_up_and_term_still_goes_out() {
     let tmp = tempfile::tempdir().unwrap();
@@ -260,7 +297,7 @@ async fn stalled_replay_close_gives_up_and_term_still_goes_out() {
 #[tokio::test]
 async fn replay_write_failure_is_reported_by_close() {
     let tmp = tempfile::tempdir().unwrap();
-    let reader = stalled_log(tmp.path());
+    let log = breakable_log(tmp.path());
     let go = tmp.path().join("go");
     let handle = spawn(
         &[
@@ -270,7 +307,7 @@ async fn replay_write_failure_is_reported_by_close() {
         ],
         tmp.path(),
     );
-    drop(reader); // 열기는 끝났고 읽는 쪽이 없어진다. 이제부터 쓰면 실패한다.
+    let _broken = break_writes(log); // 열기는 끝났다. 이제부터 쓰면 실패한다.
     std::fs::write(&go, b"").unwrap();
     let h = handle.as_ref();
     wait_screen(h, "DONE-MARK").await;
@@ -419,6 +456,7 @@ fn zero_size_is_rejected_before_spawning() {
 // 크기·구독 호출(비동기 실행기 스레드에서 불린다)이 함께 멈춘다. 기존 시험은 쓰기가 늘 즉시 끝나는 일반 파일만 쓴다.
 // 기대값 출처: spec/03 7.3절(붙은 화면이 늘 현재 스냅숏을 받는다). 경우: `replay.log`가 가득 찬 파이프(읽는 쪽이 안 읽음)이고
 // 출력(12MB)이 기록 대기열 상한을 넘어 읽기 스레드가 기록을 기다리는 중이다. 상한 안의 경우는 아래 시험이 본다.
+#[cfg(unix)]
 #[test]
 fn snapshot_is_not_blocked_by_a_stalled_replay_log() {
     use std::io::Read as _;

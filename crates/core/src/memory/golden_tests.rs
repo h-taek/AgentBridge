@@ -228,7 +228,7 @@ fn store_scene_matches_ts() {
 fn workspaces_json_matches_ts() {
     let g = golden("workspaces.json");
     let base = tempfile::tempdir().unwrap();
-    let b = base.path().to_string_lossy().into_owned();
+    let b = ergane_platform::path::stored(base.path());
     for r in g["repos"].as_array().unwrap() {
         std::fs::create_dir_all(base.path().join(r.as_str().unwrap())).unwrap();
     }
@@ -272,13 +272,8 @@ fn migrate_scene_matches_ts() {
         g["first"]["migrated"].as_u64().unwrap()
     );
     assert_eq!(
-        first
-            .backup_dir
-            .unwrap()
-            .strip_prefix(&global)
-            .unwrap()
-            .to_string_lossy(),
-        g["first"]["backupDir"].as_str().unwrap()
+        first.backup_dir.unwrap().strip_prefix(&global).unwrap(),
+        Path::new(g["first"]["backupDir"].as_str().unwrap())
     );
     let after = tree(&global);
     assert_eq!(after, as_tree(&g["after"]));

@@ -38,26 +38,28 @@ pub fn freeze(path: impl AsRef<Path>) -> impl Drop + Send {
     imp::freeze(path.as_ref())
 }
 
-/// `path`에 쓰는 것이 쌓이는 파이프. 읽지 않으면 차서 쓰기가 멈추고, 이 값을 버리면 쓰기가 실패한다.
-pub struct Stalled(imp::Stalled);
+/// 다른 프로그램이 열면 그 자리에서 멈추는 빈 파일.
+pub struct Gate(imp::Gate);
 
-impl Stalled {
-    /// Windows에서는 심링크를 만들 수 있어야 한다.
-    pub fn at(path: impl AsRef<Path>) -> Stalled {
-        Stalled(imp::Stalled::at(path.as_ref()))
+impl Gate {
+    pub fn at(path: impl AsRef<Path>) -> Gate {
+        Gate(imp::Gate::at(path.as_ref()))
     }
-}
 
-/// 쓰는 쪽이 닫혔으면 0, 지금 읽을 것이 없으면 `WouldBlock`이다.
-impl std::io::Read for Stalled {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.0.read(buf)
+    /// 누가 열 때까지 이 스레드를 멈춘다. 받은 값을 버리면 연 쪽이 이어 간다.
+    pub fn opened(self) -> impl Send + 'static {
+        self.0.opened()
     }
 }
 
 /// 이 계정만 읽고 쓰게 한다. Windows는 사용자 폴더가 물려주는 접근 목록이 이미 그렇다.
 pub fn make_private(path: impl AsRef<Path>) {
     imp::make_private(path.as_ref());
+}
+
+/// 지우기 까다로운 읽기 전용으로 만든다. macOS는 폴더의 권한이고 Windows는 파일의 속성이다.
+pub fn mark_read_only(dir: impl AsRef<Path>) {
+    imp::mark_read_only(dir.as_ref());
 }
 
 /// 실행 권한을 준다. 파일에 그런 권한이 없는 Windows는 거짓이다.
@@ -125,5 +127,5 @@ pub fn write_fake(path: impl AsRef<Path>, steps: Steps) {
         file.write_all(bytes).expect("할 일 붙이기");
     }
     drop(file);
-    std::fs::rename(&part, path).expect("가짜 프로그램 옮기기");
+    crate::fs::replace(&part, path).expect("가짜 프로그램 옮기기");
 }

@@ -62,6 +62,7 @@ fn init_repo(dir: &Path) {
         ("user.name", "t"),
         ("user.email", "t@t"),
         ("commit.gpgsign", "false"),
+        ("core.autocrlf", "false"),
     ] {
         git(dir, &["config", k, v]);
     }
@@ -170,7 +171,7 @@ async fn isolated_start_diff_merge_close_round() {
     let prompt = plan.args.last().unwrap();
     assert!(prompt.starts_with(&format!(
         "This directory ({}) is a git worktree",
-        gg.display()
+        ergane_platform::path::stored(&gg)
     )));
     assert!(prompt.contains("Also missing here (gitignored in the original repo): ignored/."));
     assert!(prompt.ends_with("leave it ready to run from this directory.\n\n해라"));

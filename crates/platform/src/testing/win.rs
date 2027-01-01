@@ -1,5 +1,19 @@
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_IO_PENDING};
+use windows_sys::Win32::Security::{
+    AdjustTokenPrivileges, LookupPrivilegeValueW, SE_BACKUP_NAME, SE_RESTORE_NAME,
+    TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ,
+};
+use windows_sys::Win32::System::IO::{DeviceIoControl, GetOverlappedResult, OVERLAPPED};
+use windows_sys::Win32::System::Ioctl::FSCTL_REQUEST_BATCH_OPLOCK;
+use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentProcess, OpenProcessToken};
 
 /// `RUNNER~1` 같은 짧은 이름을 풀어 둔다.
 pub fn short_tmp() -> PathBuf {
@@ -7,6 +21,8 @@ pub fn short_tmp() -> PathBuf {
 }
 
 pub fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+    // `/`가 든 상대 링크는 풀리지 않는다.
+    let target = &crate::path::native(target);
     let at = link.parent().unwrap_or(Path::new("")).join(target);
     if at.is_dir() {
         std::os::windows::fs::symlink_dir(target, link)
@@ -17,6 +33,7 @@ pub fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
 
 /// 모든 계정(`S-1-1-0`)에 막는 항목을 더하거나 뺀다.
 fn icacls(path: &Path, args: &[&str]) {
+    obey_access_lists();
     let out = Command::new("icacls").arg(path).args(args).output();
     let out = out.expect("icacls");
     assert!(
@@ -50,57 +67,87 @@ pub fn allow(path: &Path) {
     icacls(path, &["/remove:d", "*S-1-1-0"]);
 }
 
-pub struct Stalled(std::fs::File);
+pub struct Gate {
+    file: std::fs::File,
+    /// 커널이 쓰는 동안 자리가 바뀌면 안 된다.
+    wait: Box<OVERLAPPED>,
+}
 
-impl Stalled {
-    /// Windows의 파이프는 폴더 안에 있을 수 없다. 이름 있는 파이프를 가리키는 심링크를 둔다.
-    pub fn at(path: &Path) -> Stalled {
-        use std::os::windows::io::{FromRawHandle, OwnedHandle};
-        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-        use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_INBOUND;
-        use windows_sys::Win32::System::Pipes::CreateNamedPipeW;
-        let name = crate::random::hex(8).expect("난수");
-        let name = format!(r"\\.\pipe\ergane-test-{name}");
-        let wide = crate::win::wide(&name);
-        // SAFETY: 0으로 끝나는 이름을 넘기고, 성공한 손잡이 하나를 소유한다.
-        let file = unsafe {
-            let pipe = CreateNamedPipeW(
-                wide.as_ptr(),
-                PIPE_ACCESS_INBOUND,
-                0,
-                1,
-                0,
-                65536,
-                0,
+// SAFETY: 이 값만 쥔 손잡이와 자리라 어느 스레드에서 써도 된다.
+unsafe impl Send for Gate {}
+
+impl Gate {
+    /// 이 프로그램만 쓰는 파일로 표시(oplock)해 두면, 다른 프로그램이 열 때 알림이 오고 우리가 닫을 때까지 그 열기가 멈춘다.
+    pub fn at(path: &Path) -> Gate {
+        std::fs::write(path, "").expect("빈 파일");
+        let file = std::fs::File::options()
+            .read(true)
+            .custom_flags(FILE_FLAG_OVERLAPPED)
+            .open(path)
+            .expect("파일 열기");
+        let mut wait: Box<OVERLAPPED> = Box::default();
+        let none = std::ptr::null_mut();
+        // SAFETY: 살아 있는 손잡이와, 이 값이 사는 동안 옮겨지지 않는 자리를 넘긴다.
+        unsafe {
+            wait.hEvent = CreateEventW(std::ptr::null(), 1, 0, std::ptr::null());
+            let asked = DeviceIoControl(
+                file.as_raw_handle(),
+                FSCTL_REQUEST_BATCH_OPLOCK,
                 std::ptr::null(),
-            );
-            assert_ne!(pipe, INVALID_HANDLE_VALUE);
-            OwnedHandle::from_raw_handle(pipe)
-        };
-        std::os::windows::fs::symlink_file(&name, path).expect("파이프를 가리키는 심링크");
-        Stalled(file.into())
-    }
-
-    pub fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::System::Pipes::PeekNamedPipe;
-        let (none, mut ready) = (std::ptr::null_mut(), 0);
-        // SAFETY: 살아 있는 손잡이와 이 함수의 자리를 넘긴다.
-        let open = unsafe {
-            PeekNamedPipe(
-                self.0.as_raw_handle(),
+                0,
                 none,
                 0,
-                std::ptr::null_mut(),
-                &mut ready,
-                std::ptr::null_mut(),
-            )
-        };
-        match (open, ready) {
-            (0, _) => Ok(0),
-            (_, 0) => Err(std::io::ErrorKind::WouldBlock.into()),
-            _ => std::io::Read::read(&mut self.0, buf),
+                none.cast(),
+                &mut *wait,
+            );
+            let e = std::io::Error::last_os_error();
+            assert!(
+                asked == 0 && e.raw_os_error() == Some(ERROR_IO_PENDING as i32),
+                "{e}"
+            );
         }
+        Gate { file, wait }
+    }
+
+    pub fn opened(self) -> Gate {
+        let mut bytes = 0;
+        // SAFETY: `at`에서 건 기다림이 아직 이 자리에 있다.
+        let broken =
+            unsafe { GetOverlappedResult(self.file.as_raw_handle(), &*self.wait, &mut bytes, 1) };
+        assert_ne!(broken, 0, "{}", std::io::Error::last_os_error());
+        self
+    }
+}
+
+/// 백업 · 복원 권한이 켜져 있으면(관리자의 SSH 세션) 접근 목록이 무시된다. 이 프로세스에서 끈다.
+fn obey_access_lists() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let mut token = std::ptr::null_mut();
+        // SAFETY: 이 프로세스의 토큰을 열어 두 권한을 끄고 닫는다. 없는 권한은 건너뛴다.
+        unsafe {
+            let access = TOKEN_ADJUST_PRIVILEGES;
+            assert_ne!(OpenProcessToken(GetCurrentProcess(), access, &mut token), 0);
+            for name in [SE_BACKUP_NAME, SE_RESTORE_NAME] {
+                let mut off = TOKEN_PRIVILEGES {
+                    PrivilegeCount: 1,
+                    ..Default::default()
+                };
+                LookupPrivilegeValueW(std::ptr::null(), name, &mut off.Privileges[0].Luid);
+                let (none, size) = (std::ptr::null_mut(), std::ptr::null_mut());
+                AdjustTokenPrivileges(token, 0, &off, 0, none, size);
+            }
+            CloseHandle(token);
+        }
+    });
+}
+
+pub fn mark_read_only(dir: &Path) {
+    for entry in std::fs::read_dir(dir).expect("폴더") {
+        let path = entry.expect("파일").path();
+        let mut permissions = path.metadata().expect("파일 정보").permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(path, permissions).expect("읽기 전용");
     }
 }
 
@@ -108,8 +155,6 @@ pub struct Frozen(#[allow(dead_code)] std::fs::File);
 
 /// 쓰기와 지우기를 나누지 않고 연다. 폴더도 이렇게 열려 있으면 옮기거나 지우지 못한다.
 pub fn freeze(path: &Path) -> Frozen {
-    use std::os::windows::fs::OpenOptionsExt;
-    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_READ};
     let file = std::fs::File::options()
         .read(true)
         .share_mode(FILE_SHARE_READ)

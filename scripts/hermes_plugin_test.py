@@ -1,4 +1,7 @@
-"""Hermes 플러그인의 동작 시험. 채울 자리는 설치 때 core가 채우는 값의 모양으로 채운다."""
+"""Hermes 플러그인의 동작 시험. 채울 자리는 설치 때 core가 채우는 값의 모양으로 채운다.
+
+인자는 `ergane` 대신 불릴 가짜 프로그램과 그것이 적는 파일이다(hermes-plugin.test.mjs).
+"""
 import json
 import os
 import sys
@@ -10,6 +13,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
+CLI, LOG = Path(sys.argv[1]), Path(sys.argv[2])
 SOURCE = Path(__file__).parent.parent / "crates/core/src/install/hermes/plugin.py"
 
 
@@ -18,14 +22,11 @@ class Gateway:
 
     def __init__(self, root):
         self.root, self.env, self.hooks = root, {}, {}
-        self.log = root / "hooks.log"
-        cli = root / "ergane"
-        cli.write_text(f'#!/bin/sh\necho "$ERGANE_WS_DIR|$ERGANE_WS_SESSION|$5|$(cat)" >> "{self.log}"\n')
-        cli.chmod(0o755)
+        LOG.unlink(missing_ok=True)
         body = SOURCE.read_text("utf-8")
         for key, value in {
-            "ROOTS": [str(root / "workspaces")],
-            "CLI": str(cli),
+            "ROOTS": [(root / "workspaces").as_posix()],
+            "CLI": CLI.as_posix(),
             "REFINE_PREFIX": "ergane-refine-",
             "REFINE_SYSTEM": "요약만",
         }.items():
@@ -61,11 +62,12 @@ class Gateway:
 
     def sent(self, count):
         for _ in range(200):
-            lines = self.log.read_text("utf-8").splitlines() if self.log.exists() else []
+            lines = LOG.read_text("utf-8").splitlines() if LOG.exists() else []
             if len(lines) >= count:
-                return lines
+                break
             time.sleep(0.02)
-        return lines
+        # 폴더는 그 운영체제의 모양으로 온다.
+        return [line.replace("\\", "/", line.split("|")[0].count("\\")) for line in lines]
 
 
 class PluginTest(unittest.TestCase):
@@ -156,4 +158,4 @@ class PluginTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main(argv=sys.argv[:1])

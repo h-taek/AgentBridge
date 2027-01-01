@@ -26,26 +26,26 @@ pub fn allow(path: &Path) {
     chmod(path, if path.is_dir() { 0o755 } else { 0o644 });
 }
 
-pub struct Stalled(std::fs::File);
+pub struct Gate(PathBuf);
 
-impl Stalled {
-    /// 읽는 쪽을 먼저 열어 둬야 쓰는 쪽 열기가 막히지 않는다.
-    pub fn at(path: &Path) -> Stalled {
-        use std::os::unix::ffi::OsStrExt;
-        use std::os::unix::fs::OpenOptionsExt;
-        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).expect("경로");
-        // SAFETY: 끝이 NUL인 경로다.
-        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-        let file = std::fs::File::options()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(path);
-        Stalled(file.expect("파이프 열기"))
+impl Gate {
+    /// 쓰는 쪽이 없는 파이프는 읽으려는 쪽을 멈춘다.
+    pub fn at(path: &Path) -> Gate {
+        let made = std::process::Command::new("/usr/bin/mkfifo")
+            .arg(path)
+            .status();
+        assert!(made.expect("mkfifo").success());
+        Gate(path.to_owned())
     }
 
-    pub fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        std::io::Read::read(&mut self.0, buf)
+    pub fn opened(self) -> std::fs::File {
+        let file = std::fs::File::options().write(true).open(self.0);
+        file.expect("파이프 열기")
     }
+}
+
+pub fn mark_read_only(dir: &Path) {
+    chmod(dir, 0o500);
 }
 
 pub struct Frozen(PathBuf);

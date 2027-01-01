@@ -805,6 +805,7 @@ mod tests {
             ("user.name", "t"),
             ("user.email", "t@t"),
             ("commit.gpgsign", "false"),
+            ("core.autocrlf", "false"),
         ] {
             sh(&repo, &["config", k, v]);
         }
@@ -889,6 +890,7 @@ mod tests {
             ("user.name", "t"),
             ("user.email", "t@t"),
             ("commit.gpgsign", "false"),
+            ("core.autocrlf", "false"),
         ] {
             sh(repo, &["config", k, v]);
         }

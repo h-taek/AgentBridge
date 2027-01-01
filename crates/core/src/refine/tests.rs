@@ -148,7 +148,7 @@ async fn exhausted_candidates_never_execute() {
 
 #[test]
 fn version_change_rebuilds_readonly_box_without_touching_symlink_target() {
-    use ergane_platform::testing::deny_write;
+    use ergane_platform::testing::{deny_write, mark_read_only};
     use std::fs;
 
     let dir = tempfile::tempdir().unwrap();
@@ -178,7 +178,7 @@ fn version_change_rebuilds_readonly_box_without_touching_symlink_target() {
     let readonly = box_dir.join("readonly");
     fs::create_dir(&readonly).unwrap();
     fs::write(readonly.join("old"), b"old").unwrap();
-    deny_write(&readonly);
+    mark_read_only(&readonly);
     fs::write(box_dir.join("config.toml"), "stale = true").unwrap();
     home::prepare(&home_env, &paths, Harness::Codex, &executable).unwrap();
     assert!(readonly.join("old").is_file());
@@ -235,10 +235,11 @@ fn agy_box_holds_only_the_onboarding_marker_and_the_keychain_link() {
             .unwrap()
     };
     let (key, box_dir) = prepare();
-    assert_eq!(key, "HOME");
-    let keychains = box_dir.join("Library/Keychains");
+    assert_eq!(key, ergane_platform::env::HOME_VAR);
+    // Windows의 로그인은 홈 밖(자격 증명 관리자)에 있다.
+    #[cfg(unix)]
     assert_eq!(
-        fs::read_link(&keychains).unwrap(),
+        fs::read_link(box_dir.join("Library/Keychains")).unwrap(),
         dir.path().join("Library/Keychains")
     );
     let old = ["Library/Caches", ".gemini/antigravity-cli/bin"];
@@ -269,6 +270,8 @@ fn agy_box_holds_only_the_onboarding_marker_and_the_keychain_link() {
     }
 }
 
+// Windows에는 끝내 달라고 알리는 신호가 없어 `stop`이 바로 끝낸다. 자식이 끝나는지는 아래 시한 · 종료 시험이 본다.
+#[cfg(unix)]
 #[tokio::test]
 async fn stop_escalates_to_sigkill_when_sigterm_is_ignored() {
     use std::os::unix::process::ExitStatusExt;
@@ -368,9 +371,10 @@ async fn collected_text_has_its_own_cap() {
 }
 
 fn finished(code: i32, collected: Collected, stderr: &str) -> Result<Captured, Failure> {
-    use std::os::unix::process::ExitStatusExt;
+    let code = code.to_string();
+    let mut command = ergane_platform::testing::fake(&[&["exit", &code]]).command();
     Ok(Captured {
-        status: std::process::ExitStatus::from_raw(code << 8),
+        status: command.status().unwrap(),
         collected,
         stderr: stderr.into(),
     })
@@ -435,13 +439,14 @@ fn failed_run_logs_harness_reason_and_stderr_tail() {
         "{}\nerror: model is not supported when using Codex with a ChatGPT account",
         "noise ".repeat(1000)
     );
-    let outcome = tracing::subscriber::with_default(log.subscriber(), || {
-        classify(Harness::Codex, finished(1, Collected::default(), &stderr))
-    });
+    let run = finished(1, Collected::default(), &stderr);
+    let status = run.as_ref().unwrap().status.to_string();
+    let outcome =
+        tracing::subscriber::with_default(log.subscriber(), || classify(Harness::Codex, run));
     assert_eq!(outcome, Err(RefineOutcome::SpawnError));
     let log = log.text();
     assert!(log.contains("codex"), "{log}");
-    assert!(log.contains("exit status: 1"), "{log}");
+    assert!(log.contains(&status), "{log}");
     assert!(log.contains("not supported when using Codex"), "{log}");
     assert!(log.len() < 2000, "stderr는 끝 일부만 남긴다: {}", log.len());
 }

@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime};
 use ergane_core::harness::Harness;
 use ergane_core::install::{
     SelfInstallOutcome, codex_config_toml_path, codex_rules_path, hook_entry, hook_file_path,
-    install_harness, install_hooks, install_hooks_with_clock, prepare_for_session, self_install,
+    install_harness, install_hooks_with_clock, prepare_for_session, self_install,
     server_plugin_path, skill_file_path, skill_root_dir, tui_plugin_path, uninstall,
 };
 use ergane_core::launch_args::filter_launch_args;
@@ -137,6 +137,7 @@ fn golden_pure_and_spec_blocks_match() {
     let spec = golden_json("spec_blocks.json");
     let cli_path = Path::new("/Users/O'Brien/my home/ergane/bin/ergane");
     let run = render_run_command(cli_path);
+    #[cfg(unix)]
     assert_eq!(run, "'/Users/O'\"'\"'Brien/my home/ergane/bin/ergane'");
     let skills = spec["skills"].as_object().unwrap();
     assert_eq!(skills.len(), SKILL_INSTALL_ORDER.len());
@@ -475,13 +476,18 @@ fn full_lifecycle_idempotence_foreign_preservation_legacy_cleanup_and_uninstall(
             { "hooks": [hook_entry(&home, Harness::Claude, "UserPromptSubmit")] }
         ])
     );
-    assert_eq!(
-        claude_json["permissions"]["allow"],
-        json!([
-            "Bash(git status)",
-            format!("Bash({} *)", home.installed_exe().display())
-        ])
-    );
+    #[cfg(unix)]
+    let allowed = json!([
+        "Bash(git status)",
+        format!("Bash({} *)", home.installed_exe().display())
+    ]);
+    #[cfg(windows)]
+    let allowed = json!([
+        "Bash(git status)",
+        "Bash(~/ergane/bin/ergane.exe *)",
+        "PowerShell(~/ergane/bin/ergane.exe *)"
+    ]);
+    assert_eq!(claude_json["permissions"]["allow"], allowed);
 
     let codex_json: Value = serde_json::from_str(
         &std::fs::read_to_string(hook_file_path(&home, Harness::Codex)).unwrap(),
@@ -499,7 +505,11 @@ fn full_lifecycle_idempotence_foreign_preservation_legacy_cleanup_and_uninstall(
         std::fs::read_to_string(codex_rules_path(&home)).unwrap(),
         format!(
             "prefix_rule(pattern=[\"{}\"], decision=\"allow\")\n",
-            home.installed_exe().display()
+            if cfg!(windows) {
+                "~/ergane/bin/ergane.exe".to_owned()
+            } else {
+                home.installed_exe().display().to_string()
+            }
         )
     );
 
@@ -890,11 +900,6 @@ fn skill_uninstall_skips_symlinked_skill_dirs_and_files() {
     assert!(is_symlink(&orch.join("SKILL.md")));
 }
 
-fn claude_hook_cmd(home: &HomeEnv, event: &str) -> String {
-    let entry = hook_entry(home, Harness::Claude, event);
-    entry["command"].as_str().unwrap().to_owned()
-}
-
 // 잡는 결함: 우리 훅과 사용자 훅이 한 매처에 섞여 있을 때 설치가 매처 전체(사용자 훅 포함)를 지운다.
 #[test]
 fn claude_install_keeps_user_hooks_in_mixed_matchers() {
@@ -926,7 +931,7 @@ fn claude_install_keeps_user_hooks_in_mixed_matchers() {
         after_install["hooks"]["Stop"],
         json!([
             { "matcher": "Bash", "timeout": 5, "hooks": [user_hook] },
-            { "hooks": [{ "type": "command", "command": claude_hook_cmd(&home, "Stop") }] }
+            { "hooks": [hook_entry(&home, Harness::Claude, "Stop")] }
         ])
     );
 }
@@ -940,7 +945,7 @@ fn claude_uninstall_keeps_user_hooks_in_mixed_matchers() {
     let path = hook_file_path(&home, Harness::Claude);
     let user_one = json!({"type": "command", "command": "echo user-one"});
     let user_two = json!({"type": "command", "command": "echo user-two"});
-    let ours = json!({"type": "command", "command": claude_hook_cmd(&home, "Stop")});
+    let ours = hook_entry(&home, Harness::Claude, "Stop");
     std::fs::write(
         &path,
         serde_json::to_string_pretty(&json!({
@@ -1182,7 +1187,9 @@ fn cleanup_skill_is_rewritten_when_the_cli_path_changes() {
     ergane_core::install::install_skills(&home, Harness::Claude, true).unwrap();
 
     let body = std::fs::read_to_string(&path).unwrap();
-    assert!(body.contains(&*home.installed_root().join("global").to_string_lossy()));
+    assert!(body.contains(&ergane_platform::path::stored(
+        &home.installed_root().join("global")
+    )));
     assert!(!body.contains("/old/place"));
 }
 
@@ -1237,6 +1244,7 @@ fn install_removes_only_our_references_that_are_no_longer_shipped() {
 }
 
 /// 발행된 AgentBridge 0.12.2가 남긴 모양의 저장 루트와 전역 설정을 만든다(태그 `v0.12.2`의 windowMarker·sessionOwner·hookInstaller).
+#[cfg(unix)]
 fn agentbridge_fixture(home: &HomeEnv, repo: &Path) -> PathBuf {
     let old = home.installed_root().with_file_name("agentbridge");
     let ws = old.join("workspaces/app-1a2b");
@@ -1259,6 +1267,7 @@ fn agentbridge_fixture(home: &HomeEnv, repo: &Path) -> PathBuf {
     old
 }
 
+#[cfg(unix)]
 fn sh_git(dir: &Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@t"])
@@ -1276,6 +1285,7 @@ fn sh_git(dir: &Path, args: &[&str]) -> String {
 
 // 잡는 결함: 옛 이름에서 넘어온 뒤 요약이 없어진 첨부 경로를 가리키거나, 격리 서브의 worktree·브랜치가 끊기거나, 옛 훅·규칙·스킬이
 // 새것과 함께 남거나 남의 훅까지 지워진다. 옮긴 직후 끊기면(표시만 남은 상태) 남은 단계를 건너뛴다.
+#[cfg(unix)]
 #[test]
 fn self_install_moves_agentbridge_data_and_resumes_after_interruption() {
     for interrupted in [false, true] {
@@ -1375,6 +1385,7 @@ fn self_install_moves_agentbridge_data_and_resumes_after_interruption() {
 
 // 잡는 결함: 아직 다시 불러오지 않은 창이 옛 폴더에 쓰는 중에 옮겨 대화가 둘로 갈라진다. 반대로 끝난 창의 pid를 남이 다시 쓰면
 // 영영 옮기지 못한다. 새 루트가 이미 있는데 덮거나 막는다.
+#[cfg(unix)]
 #[test]
 fn self_install_waits_for_live_agentbridge_windows_and_keeps_existing_root() {
     let me = std::process::id();
@@ -1435,6 +1446,7 @@ fn self_install_waits_for_live_agentbridge_windows_and_keeps_existing_root() {
 
 // 잡는 결함: `~/agentbridge`를 다른 자리에 두고 링크로 쓰던 사람이 알림 없이 빈 상태로 시작한다. 링크가 가리키는 디스크가 빠져
 // 있을 때 새로 시작해, 디스크를 다시 꽂아도 옮기지 않는다.
+#[cfg(unix)]
 #[test]
 fn self_install_moves_a_linked_agentbridge_root_and_stops_when_its_target_is_missing() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1468,6 +1480,7 @@ fn self_install_moves_a_linked_agentbridge_root_and_stops_when_its_target_is_mis
 
 // 잡는 결함: 하니스 설정 파일 하나를 고치지 못하면 나머지 하니스의 옛 훅이 남고 다시 시도하지 않는다. 다시 할 때 그사이
 // 설치한 새 훅까지 걷는다.
+#[cfg(unix)]
 #[test]
 fn self_install_cleans_the_other_harnesses_when_one_fails_and_retries_only_old_names() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1496,7 +1509,7 @@ fn self_install_cleans_the_other_harnesses_when_one_fails_and_retries_only_old_n
     let log = std::fs::read_to_string(home.installed_root().join("logs/core.log")).unwrap();
     assert!(log.contains(&*claude.to_string_lossy()), "{log}");
 
-    install_hooks(&home, Harness::Agy).unwrap();
+    ergane_core::install::install_hooks(&home, Harness::Agy).unwrap();
     let installed = std::fs::read_to_string(&agy).unwrap();
     assert_eq!(
         self_install(&home, &exe).unwrap(),

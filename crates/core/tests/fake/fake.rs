@@ -105,6 +105,22 @@ fn run(name: &str, v: &[&str], args: &[String]) {
         "append" => append(v[0], v[1]),
         "save-args" => std::fs::write(v[0], args.join("\n") + "\n").unwrap(),
         "save-stdin" => std::fs::write(v[0], stdin_text()).unwrap(),
+        // `hook --agent <하니스> --event <이벤트>`로 불린 것을 세션의 환경과 함께 적는다.
+        "log-hook" => {
+            let [ws, session] = ["ERGANE_WS_DIR", "ERGANE_WS_SESSION"]
+                .map(|name| std::env::var(name).unwrap_or_default());
+            let stdin = stdin_text();
+            append(
+                v[0],
+                &format!("{ws}|{session}|{}|{}", args[4], stdin.trim_end()),
+            );
+        }
+        // 이 기기의 포트에 붙어 상대가 끊을 때까지 있는다.
+        "connect" => {
+            let port: u16 = v[0].parse().unwrap();
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let _ = stream.read(&mut [0]);
+        }
         "pid" => put(Path::new(v[0]), &std::process::id().to_string()),
         "wait-for" => {
             while !Path::new(v[0]).exists() {
@@ -171,7 +187,7 @@ fn indexer(dir: &Path, args: &[String]) {
     for file in ["one", "two"] {
         println!(r#"{{"begin":"{file}"}}"#);
         if !args.windows(2).any(|a| a == ["--skip", file]) {
-            ergane_platform::process::kill(std::process::id());
+            imp::crash();
         }
         println!(r#"{{"end":"{file}"}}"#);
     }

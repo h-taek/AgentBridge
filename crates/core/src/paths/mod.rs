@@ -43,7 +43,7 @@ impl HomeEnv {
     /// `HOME`만 주고 하니스 폴더 덮어쓰기는 없는 환경.
     pub fn isolated(home: &Path) -> HomeEnv {
         HomeEnv {
-            home: home.to_path_buf(),
+            home: ergane_platform::path::normal(home),
             codex_home: None,
             claude_config_dir: None,
         }
@@ -396,15 +396,15 @@ mod tests {
     #[test]
     fn ws_dir_must_be_workspace_under_a_root() {
         let home = HomeEnv::isolated(Path::new("/h"));
-        let (p, id) =
-            Paths::from_ws_dir(&home, Path::new("/h/ergane/workspaces/app-1a2b")).unwrap();
+        // Windows에서는 드라이브가 붙는다.
+        let under = |rel: &str| home.home.join(rel);
+        let (p, id) = Paths::from_ws_dir(&home, &under("ergane/workspaces/app-1a2b")).unwrap();
         assert_eq!((p.is_dev(), id.as_str()), (false, "app-1a2b"));
-        assert_eq!(p.core_sock(), Path::new("/h/ergane/core.sock"));
-        let (p, _) =
-            Paths::from_ws_dir(&home, Path::new("/h/ergane/dev/workspaces/app-1a2b")).unwrap();
-        assert_eq!(p.core_sock(), Path::new("/h/ergane/dev/core.sock"));
+        assert_eq!(p.core_sock(), under("ergane/core.sock"));
+        let (p, _) = Paths::from_ws_dir(&home, &under("ergane/dev/workspaces/app-1a2b")).unwrap();
+        assert_eq!(p.core_sock(), under("ergane/dev/core.sock"));
         assert!(Paths::from_ws_dir(&home, Path::new("/elsewhere/ergane/workspaces/x")).is_none());
-        assert!(Paths::from_ws_dir(&home, Path::new("/h/ergane/workspaces/x/sessions")).is_none());
-        assert!(Paths::from_ws_dir(&home, Path::new("/h/ergane/workspaces/..")).is_none());
+        assert!(Paths::from_ws_dir(&home, &under("ergane/workspaces/x/sessions")).is_none());
+        assert!(Paths::from_ws_dir(&home, &under("ergane/workspaces/..")).is_none());
     }
 }

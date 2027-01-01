@@ -367,7 +367,7 @@ async fn status_lists_every_section_for_every_harness() {
     assert!(out.starts_with("## Ergane 배선\n\n워크스페이스  "), "{out}");
     assert!(out.contains(&format!(
         "CLI           {}  없음",
-        fx.core.home().installed_exe().display()
+        ergane_platform::path::stored(&fx.core.home().installed_exe())
     )));
     assert!(out.contains(&format!(
         "core          0.0.0-test  pid {}  붙은 화면 0개",

@@ -151,7 +151,8 @@ mod tests {
         assert!(id("/nonexistent-zz/.hidden--").starts_with("hidden-"));
         assert!(id("/nonexistent-zz/a\u{3000}\u{3000}b").starts_with("a-b-"));
         // 이름이 다 벗겨지면 workspace.
-        assert!(id("/nonexistent-zz/...").starts_with("workspace-"));
+        assert!(id("/nonexistent-zz/-.-").starts_with("workspace-"));
+        #[cfg(unix)]
         assert!(id("/").starts_with("workspace-"));
         assert_eq!(id("/nonexistent-zz/x").len(), "x-".len() + 4);
     }

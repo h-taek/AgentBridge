@@ -160,7 +160,7 @@ mod tests {
         assert_eq!(parsed["nested"]["a"], Value::from(1));
         assert_eq!(
             parsed["trustedWorkspaces"],
-            serde_json::json!(["/already/trusted", target.to_str().unwrap()])
+            serde_json::json!(["/already/trusted", ergane_platform::path::stored(&target)])
         );
 
         // 같은 경로를 다시 넣어도 중복이 생기지 않고 파일도 다시 쓰지 않는다.
@@ -184,7 +184,7 @@ mod tests {
         let home = HomeEnv::isolated(tmp.path());
         let file = claude_config_file(&home);
         let target = tmp.path().join("trees").join("golden-gate");
-        let target_str = target.to_str().unwrap();
+        let target_str = ergane_platform::path::stored(&target);
 
         std::fs::write(
             &file,
@@ -192,7 +192,7 @@ mod tests {
                 "numStartups": 7,
                 "projects": {
                     "/keep/other": { "hasTrustDialogAccepted": false, "allowedTools": ["Read"] },
-                    target_str: { "lastSessionId": "s1" }
+                    &target_str: { "lastSessionId": "s1" }
                 }
             })
             .to_string(),
@@ -206,9 +206,9 @@ mod tests {
             parsed["projects"]["/keep/other"]["hasTrustDialogAccepted"],
             Value::Bool(false)
         );
-        assert_eq!(parsed["projects"][target_str]["lastSessionId"], "s1");
+        assert_eq!(parsed["projects"][&target_str]["lastSessionId"], "s1");
         assert_eq!(
-            parsed["projects"][target_str]["hasTrustDialogAccepted"],
+            parsed["projects"][&target_str]["hasTrustDialogAccepted"],
             Value::Bool(true)
         );
 
