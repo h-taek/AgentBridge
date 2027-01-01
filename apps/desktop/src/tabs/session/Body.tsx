@@ -264,7 +264,6 @@ export function SessionBody(props: {
         },
         {
           openFailed: (reason) => t('session.openFailed', [reason]),
-          exited: (code) => t('session.exited', [code]),
           ended: t('session.ended'),
         },
       );
@@ -275,9 +274,6 @@ export function SessionBody(props: {
       offs.push(
         on('session.size', (p) => {
           if (p.sessionId === c.sessionId) c.onSize(p.cols, p.rows);
-        }),
-        on('session.exit', (p) => {
-          if (p.sessionId === c.sessionId) c.onExit(p.code);
         }),
         beforeQuit(() => c.dispose()),
       );

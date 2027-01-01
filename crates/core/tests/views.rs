@@ -414,7 +414,8 @@ async fn failed_snapshot_reply_detaches_the_host() {
     assert_eq!(p["otherViewers"], 0, "답하지 못한 화면은 붙지 않았다");
 }
 
-// 잡는 결함: 하니스가 스스로 끝날 때 마지막 출력보다 `session.exit`이 먼저 화면에 닿거나, 끝난 뒤에도 출력이 온다.
+// 잡는 결함: 하니스가 스스로 끝날 때 마지막 출력보다 `session.exit`이 먼저 화면에 닿거나, 끝난 뒤에도 출력이 온다. 스스로 끝났다는
+// 표시가 없어 화면이 비정상 종료를 알리지 못한다.
 #[tokio::test(flavor = "multi_thread")]
 async fn spontaneous_exit_sends_last_output_first() {
     let rig = Rig::start().await;
@@ -433,6 +434,7 @@ async fn spontaneous_exit_sends_last_output_first() {
             .await
             .expect("exit이 오지 않았다");
         if ev["method"] == "session.exit" {
+            assert_eq!(ev["params"]["spontaneous"], true);
             break;
         }
         if let Some(s) = outputs(&[ev], &sid).first() {
@@ -515,6 +517,10 @@ async fn remote_viewer_neither_ends_nor_keeps_a_session() {
         .await
         .unwrap();
     assert_eq!(ev["params"]["sessionId"], sid);
+    assert!(
+        ev["params"].get("spontaneous").is_none(),
+        "탭을 닫아 끝낸 것은 스스로 끝난 것이 아니다: {ev}"
+    );
     // 다시 붙는 화면이 이 기기에서 닫은 세션을 되살리지 않는다.
     let p = json!({ "sessionId": sid, "cols": 80, "rows": 24, "resume": false });
     let r = again.request("session.open", p).await.unwrap();

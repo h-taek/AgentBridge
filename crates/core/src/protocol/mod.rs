@@ -1489,6 +1489,10 @@ pub struct SessionExitParams {
     pub session_id: String,
     /// 종료 코드. 신호로 끝났으면 128 + 신호 번호.
     pub code: i32,
+    /// 프로세스가 스스로 끝났다. 우리가 끝낸 것(탭 닫기 · `agent stop` · `session.end` 등)이면 없다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub spontaneous: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

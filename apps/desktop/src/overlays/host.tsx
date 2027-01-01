@@ -341,6 +341,9 @@ function ToastView(props: { state: ToastState }) {
         <div ref={msg} class="msg" classList={{ open: open() }}>
           {props.state.message}
         </div>
+        <Show when={props.state.detail}>
+          <div>{props.state.detail}</div>
+        </Show>
         <Show when={props.state.actions?.length}>
           <div class="acts">
             <For each={props.state.actions}>

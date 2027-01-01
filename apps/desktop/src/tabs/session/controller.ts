@@ -40,7 +40,6 @@ export interface SessionDeps {
 /** 안내 문구(i18n). */
 export interface SessionTexts {
   openFailed(reason: string): string;
-  exited(code: number): string;
   /** 다른 기기에서 끝난 세션. 누르면 이어 연다. */
   ended?: string;
 }
@@ -106,9 +105,9 @@ type Out = { input: string | null } | { focus: true; selection?: true } | { repl
 
 export class SessionController {
   sessionId: string | null;
-  /** 하니스(셸) 프로세스가 돈다. session.exit을 받으면 거짓. */
+  /** 하니스(셸) 프로세스가 돈다. */
   running = false;
-  /** 세션이 지워졌다. */
+  /** 세션이 지워졌거나 끝났다. */
   removed = false;
   harness: Harness | null = null;
 
@@ -304,17 +303,7 @@ export class SessionController {
     this.screen.ptySize(cols, rows, ownsPty({ cols, rows }, this.told));
   }
 
-  /** session.exit. 탭은 남는다. */
-  onExit(code: number): void {
-    this.running = false;
-    if (this.hooks.remote && this.attach) {
-      this.park(this.attach);
-      return;
-    }
-    this.screen.text(this.texts.exited(code));
-  }
-
-  /** session.removed. 닫을 때 core에서 떼지 않는다(지워진 세션이다). */
+  /** session.removed · session.exit. 닫을 때 core에서 떼지 않는다(뗄 세션이 없다). */
   onRemoved(): void {
     this.removed = true;
   }

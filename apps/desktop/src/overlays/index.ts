@@ -52,6 +52,8 @@ export interface PopoverOptions {
 export interface ToastOptions {
   kind: 'info' | 'warn' | 'error';
   message: string;
+  /** 아랫줄. */
+  detail?: string;
   actions?: { id: string; label: string }[];
   /** 풀리면 닫는다. 기다리는 일이 끝나면 쓸모없는 알림에 준다. */
   until?: Promise<void>;

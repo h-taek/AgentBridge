@@ -461,7 +461,8 @@ pub(crate) async fn end_session(
     if let Err(e) = workspace_store::update_session(core, &live.ws, &live.sid, patch).await {
         tracing::warn!(session = live.sid, "closedAt을 쓰지 못했다: {e}");
     }
-    live.emit_exit(core, &viewers, exit_code.unwrap_or(info.code));
+    let code = exit_code.unwrap_or(info.code);
+    live.emit_exit(core, &viewers, code, exit_code.is_some());
     core.session_meta_changed(&live.ws);
     true
 }

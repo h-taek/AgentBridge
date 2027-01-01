@@ -8,9 +8,9 @@ export type CloseDecision = 'close' | 'ask';
 export interface CloseState {
   // IDE나 창이 내려가는 중. 되돌릴 자리가 없다.
   shuttingDown: boolean;
-  // 세션이 삭제·정리됐다(session.removed).
+  // 세션이 삭제·정리됐거나 끝났다(session.removed · session.exit).
   removed: boolean;
-  // 하니스 프로세스가 돈다(session.exit을 받으면 거짓).
+  // 하니스 프로세스가 돈다.
   running: boolean;
   // 사용자가 설정(`ergane.session.confirmClose`)에서 확인을 껐다.
   askDisabled: boolean;

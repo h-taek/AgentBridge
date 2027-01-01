@@ -64,7 +64,7 @@ function setup(o: { input?: SessionDeps['input'] } = {}) {
     removed: () => void log.push('removed'),
     createFailed: (r: string) => void log.push(`createFailed ${r}`),
   };
-  const texts = { openFailed: (r: string) => `open ${r}`, exited: (c: number) => `exit ${c}` };
+  const texts = { openFailed: (r: string) => `open ${r}` };
   const fire = () => timers.filter((t) => t.live).forEach((t) => ((t.live = false), t.fn()));
   return { log, timers, drawn, deps, screen, hooks, texts, fire, hold, applied };
 }

@@ -138,6 +138,5 @@
   "[Ergane] Couldn’t start the session: {0}": "[Ergane] Couldn’t start the session: {0}",
   "Close this tab and start a new session.": "Close this tab and start a new session.",
   "[Ergane] Couldn’t open the session: {0}. Retrying.": "[Ergane] Couldn’t open the session: {0}. Retrying.",
-  "[Ergane] Process exited with code {0}. You can close this tab.": "[Ergane] Process exited with code {0}. You can close this tab.",
   "Preview": "Preview"
 }

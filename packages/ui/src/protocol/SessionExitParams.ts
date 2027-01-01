@@ -4,4 +4,8 @@ export type SessionExitParams = { sessionId: string,
 /**
  * 종료 코드. 신호로 끝났으면 128 + 신호 번호.
  */
-code: number, };
+code: number,
+/**
+ * 프로세스가 스스로 끝났다. 우리가 끝낸 것(탭 닫기 · `agent stop` · `session.end` 등)이면 없다.
+ */
+spontaneous?: boolean, };
