@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use ergane_platform::env::Program;
+
 use ergane_platform::process::{Launch, Prepare};
 use tokio::process::Command;
 
@@ -23,8 +25,12 @@ const TRIES: usize = 3;
 const REPORT_LINES: usize = 15;
 
 /// `profile`의 Hermes 홈. 없으면 사용자가 지금 쓰는 프로필이다. 없는 프로필은 Hermes가 알린 글로 거절한다.
-pub async fn home(exe: &Path, env: &ShellEnv, profile: Option<&str>) -> Result<PathBuf, CoreError> {
-    let mut command = Command::new(exe);
+pub async fn home(
+    exe: &Program,
+    env: &ShellEnv,
+    profile: Option<&str>,
+) -> Result<PathBuf, CoreError> {
+    let mut command = Command::from(exe.command());
     command.env_clear().envs(env);
     if let Some(profile) = profile {
         command.args(["--profile", profile]);
@@ -55,7 +61,7 @@ pub(super) fn default_of(home: &Path) -> Option<&Path> {
 /// 모든 대화가 함께 쓴다). `log`는 켠 gateway의 출력을 적을 파일이다.
 pub async fn ensure(
     home: &Path,
-    exe: &Path,
+    exe: &Program,
     env: &ShellEnv,
     log: &Path,
 ) -> Result<Gateway, CoreError> {
@@ -113,8 +119,8 @@ pub(crate) fn profile_args(home: &Path) -> Vec<String> {
 }
 
 /// 이 홈의 프로필로 도는 hermes 명령.
-pub(crate) fn command(home: &Path, exe: &Path, env: &ShellEnv) -> Command {
-    let mut command = Command::new(exe);
+pub(crate) fn command(home: &Path, exe: &Program, env: &ShellEnv) -> Command {
+    let mut command = Command::from(exe.command());
     let (key, value) = home_env(home);
     command.env_clear().envs(env).env(key, value);
     command.args(profile_args(home));
@@ -125,7 +131,7 @@ pub(crate) fn command(home: &Path, exe: &Path, env: &ShellEnv) -> Command {
 /// 플러그인이 Ergane가 켠 gateway를 알아보는 표시다.
 fn start(
     home: &Path,
-    exe: &Path,
+    exe: &Program,
     env: &ShellEnv,
     log: &Path,
 ) -> Result<tokio::process::Child, CoreError> {

@@ -199,8 +199,11 @@ pub struct FakeLocator {
 }
 
 impl HarnessLocator for FakeLocator {
-    fn resolve(&self, harness: Harness) -> BoxFuture<'static, Option<PathBuf>> {
-        let p = scripts_dir().join(harness.as_str());
+    fn resolve(
+        &self,
+        harness: Harness,
+    ) -> BoxFuture<'static, Option<ergane_platform::env::Program>> {
+        let p = scripts_dir().join(harness.as_str()).into();
         Box::pin(async move { Some(p) })
     }
     fn env(&self) -> BoxFuture<'static, BTreeMap<String, String>> {

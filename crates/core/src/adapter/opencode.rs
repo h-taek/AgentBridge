@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use ergane_platform::env::Program;
+
 use serde_json::{Value, json};
 
 use super::{ApiPrompt, HarnessLocator, LaunchReq};
@@ -53,7 +55,7 @@ pub(super) fn disable_own_tabs(env: &mut BTreeMap<String, String>) {
 /// 떠 있으면 붙고, 없으면 켠다. 켰으면 서버가 꺼져 있는 동안 읽지 못한 턴을 따라잡는다.
 async fn server(
     core: &Core,
-    program: &Path,
+    program: &Program,
     env: &BTreeMap<String, String>,
 ) -> Result<Server, CoreError> {
     let _using = GATE.enter().await;
@@ -167,7 +169,7 @@ fn sweep_once(server: &Server) {
 /// 화면을 띄우기 전에 서버와 대화를 준비한다. 이어 열 대화가 서버에 있었으면 참이다.
 pub(super) async fn prepare(
     core: &Core,
-    program: &Path,
+    program: &Program,
     env: &BTreeMap<String, String>,
     req: &LaunchReq,
 ) -> Result<bool, CoreError> {

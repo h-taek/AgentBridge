@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use ergane_platform::env::Program;
+
 use serde_json::{Value, json};
 
 use super::hooks::{is_real_file, write_if_changed};
@@ -115,7 +117,7 @@ pub(super) fn remember_home(home: &HomeEnv, hermes: &Path, current: bool) -> std
 /// 설정의 목록 하나. 정해지지 않았으면 빈 목록이다. 값을 믿을 수 없으면 오류다.
 async fn read_list(
     hermes: &Path,
-    exe: &Path,
+    exe: &Program,
     env: &ShellEnv,
     key: &str,
 ) -> Result<Vec<Value>, CoreError> {
@@ -142,7 +144,7 @@ async fn read_list(
 
 async fn write_list(
     hermes: &Path,
-    exe: &Path,
+    exe: &Program,
     env: &ShellEnv,
     key: &str,
     list: Vec<Value>,
@@ -160,7 +162,11 @@ async fn write_list(
 }
 
 /// 플러그인을 켜고 우리 환경 변수를 통과시킨다. 이미 그렇게 되어 있으면 쓰지 않는다. 바꿨으면 참이다.
-pub(super) async fn enable(hermes: &Path, exe: &Path, env: &ShellEnv) -> Result<bool, CoreError> {
+pub(super) async fn enable(
+    hermes: &Path,
+    exe: &Program,
+    env: &ShellEnv,
+) -> Result<bool, CoreError> {
     let read = |key| read_list(hermes, exe, env, key);
     let (enabled, disabled, passed) =
         tokio::join!(read(ENABLED), read(DISABLED), read(PASSTHROUGH));
@@ -190,7 +196,7 @@ pub(super) async fn enable(hermes: &Path, exe: &Path, env: &ShellEnv) -> Result<
 }
 
 /// 설정에서 우리 항목만 뺀다.
-async fn disable(hermes: &Path, exe: &Path, env: &ShellEnv) -> Result<(), CoreError> {
+async fn disable(hermes: &Path, exe: &Program, env: &ShellEnv) -> Result<(), CoreError> {
     for (key, ours) in [(ENABLED, &[NAME][..]), (PASSTHROUGH, &PASSED_ENV[..])] {
         let now = read_list(hermes, exe, env, key).await?;
         let mut next = now.clone();
@@ -283,7 +289,7 @@ mod tests {
     }
 
     /// 키마다 파일 하나를 설정으로 쓰는 가짜 `hermes`.
-    fn fake(dir: &Path) -> PathBuf {
+    fn fake(dir: &Path) -> Program {
         let exe = dir.join("hermes");
         let body = r#"#!/bin/sh
 f="$HERMES_HOME/$5"
@@ -295,7 +301,7 @@ esac
 "#;
         std::fs::write(&exe, body).unwrap();
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        exe
+        exe.into()
     }
 
     // 잡는 결함: `set`은 목록을 통째로 바꾸므로 사용자가 켜 둔 다른 플러그인과 변수 이름이 사라진다. 설정 파일이 깨진 동안

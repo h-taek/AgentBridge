@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use ergane_platform::env::Program;
 use tokio::process::Command;
 
 use crate::{harness::Harness, proc};
@@ -11,7 +12,7 @@ const LIMIT: Duration = Duration::from_secs(5);
 
 /// Finds the executable using shell initialization, so PATH changes and shell
 /// wrappers can be detected. Only an executable filesystem path is accepted.
-pub async fn find(harness: Harness) -> Option<PathBuf> {
+pub async fn find(harness: Harness) -> Option<Program> {
     let env = ergane_platform::env::user_env().await;
     let shell = std::env::var_os("SHELL")
         .filter(|v| !v.is_empty())
@@ -31,6 +32,7 @@ pub async fn find(harness: Harness) -> Option<PathBuf> {
         return None;
     }
     absolute_executable(last_absolute_line(&String::from_utf8_lossy(&out.stdout))?)
+        .map(Program::from)
 }
 
 /// 셸 시작 배너가 앞에 찍혀도 `which`의 답(마지막 절대 경로 줄)만 얻는다.

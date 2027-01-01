@@ -9,6 +9,8 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use ergane_platform::process::{Launch, Prepare as _};
+
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -376,6 +378,7 @@ async fn once(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
+        .prepare(Launch::Child)
         .spawn()
         .map_err(failed)?;
     let mut lines = BufReader::new(child.stdout.take().expect("piped stdout")).lines();

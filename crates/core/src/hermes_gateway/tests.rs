@@ -1,6 +1,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::sync::{Arc, Mutex};
 
+use ergane_platform::env::Program;
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, UnixListener};
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
@@ -133,11 +134,11 @@ async fn the_gateway_that_serves_this_home_is_found() {
     assert!(connected(&other).await.is_none());
 }
 
-fn fake_hermes(dir: &Path, body: &str) -> PathBuf {
+fn fake_hermes(dir: &Path, body: &str) -> Program {
     let exe = dir.join("hermes");
     std::fs::write(&exe, format!("#!/bin/sh\n{body}\n")).unwrap();
     std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-    exe
+    exe.into()
 }
 
 // 잡는 결함: 앞 gateway가 꺼지는 중에 탭을 열면 바로 실패한다. 켜지 못했을 때 Hermes가 말한 이유가 보이지 않는다.

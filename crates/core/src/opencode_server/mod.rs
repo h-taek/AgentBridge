@@ -8,6 +8,8 @@
 use std::path::Path;
 use std::time::Duration;
 
+use ergane_platform::env::Program;
+
 use reqwest::{Client, Method, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -109,8 +111,8 @@ pub async fn connected(home: &HomeEnv) -> Option<Server> {
     Some(server)
 }
 
-fn command(home: &HomeEnv, exe: &Path, env: &ShellEnv, args: &[&str]) -> Command {
-    let mut command = Command::new(exe);
+fn command(home: &HomeEnv, exe: &Program, env: &ShellEnv, args: &[&str]) -> Command {
+    let mut command = Command::from(exe.command());
     command
         .env_clear()
         .envs(env)
@@ -120,7 +122,7 @@ fn command(home: &HomeEnv, exe: &Path, env: &ShellEnv, args: &[&str]) -> Command
 }
 
 /// 서버를 끈다. 화면이 붙어 있는지는 보지 않는다.
-pub async fn stop(home: &HomeEnv, exe: &Path, env: &ShellEnv) -> Result<(), CoreError> {
+pub async fn stop(home: &HomeEnv, exe: &Program, env: &ShellEnv) -> Result<(), CoreError> {
     let mut stop = command(home, exe, env, &["service", "stop"]);
     let out = proc::capture(&mut stop, STOP_LIMIT).await?;
     if out.status.success() {
@@ -132,7 +134,7 @@ pub async fn stop(home: &HomeEnv, exe: &Path, env: &ShellEnv) -> Result<(), Core
 }
 
 /// 떠 있으면 붙고, 없으면 켠 뒤 붙는다. `env`에는 세션 신원 변수가 없어야 한다(서버가 모든 대화에 물려준다).
-pub async fn ensure(home: &HomeEnv, exe: &Path, env: &ShellEnv) -> Result<Server, CoreError> {
+pub async fn ensure(home: &HomeEnv, exe: &Program, env: &ShellEnv) -> Result<Server, CoreError> {
     if let Some(server) = connected(home).await {
         return Ok(server);
     }

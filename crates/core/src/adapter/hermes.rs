@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use ergane_platform::env::Program;
+
 use serde_json::{Map, Value, json};
 
 use super::{HarnessLocator, LaunchReq};
@@ -127,7 +129,7 @@ pub(super) fn classic(user: &[String]) -> bool {
 async fn open(
     core: &Core,
     home: &Path,
-    program: &Path,
+    program: &Program,
     env: &ShellEnv,
 ) -> Result<Gateway, CoreError> {
     if let Some(gateway) = hermes_gateway::connected(home).await {
@@ -178,7 +180,7 @@ async fn locate(
     core: &Core,
     locator: &dyn HarnessLocator,
     home: Option<&Path>,
-) -> Result<(PathBuf, ShellEnv, PathBuf), CoreError> {
+) -> Result<(Program, ShellEnv, PathBuf), CoreError> {
     let program = locator.resolve(Harness::Hermes).await.ok_or_else(|| {
         CoreError::not_found("hermes 실행 파일을 찾지 못했다")
             .with_text("cli.not-found", [("harness", "hermes".to_owned())])
@@ -196,7 +198,7 @@ async fn locate(
 async fn ready(
     core: &Core,
     home: &Path,
-    program: &Path,
+    program: &Program,
     env: &ShellEnv,
     current: bool,
 ) -> Result<Gateway, CoreError> {
@@ -215,7 +217,7 @@ async fn ready(
 /// 화면을 띄우기 전에 gateway와 대화를 준비한다. `shell`은 세션 신원이 없는 환경, `env`는 있는 환경이다.
 pub(super) async fn prepare(
     core: &Core,
-    program: &Path,
+    program: &Program,
     shell: &ShellEnv,
     env: &ShellEnv,
     args: &UserArgs,

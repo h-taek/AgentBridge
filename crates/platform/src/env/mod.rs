@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::Mutex;
 
+use crate::process::{Launch, Prepare};
+
 #[cfg_attr(windows, path = "win.rs")]
 #[cfg_attr(not(windows), path = "mac.rs")]
 mod imp;
@@ -93,8 +95,14 @@ impl Program {
     /// `lead`까지 건 명령. 나머지 인자와 환경은 부르는 쪽이 더한다.
     pub fn command(&self) -> std::process::Command {
         let mut command = std::process::Command::new(&self.exe);
-        command.args(&self.lead);
+        command.args(&self.lead).prepare(Launch::Child);
         command
+    }
+}
+
+impl From<PathBuf> for Program {
+    fn from(exe: PathBuf) -> Program {
+        Program { exe, lead: vec![] }
     }
 }
 

@@ -77,7 +77,7 @@ pub fn trust_agy_workspace(home: &HomeEnv, workspace_path: &Path) -> Result<(), 
         _ => Vec::new(),
     };
 
-    if trusted.iter().any(|s| *s == path_str) {
+    if trusted.contains(&path_str) {
         return Ok(());
     }
 

@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use ergane_platform::env::Program;
+
 use crate::core::Core;
 use crate::env_probe::{self, ShellEnv};
 use crate::error::CoreError;
@@ -362,7 +364,7 @@ pub async fn prepare_for_session(core: &Core, harness: Harness) {
 pub async fn prepare_hermes(
     core: &Core,
     hermes: &Path,
-    exe: &Path,
+    exe: &Program,
     env: &ShellEnv,
     current: bool,
 ) -> bool {
@@ -379,7 +381,7 @@ pub async fn prepare_hermes(
 async fn install_hermes(
     core: &Core,
     hermes: &Path,
-    exe: &Path,
+    exe: &Program,
     env: &ShellEnv,
     current: bool,
 ) -> Result<Installed, CoreError> {

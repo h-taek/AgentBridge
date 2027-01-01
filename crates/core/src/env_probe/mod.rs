@@ -1,8 +1,6 @@
 //! The user's environment and absolute paths for harness subprocesses.
 
-use std::path::PathBuf;
-
-use ergane_platform::env;
+use ergane_platform::env::{self, Program};
 use tokio::process::Command;
 
 use crate::{harness::Harness, registry::Registry};
@@ -56,18 +54,18 @@ pub async fn shell_env() -> ShellEnv {
 }
 
 /// 하니스의 실행 파일.
-pub async fn resolve(harness: Harness) -> Option<PathBuf> {
+pub async fn resolve(harness: Harness) -> Option<Program> {
     imp::find(harness).await
 }
 
 /// A harness command for headless runs: the login environment without the `KEEP_OUT` variables and
 /// without the session identity variables.
 pub async fn command(harness: Harness) -> Result<Command, crate::error::CoreError> {
-    let path = resolve(harness).await.ok_or_else(|| {
+    let program = resolve(harness).await.ok_or_else(|| {
         crate::error::CoreError::not_found(format!("{harness} CLI를 찾을 수 없다"))
             .with_text("cli.not-found", [("harness", harness.to_string())])
     })?;
-    let mut command = Command::new(path);
+    let mut command = Command::from(program.command());
     command.env_clear().envs(headless_env(shell_env().await));
     Ok(command)
 }

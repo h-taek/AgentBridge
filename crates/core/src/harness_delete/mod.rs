@@ -423,7 +423,7 @@ async fn run_command(
     if let Err(e) = write_record(rec_path, rec) {
         return Ran::NotStarted(e);
     }
-    let mut cmd = tokio::process::Command::new(&program);
+    let mut cmd = tokio::process::Command::from(program.command());
     cmd.args(&args).env_clear().envs(loc.env().await);
     // 세션 신원 변수는 넘기지 않는다(core가 세션 안에서 떴으면 로그인 셸 환경에 실려 온다). R2a의 env_probe 헤드리스 목록
     // (HEADLESS_DROP)과 같은 다섯이다 — 머지 뒤 그 함수로 합칠 수 있다.
@@ -442,7 +442,7 @@ async fn run_command(
         Err(e) => {
             return Ran::NotStarted(CoreError::failed(format!(
                 "{} 을 띄우지 못했다: {e}",
-                program.display()
+                program.exe.display()
             )));
         }
     };

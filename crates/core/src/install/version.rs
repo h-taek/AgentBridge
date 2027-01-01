@@ -6,6 +6,8 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use ergane_platform::process::{Launch, Prepare as _};
+
 use ergane_shared::version::is_version;
 
 use crate::error::CoreError;
@@ -31,6 +33,7 @@ fn read_binary_version_with(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
+        .prepare(Launch::Child)
         .spawn()
         .map_err(|e| fail(format!("실행 파일 버전을 확인하지 못했다: {e}")))?;
     let mut stdout = child.stdout.take().expect("piped stdout");

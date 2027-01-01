@@ -1857,7 +1857,7 @@ impl ergane_core::adapter::HarnessLocator for NoHarness {
     fn resolve(
         &self,
         _: ergane_core::harness::Harness,
-    ) -> ergane_core::registry::BoxFuture<'static, Option<std::path::PathBuf>> {
+    ) -> ergane_core::registry::BoxFuture<'static, Option<ergane_platform::env::Program>> {
         Box::pin(async { None })
     }
     fn env(

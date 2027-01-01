@@ -81,6 +81,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
+use ergane_platform::process::{Launch, Prepare as _};
+
 pub use crate::core::{
     Core, HostId, HostInfo, NewNotice, NoticeTarget, OpGuard, Phase, RunningGuard,
     SpawnReservation, WeakCore,
@@ -308,6 +310,7 @@ fn check_installed(home: &HomeEnv, exe: &Path) -> Result<(), String> {
     }
     let out = std::process::Command::new(&installed)
         .arg("--version")
+        .prepare(Launch::Child)
         .output()
         .map_err(|e| format!("설치본 --version을 부르지 못했다: {e}"))?;
     let v = String::from_utf8_lossy(&out.stdout).trim().to_owned();

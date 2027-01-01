@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ergane_platform::env::Program;
+
 use crate::cli_dispatch::valid_session_id;
 use crate::contracts::SpawnPlan;
 use crate::core::{Core, NewNotice, NoticeTarget};
@@ -30,8 +32,8 @@ pub const REMOTE_CONTROL_COMMAND: &str = "/remote-control";
 
 /// 하니스 실행 파일과 자식 환경을 얻는 자리.
 pub trait HarnessLocator: Send + Sync {
-    /// 하니스 실행 파일 절대 경로. 없으면 `None`.
-    fn resolve(&self, harness: Harness) -> BoxFuture<'static, Option<PathBuf>>;
+    /// 하니스를 띄울 실행 파일과 먼저 줄 인자. 없으면 `None`.
+    fn resolve(&self, harness: Harness) -> BoxFuture<'static, Option<Program>>;
     /// 자식 환경(로그인 셸 환경에서 API 키 넷을 뺀 것).
     fn env(&self) -> BoxFuture<'static, BTreeMap<String, String>>;
 }
@@ -40,7 +42,7 @@ pub trait HarnessLocator: Send + Sync {
 pub struct LoginShellLocator;
 
 impl HarnessLocator for LoginShellLocator {
-    fn resolve(&self, harness: Harness) -> BoxFuture<'static, Option<PathBuf>> {
+    fn resolve(&self, harness: Harness) -> BoxFuture<'static, Option<Program>> {
         Box::pin(crate::env_probe::resolve(harness))
     }
     fn env(&self) -> BoxFuture<'static, BTreeMap<String, String>> {
@@ -229,11 +231,13 @@ pub async fn plan(
         continued = opencode::prepare(core, &program, &outer_env, req).await?;
         opencode::disable_own_tabs(&mut env);
     }
-    let mut args = built.args;
+    let mut args = program.lead.clone();
+    let lead = args.len();
+    args.extend(built.args);
     if let Some(home) = &hermes_home {
         let (key, value) = crate::hermes_gateway::home_env(home);
         env.insert(key.into(), value);
-        args.splice(0..0, crate::hermes_gateway::profile_args(home));
+        args.splice(lead..lead, crate::hermes_gateway::profile_args(home));
     }
     let mut agy_csrf_token = None;
     if harness == Harness::Agy {
@@ -243,7 +247,7 @@ pub async fn plan(
     }
     Ok(Launch {
         plan: SpawnPlan {
-            program,
+            program: program.exe,
             args,
             env,
             cwd: req.cwd.clone(),
