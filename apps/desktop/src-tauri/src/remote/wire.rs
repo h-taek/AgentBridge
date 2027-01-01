@@ -5,11 +5,11 @@
 //! - 바이트 연결: 첫 줄 요청(`version` · `clientId` 포함), 둘째 줄 답, 그 뒤 바이트.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use ergane_platform::ipc::{Endpoint, Stream, connect};
+use ergane_shared::relay::{BoxPipe, Mux, To};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -75,6 +75,17 @@ fn answer(v: &Value) -> AppResult<Value> {
     )
 }
 
+/// 원격 앱의 `desktop.sock`에 새 연결을 여는 방법.
+pub trait Door: Sync {
+    fn open(&self) -> impl Future<Output = std::io::Result<BoxPipe>> + Send;
+}
+
+impl Door for Mux {
+    async fn open(&self) -> std::io::Result<BoxPipe> {
+        Ok(Box::new(Mux::open(self, To::Desktop)))
+    }
+}
+
 pub fn gone() -> AppError {
     AppError::new(UNAVAILABLE, "원격 연결이 끊겼다").with_text("remote.disconnected", [])
 }
@@ -95,25 +106,30 @@ pub struct Caller {
 }
 
 impl Caller {
-    pub async fn connect(sock: &Path, me: &Hello) -> AppResult<Arc<Caller>> {
-        let (rd, mut wr) = connect(&Endpoint::named(sock)).await?.into_split();
+    pub async fn connect(door: &impl Door, me: &Hello) -> AppResult<Arc<Caller>> {
+        let (rd, mut wr) = tokio::io::split(door.open().await?);
         let (out, mut lines) = mpsc::unbounded_channel::<Vec<u8>>();
         let (closing, closed) = watch::channel(false);
         let table: Arc<Mutex<Table>> = Arc::default();
-        // `Caller`가 사라지면 `lines`가 끝나 연결을 닫는다.
-        tokio::spawn(async move {
-            while let Some(l) = lines.recv().await {
-                if wr.write_all(&l).await.is_err() {
-                    break;
-                }
-            }
-            let _ = wr.shutdown().await;
-        });
         let t = table.clone();
         tokio::spawn(async move {
-            let mut rd = BufReader::new(rd);
-            while let Ok(Some(v)) = read_json(&mut rd).await {
-                Self::receive(&t, v);
+            // `Caller`가 사라지면 `lines`가 끝나 연결을 놓는다.
+            let write = async {
+                while let Some(l) = lines.recv().await {
+                    if wr.write_all(&l).await.is_err() {
+                        break;
+                    }
+                }
+            };
+            let read = async {
+                let mut rd = BufReader::new(rd);
+                while let Ok(Some(v)) = read_json(&mut rd).await {
+                    Self::receive(&t, v);
+                }
+            };
+            tokio::select! {
+                () = write => {}
+                () = read => {}
             }
             let left = {
                 let mut t = t.lock().expect("table");
@@ -190,12 +206,12 @@ impl Caller {
 
 /// 바이트 연결을 연다. 답과, 이어서 바이트를 주고받을 연결을 돌려준다.
 pub async fn open_bytes(
-    sock: &Path,
+    door: &impl Door,
     me: &Hello,
     method: &str,
     params: Value,
-) -> AppResult<(Value, BufReader<Stream>)> {
-    let mut s = BufReader::new(connect(&Endpoint::named(sock)).await?);
+) -> AppResult<(Value, BufReader<BoxPipe>)> {
+    let mut s = BufReader::new(door.open().await?);
     let request = json!({
         "version": me.version, "clientId": me.client_id, "method": method, "params": params,
     });
@@ -206,13 +222,13 @@ pub async fn open_bytes(
 
 /// 파일 하나를 올린다. 받는 쪽이 자리를 옮긴 경로를 돌려준다.
 pub async fn upload(
-    sock: &Path,
+    door: &impl Door,
     me: &Hello,
     params: Value,
     from: impl AsyncRead + Unpin,
 ) -> AppResult<Value> {
     let size = params["size"].as_u64().unwrap_or_default();
-    let (_, mut s) = open_bytes(sock, me, "file.write", params).await?;
+    let (_, mut s) = open_bytes(door, me, "file.write", params).await?;
     // 올리는 사이 파일이 짧아졌으면 받는 쪽이 나머지를 끝없이 기다린다. 연결을 닫아 버리게 한다.
     let mut from = from.take(size);
     if tokio::io::copy(&mut from, &mut s).await? < size {
@@ -223,8 +239,13 @@ pub async fn upload(
 }
 
 /// 원격 모바일 화면을 받는다. 스트림 번호를 돌려준다. 받는 화면이 사라지면 연결을 닫고, 그러면 원격이 멈춘다.
-pub async fn mobile_stream(sock: &Path, me: &Hello, params: Value, sink: Sink) -> AppResult<Value> {
-    let (id, mut s) = open_bytes(sock, me, "mobile.stream", params).await?;
+pub async fn mobile_stream(
+    door: &impl Door,
+    me: &Hello,
+    params: Value,
+    sink: Sink,
+) -> AppResult<Value> {
+    let (id, mut s) = open_bytes(door, me, "mobile.stream", params).await?;
     tokio::spawn(async move {
         while let Ok(len) = s.read_u32().await {
             let mut b = vec![0u8; len as usize];

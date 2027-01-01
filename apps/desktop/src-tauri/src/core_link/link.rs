@@ -18,9 +18,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use ergane_platform::ipc::{self, Endpoint, ReadHalf, Stream, WriteHalf};
+use ergane_platform::ipc::{self, Endpoint};
+use ergane_shared::relay::BoxPipe;
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
@@ -89,8 +90,8 @@ pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 /// 실행 파일 다루기. 시험은 가짜로 바꿔 끼운다.
 pub trait LinkHost: Send + Sync + 'static {
-    /// core에 붙을 곳. 떠 있지 않으면 오류다.
-    fn endpoint(&self) -> std::io::Result<Endpoint>;
+    /// core에 붙는다. 떠 있지 않으면 오류다.
+    fn connect(&self) -> BoxFuture<std::io::Result<BoxPipe>>;
     /// 싣고 온 실행 파일의 버전(hello에 싣는다).
     fn version(&self) -> BoxFuture<Result<String, String>>;
     /// 데스크톱 앱 버전(hello `appVersion`, spec/03 5.2절).
@@ -102,6 +103,11 @@ pub trait LinkHost: Send + Sync + 'static {
     fn remote(&self) -> Option<String> {
         None
     }
+}
+
+/// 이 기기의 통로에 붙는다.
+pub fn connect(to: std::io::Result<Endpoint>) -> BoxFuture<std::io::Result<BoxPipe>> {
+    Box::pin(async move { Ok(Box::new(ipc::connect(&to?).await?) as BoxPipe) })
 }
 
 /// 채널에 메시지 하나를 넣는다(계획 3.2절의 채널 메시지). 거짓이면 채널이 죽었다.
@@ -1303,7 +1309,7 @@ impl Link {
     // ─── 연결 하나: 줄 단위 JSON-RPC ───
 
     /// 소켓을 지금 연결로 둔다. 그 사이 dispose됐으면 두지 않는다.
-    fn install_conn(self: &Arc<Self>, st: &mut State, stream: Stream) -> Option<u64> {
+    fn install_conn(self: &Arc<Self>, st: &mut State, stream: BoxPipe) -> Option<u64> {
         if st.phase == Phase::Disposed {
             return None;
         }
@@ -1311,7 +1317,7 @@ impl Link {
         let serial = st.epoch;
         st.read_only = None;
         st.undrawn.clear();
-        let (rd, wr) = stream.into_split();
+        let (rd, wr) = tokio::io::split(stream);
         let (writer, rx) = mpsc::unbounded_channel();
         let queued = Arc::new(AtomicUsize::new(0));
         let room = Arc::new(Notify::new());
@@ -1409,7 +1415,7 @@ impl Link {
         }
     }
 
-    async fn read_loop(self: Arc<Self>, serial: u64, mut rd: ReadHalf) {
+    async fn read_loop(self: Arc<Self>, serial: u64, mut rd: ReadHalf<BoxPipe>) {
         // 아직 개행이 오지 않은 앞 조각.
         let mut partial: Vec<u8> = Vec::new();
         let mut chunk = vec![0u8; 64 * 1024];
@@ -1617,11 +1623,11 @@ impl Link {
         }
     }
 
-    async fn open(&self) -> Option<Stream> {
+    async fn open(&self) -> Option<BoxPipe> {
         if self.is_disposed() {
             return None;
         }
-        let s = ipc::connect(&self.host.endpoint().ok()?).await.ok()?;
+        let s = self.host.connect().await.ok()?;
         (!self.is_disposed()).then_some(s)
     }
 
@@ -1713,7 +1719,7 @@ impl Link {
     }
 
     // core가 없을 때: self-install → serve 띄우기 → 붙을 때까지(spec/03 2.1·12.1절).
-    async fn bring_up(self: &Arc<Self>) -> Result<Stream, Outcome> {
+    async fn bring_up(self: &Arc<Self>) -> Result<BoxPipe, Outcome> {
         let outcome = self.host.install().await;
         if self.is_disposed() {
             return Err(Outcome::Stop);
@@ -2019,7 +2025,7 @@ impl Link {
 }
 
 async fn write_loop(
-    mut wr: WriteHalf,
+    mut wr: WriteHalf<BoxPipe>,
     mut rx: mpsc::UnboundedReceiver<Line>,
     queued: Arc<AtomicUsize>,
     room: Arc<Notify>,
@@ -2042,8 +2048,8 @@ mod tests {
     struct NoHost;
 
     impl LinkHost for NoHost {
-        fn endpoint(&self) -> std::io::Result<Endpoint> {
-            Err(std::io::ErrorKind::NotFound.into())
+        fn connect(&self) -> BoxFuture<std::io::Result<BoxPipe>> {
+            connect(Err(std::io::ErrorKind::NotFound.into()))
         }
         fn version(&self) -> BoxFuture<Result<String, String>> {
             Box::pin(async { Err("없음".into()) })
@@ -2076,7 +2082,7 @@ mod tests {
             true
         }));
         st.phase = Phase::Ready;
-        let serial = link.install_conn(&mut st, sock).unwrap();
+        let serial = link.install_conn(&mut st, Box::new(sock)).unwrap();
         let now = Instant::now();
         let params = json!({ "sessionId": "s1", "cols": 80, "rows": 24 });
         link.send_front(

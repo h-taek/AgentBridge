@@ -1,34 +1,89 @@
-//! 붙는 순서와 끊김. `ssh`는 원격 명령을 이 기기에서 돌리고 포워딩을 심링크로 흉내 내는 스크립트이고, 원격 앱은 진짜 `server::Hub`다.
+//! 붙는 순서와 끊김. `ssh`는 `fake_ssh`가 대신한다: 원격 명령을 이 기기에서 돌린 것처럼 진짜 중계 규약으로 답한다. 원격 앱은 진짜
+//! `server::Hub`다.
 use super::*;
+use crate::env::ShellEnv;
 use crate::remote::server::Hub;
-use std::os::unix::fs::PermissionsExt;
+use crate::remote::wire;
+use ergane_platform::ipc::{self, Endpoint};
+use ergane_shared::relay::{BoxPipe, Door, serve};
+use std::io::Write;
 use std::sync::mpsc::{Receiver, channel};
 
-/// 폴더 안의 파일로 흉내를 바꾼다: `ask`(첫 접속 때 물을 글), `right`(맞는 답).
-const FAKE_SSH: &str = r#"#!/bin/bash
-D="$(dirname "$0")"; S=""; OP=""; L=""; M=""
-while [ $# -gt 0 ]; do case "$1" in
-  -S) S="$2"; shift;; -O) OP="$2"; shift;; -L) L="$2"; shift;; -M) M=1;; -F|-o) shift;; --) shift; break;; esac; shift; done
-if [ -n "$M" ]; then
-  if [ -f "$D/ask" ]; then
-    ok=""
-    for i in 1 2 3; do a="$(python3 "$D/askpass.py" "$(cat "$D/ask")")" || exit 255; echo "$a" >> "$D/tried"; [ "$a" = "$(cat "$D/right")" ] && ok=1 && break; done
-    [ -n "$ok" ] || { echo "me@h: Permission denied (password)." >&2; exit 255; }
-  fi
-  echo x >> "$D/masters"; echo $$ > "$D/master.pid"; touch "$S"; exec sleep 60
-fi
-if [ -n "$OP" ]; then ln -sf "${L#*:}" "${L%%:*}"; exit 0; fi
-PATH="$D/bin:$PATH" exec /bin/sh -s
-"#;
+/// `fake_ssh`가 볼 폴더. 그 안의 파일로 흉내를 바꾼다: `ask`(첫 접속 때 물을 글), `right`(맞는 답), `cmd`(기본 셸이 `cmd`다).
+const FAKE: &str = "ERGANE_TEST_FAKE_SSH";
 
-const ASKPASS: &str = r#"
-import json, os, socket, sys
-s = socket.socket(socket.AF_UNIX); s.connect(os.environ["ERGANE_ASKPASS_SOCK"])
-s.sendall((json.dumps({"prompt": sys.argv[1]}) + "\n").encode())
-l = s.makefile().readline()
-if not l: sys.exit(1)
-print(json.loads(l)["answer"])
-"#;
+/// 시험이 이 실행 파일을 `ssh` 대신 띄우면 여기로 온다. 시험 도구가 먼저 찍는 글은 셸 배너 노릇을 한다.
+#[test]
+fn fake_ssh() {
+    let Some(dir) = std::env::var_os(FAKE).map(PathBuf::from) else {
+        return;
+    };
+    let note = |name: &str, text: &str| {
+        let mut file = std::fs::File::options();
+        let file = file.append(true).create(true).open(dir.join(name));
+        writeln!(file.unwrap(), "{text}").unwrap();
+    };
+    if let Ok(prompt) = std::fs::read_to_string(dir.join("ask")) {
+        let right = std::fs::read_to_string(dir.join("right")).unwrap();
+        let sock = std::env::var(askpass::ENV).unwrap();
+        let ok = (0..3).any(|_| {
+            let Ok(Some(answer)) = askpass::ask(&sock, &prompt) else {
+                std::process::exit(255);
+            };
+            note("tried", &answer);
+            answer == right
+        });
+        if !ok {
+            eprintln!("me@h: Permission denied (password).");
+            std::process::exit(255);
+        }
+    }
+    let command = std::env::args().next_back().unwrap();
+    note("commands", &command);
+    if dir.join("cmd").exists() && !command.contains('\\') {
+        println!("'ergane' is not recognized as an internal or external command");
+        std::process::exit(1);
+    }
+    std::fs::write(dir.join("ssh.pid"), std::process::id().to_string()).unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let _ = rt.block_on(async {
+        let hello = Relay {
+            os: "x".into(),
+            core_version: "1.0.0".into(),
+            app: remote_app(&dir).await,
+        };
+        serve(tokio::io::stdin(), tokio::io::stdout(), &hello, There(dir)).await
+    });
+    std::process::exit(0);
+}
+
+/// 가짜 원격 기기.
+struct There(PathBuf);
+
+fn door(dir: &Path) -> std::io::Result<Endpoint> {
+    Endpoint::find(&dir.join("desktop.sock"), &dir.join("desktop.json"))
+}
+
+async fn remote_app(dir: &Path) -> Option<App> {
+    ipc::connect(&door(dir).ok()?).await.ok()?;
+    serde_json::from_slice(&std::fs::read(dir.join("desktop.json")).ok()?).ok()
+}
+
+impl Door for There {
+    async fn connect(&self, _to: To) -> std::io::Result<BoxPipe> {
+        Ok(Box::new(ipc::connect(&door(&self.0)?).await?))
+    }
+
+    async fn launch(&self) -> Result<App, String> {
+        std::fs::write(self.0.join("opened"), "x").unwrap();
+        loop {
+            if let Some(app) = remote_app(&self.0).await {
+                return Ok(app);
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
 
 struct Rig {
     dir: tempfile::TempDir,
@@ -41,36 +96,26 @@ impl Rig {
         // Unix 소켓 경로 한도 때문에 짧은 폴더를 쓴다.
         let dir = tempfile::Builder::new()
             .prefix("abt")
-            .tempdir_in("/tmp")
+            .tempdir_in(crate::platform::process::short_temp_dir())
             .unwrap();
-        let exe = |p: &std::path::Path, text: &str| {
-            std::fs::write(p, text).unwrap();
-            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        };
-        std::fs::create_dir(dir.path().join("bin")).unwrap();
-        exe(&dir.path().join("ssh"), FAKE_SSH);
-        std::fs::write(dir.path().join("askpass.py"), ASKPASS).unwrap();
-        // 원격의 `open`: 불린 것만 적는다.
-        let log = dir.path().join("opened");
-        exe(
-            &dir.path().join("bin/open"),
-            &format!("#!/bin/sh\necho x >> {}\n", log.display()),
-        );
-        let hosts = Hosts::new(Settings {
-            me: hello("laptop"),
-            program: Program {
-                exe: dir.path().join("ssh"),
-                config: None,
-                env: Some(Arc::new(std::env::vars().collect())),
-                askpass: "/usr/bin/false".into(),
+        let mut env: ShellEnv = std::env::vars().collect();
+        env.insert(FAKE.into(), dir.path().to_str().unwrap().into());
+        let lead = [
+            "--exact",
+            "--nocapture",
+            "--",
+            "remote::host::tests::fake_ssh",
+        ];
+        let (hosts, events) = attach_with(
+            Program {
+                exe: std::env::current_exe().unwrap(),
+                args: lead.map(Into::into).into(),
+                env: Some(Arc::new(env)),
+                askpass: "none".into(),
             },
-            root: dir.path().to_string_lossy().into_owned(),
-            bundle: "x".into(),
-            second: Duration::from_millis(100),
-            on_ready: Box::new(|_| {}),
-        });
-        let (tx, events) = channel();
-        hosts.listen(Arc::new(move |v| tx.send(v).is_ok()));
+            relay_commands(false),
+            Duration::from_millis(100),
+        );
         Rig { dir, hosts, events }
     }
 
@@ -113,9 +158,25 @@ impl Rig {
     }
 
     fn cut_network(&self) {
-        let pid: i32 = self.lines("master.pid")[0].parse().unwrap();
-        unsafe { libc::kill(pid, libc::SIGKILL) };
+        ergane_platform::process::kill(self.lines("ssh.pid")[0].parse().unwrap());
     }
+}
+
+fn attach_with(
+    program: Program,
+    commands: Vec<String>,
+    second: Duration,
+) -> (Arc<Hosts>, Receiver<Value>) {
+    let hosts = Hosts::new(Settings {
+        me: hello("laptop"),
+        program,
+        commands,
+        second,
+        on_ready: Box::new(|_| {}),
+    });
+    let (tx, events) = channel();
+    hosts.listen(Arc::new(move |v| tx.send(v).is_ok()));
+    (hosts, events)
 }
 
 fn hello(id: &str) -> Hello {
@@ -146,7 +207,6 @@ async fn a_network_cut_reconnects_but_a_quit_app_does_not() {
     rig.state("ready");
 
     hub.close();
-    std::fs::remove_file(rig.path("desktop")).ok();
     rig.cut_network();
     let v = rig.next("원격 앱이 꺼짐", |v| v["reason"] == "app-off");
     assert_eq!(v["retrying"], false);
@@ -163,6 +223,24 @@ async fn a_network_cut_reconnects_but_a_quit_app_does_not() {
     }
     rig.remote_app().await;
     rig.state("ready");
+}
+
+// 잡는 결함: 기본 셸이 `cmd`인 Windows 원격에 붙지 못하거나, 다시 붙을 때마다 안 되는 명령부터 해 본다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_command_that_worked_is_found_and_remembered() {
+    let rig = Rig::new();
+    let _hub = rig.remote_app().await;
+    std::fs::write(rig.path("cmd"), "").unwrap();
+    rig.hosts.connect("h", true).unwrap();
+    rig.state("ready");
+    rig.cut_network();
+    rig.state("offline");
+    rig.state("ready");
+    let [sh, cmd] = [
+        "ergane/bin/ergane relay",
+        r#""ergane\bin\ergane.exe" relay"#,
+    ];
+    assert_eq!(rig.lines("commands"), [sh, cmd, cmd]);
 }
 
 // 잡는 결함: 틀린 비밀번호를 기억해 계속 보내거나, 맞은 비밀번호를 끊길 때마다 다시 묻거나, 저절로 붙는 중에 창을 띄운다.
@@ -264,42 +342,37 @@ async fn a_port_someone_listens_on_is_left_alone() {
     }
 }
 
-// 진짜 `ssh`로 물음 · 원격 명령 · 소켓 포워딩이 도는지 본다. `sshd`가 필요해 기본으로는 돌지 않는다:
-// ERGANE_TEST_SSH_CONFIG=<설정> ERGANE_TEST_SSH_PASSPHRASE=<키 암호> cargo test --lib real_ssh -- --ignored
-// 설정에는 처음 보는 호스트 키이고 암호 걸린 키를 쓰는 `Host real`이 있어야 한다.
+// 진짜 `ssh`와 진짜 중계로 물음 · 통로 · 포트가 도는지 본다. `sshd`가 필요해 기본으로는 돌지 않는다:
+// ERGANE_TEST_SSH_CONFIG=<설정> ERGANE_TEST_SSH_PASSPHRASE=<키 암호> ERGANE_TEST_SSH_RELAY=<원격에서 중계를 띄우는 명령>
+// ERGANE_TEST_SSH_ROOT=<그 중계가 보는 저장 루트> cargo test --lib real_ssh -- --ignored
+// 그 저장 루트의 core가 떠 있어야 하고, 설정에는 처음 보는 호스트 키이고 암호 걸린 키를 쓰는 `Host real`이 있어야 한다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "접속할 sshd가 필요하다"]
-async fn real_ssh_asks_forwards_and_reconnects() {
-    let config = PathBuf::from(std::env::var("ERGANE_TEST_SSH_CONFIG").unwrap());
-    let passphrase = std::env::var("ERGANE_TEST_SSH_PASSPHRASE").unwrap();
+async fn real_ssh_asks_opens_channels_and_reconnects() {
+    let var = |name: &str| std::env::var(format!("ERGANE_TEST_SSH_{name}")).unwrap();
+    let (root, passphrase) = (PathBuf::from(var("ROOT")), var("PASSPHRASE"));
+    std::fs::create_dir_all(&root).unwrap();
     let mut rig = Rig::new();
-    let _hub = rig.remote_app().await;
+    let hub = Hub::new(hello("main"), None, Arc::default());
+    hub.open(&root, &root).await.unwrap();
     let app = std::env::current_exe().unwrap();
+    let name = format!("ergane-desktop{}", std::env::consts::EXE_SUFFIX);
     let app = app
         .ancestors()
-        .map(|dir| dir.join("ergane-desktop"))
+        .map(|dir| dir.join(&name))
         .find(|p| p.is_file())
         .expect("먼저 앱을 빌드한다");
-    rig.hosts = Hosts::new(Settings {
-        me: hello("laptop"),
-        program: Program {
-            exe: "/usr/bin/ssh".into(),
-            config: Some(config),
-            env: Some(Arc::new(
-                std::env::vars()
-                    .filter(|(k, _)| k != "SSH_AUTH_SOCK")
-                    .collect(),
-            )),
+    let env = std::env::vars().filter(|(k, _)| k != "SSH_AUTH_SOCK");
+    (rig.hosts, rig.events) = attach_with(
+        Program {
+            exe: crate::platform::process::ssh(),
+            args: vec!["-F".into(), var("CONFIG").into()],
+            env: Some(Arc::new(env.collect())),
             askpass: app,
         },
-        root: rig.dir.path().to_string_lossy().into_owned(),
-        bundle: "x".into(),
-        second: Duration::from_secs(1),
-        on_ready: Box::new(|_| {}),
-    });
-    let (tx, events) = channel();
-    rig.events = events;
-    rig.hosts.listen(Arc::new(move |v| tx.send(v).is_ok()));
+        vec![var("RELAY")],
+        Duration::from_secs(1),
+    );
     rig.hosts.connect("real", true).unwrap();
     let q = rig.next("지문", |v| v["type"] == "question");
     eprintln!("{q}");
@@ -318,6 +391,22 @@ async fn real_ssh_asks_forwards_and_reconnects() {
         .call("fs_list", json!({ "dir": rig.dir.path() }), None)
         .await;
     assert!(r.is_ok(), "{r:?}");
+    // 원격 core가 답한다.
+    let mut core = tokio::io::BufReader::new(live.mux().open(To::Core));
+    let first = json!({ "jsonrpc": "2.0", "id": 1, "method": "hello", "params": {} });
+    tokio::io::AsyncWriteExt::write_all(&mut core, &wire::line(&first))
+        .await
+        .unwrap();
+    let answer = wire::read_json(&mut core).await.unwrap().unwrap();
+    eprintln!("{answer}");
+    assert_eq!(answer["id"], 1);
+    // 여유보다 큰 파일이 그대로 오간다.
+    let big: Vec<u8> = (0..5_000_000u32).map(|n| (n * 7 / 3) as u8).collect();
+    let params = json!({ "path": rig.path("big"), "size": big.len() });
+    wire::upload(live.mux(), &hello("laptop"), params, &big[..])
+        .await
+        .unwrap();
+    assert!(std::fs::read(rig.path("big")).unwrap() == big);
     // sshd가 이 기기에 있어 원격 포트는 이 기기도 쓰는 포트다: 빈 포트로 잇고, 그 포트로 원격 서버가 답한다.
     let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = server.local_addr().unwrap().port();
@@ -343,9 +432,7 @@ async fn real_ssh_asks_forwards_and_reconnects() {
     live.close_ports().await;
     let shut = tokio::net::TcpStream::connect(("127.0.0.1", local)).await;
     assert!(shut.is_err());
-    let pid = live.master.lock().await.pid().unwrap();
-    drop(live);
-    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    live.ssh.end();
     rig.state("offline");
     rig.state("ready");
     rig.hosts.close();

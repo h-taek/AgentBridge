@@ -1,6 +1,7 @@
 //! 자식에게 보내는 신호와 이 기기의 정체.
 
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
 /// 자식 하나에 끝내라고 알린다.
 pub fn terminate(pid: u32) {
@@ -29,4 +30,14 @@ pub fn machine_id() -> String {
     // SAFETY: 16바이트 버퍼와 유효한 timespec을 넘긴다.
     unsafe { libc::gethostuuid(id.as_mut_ptr(), &wait) };
     id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// 시스템 `ssh`.
+pub fn ssh() -> PathBuf {
+    "/usr/bin/ssh".into()
+}
+
+/// `ssh`가 물음에 `exe`를 부르게 하는 환경 변수.
+pub fn askpass_env(exe: &Path, _path: Option<&str>) -> Vec<(&'static str, OsString)> {
+    vec![("SSH_ASKPASS", exe.into())]
 }

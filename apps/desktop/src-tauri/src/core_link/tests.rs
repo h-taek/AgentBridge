@@ -16,7 +16,8 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 
 use super::install::{InstallOutcome, ServeHandle};
-use super::link::{BoxFuture, Link, LinkHost, MAX_LINE_BYTES, Sink, Timing};
+use super::link::{BoxFuture, Link, LinkHost, MAX_LINE_BYTES, Sink, Timing, connect};
+use ergane_shared::relay::BoxPipe;
 use ergane_shared::version::compare_versions;
 
 const OLD: &str = "0.12.2";
@@ -408,9 +409,9 @@ struct TestHost {
 }
 
 impl LinkHost for TestHost {
-    fn endpoint(&self) -> std::io::Result<Endpoint> {
+    fn connect(&self) -> BoxFuture<std::io::Result<BoxPipe>> {
         let sock = self.m.lock().sock.clone();
-        Endpoint::find(&sock, &sock.with_file_name("core.json"))
+        connect(Endpoint::find(&sock, &sock.with_file_name("core.json")))
     }
 
     fn version(&self) -> BoxFuture<Result<String, String>> {

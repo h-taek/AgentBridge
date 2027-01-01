@@ -155,13 +155,12 @@ async fn read_remote(
     start: u64,
     end: Option<u64>,
 ) -> AppResult<Part> {
-    hosts.live(host)?;
+    let live = hosts.live(host)?;
     let mut params = json!({ "path": path, "start": start });
     if let Some(end) = end {
         params["end"] = json!(end);
     }
-    let sock = hosts.socket(host, "desktop")?;
-    let (head, s) = wire::open_bytes(&sock, hosts.me(), "file.read", params).await?;
+    let (head, s) = wire::open_bytes(live.mux(), hosts.me(), "file.read", params).await?;
     let at = |k: &str| head[k].as_u64().unwrap_or_default();
     let (size, start, end) = (at("size"), at("start"), at("end"));
     let mut body = Vec::new();

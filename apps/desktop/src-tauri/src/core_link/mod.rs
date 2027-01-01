@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ergane_platform::ipc::Endpoint;
+use ergane_shared::relay::{BoxPipe, To};
 use serde_json::Value;
 use tauri::ipc::{Channel, Invoke};
 use tauri::webview::PageLoadEvent;
@@ -28,6 +29,7 @@ use tauri::{AppHandle, Manager, Runtime, State, WindowEvent};
 use crate::env::{ShellEnv, shell_env};
 use crate::error::{AppError, AppResult};
 use crate::remote::Remotes;
+use crate::remote::host::Hosts;
 use install::{InstallOutcome, Location, ServeHandle};
 use link::{BoxFuture, Link, LinkHost, Timing};
 
@@ -43,6 +45,11 @@ pub struct CoreLink {
 
 impl CoreLink {
     /// core 저장 루트(fs 모듈이 그 아래 `settings.json` 하나를 허용 경로로 둔다).
+    /// 개발 실행인가(개발 루트의 core에 붙는다).
+    pub fn is_dev(&self) -> bool {
+        self.loc.dev
+    }
+
     pub fn root(&self) -> &std::path::Path {
         &self.root
     }
@@ -72,8 +79,8 @@ impl CoreLink {
             .hosts;
         let link = Link::new(
             Box::new(RemoteHost {
-                sock: hosts.socket(name, "core")?,
-                client_id: hosts.me().client_id.clone(),
+                hosts: hosts.clone(),
+                name: name.to_owned(),
                 local: RealHost {
                     loc: self.loc.clone(),
                     app_version: self.app_version.clone(),
@@ -98,17 +105,21 @@ impl CoreLink {
     }
 }
 
-/// 다른 기기의 core. SSH로 넘긴 소켓에 붙기만 한다.
+/// 다른 기기의 core. SSH의 통로로 붙기만 한다.
 struct RemoteHost {
-    sock: PathBuf,
-    client_id: String,
+    hosts: Arc<Hosts>,
+    name: String,
     /// 싣고 온 core의 버전을 읽는 데만 쓴다.
     local: RealHost,
 }
 
 impl LinkHost for RemoteHost {
-    fn endpoint(&self) -> std::io::Result<Endpoint> {
-        Ok(Endpoint::named(&self.sock))
+    fn connect(&self) -> BoxFuture<std::io::Result<BoxPipe>> {
+        let live = self.hosts.live(&self.name);
+        Box::pin(async move {
+            let live = live.map_err(|_| std::io::ErrorKind::NotConnected)?;
+            Ok(Box::new(live.mux().open(To::Core)) as BoxPipe)
+        })
     }
 
     fn version(&self) -> BoxFuture<Result<String, String>> {
@@ -128,7 +139,7 @@ impl LinkHost for RemoteHost {
     }
 
     fn remote(&self) -> Option<String> {
-        Some(self.client_id.clone())
+        Some(self.hosts.me().client_id.clone())
     }
 }
 
@@ -153,8 +164,11 @@ impl RealHost {
 }
 
 impl LinkHost for RealHost {
-    fn endpoint(&self) -> std::io::Result<Endpoint> {
-        Endpoint::find(&self.loc.sock, &self.loc.root.join("core.json"))
+    fn connect(&self) -> BoxFuture<std::io::Result<BoxPipe>> {
+        link::connect(Endpoint::find(
+            &self.loc.sock,
+            &self.loc.root.join("core.json"),
+        ))
     }
 
     fn version(&self) -> BoxFuture<Result<String, String>> {

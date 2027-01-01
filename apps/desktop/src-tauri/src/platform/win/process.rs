@@ -1,6 +1,7 @@
 //! 자식에게 보내는 신호와 이 기기의 정체.
 
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
 use ergane_platform::process::Group;
 use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
@@ -38,4 +39,21 @@ pub fn machine_id() -> String {
     }
     let end = text.iter().position(|c| *c == 0).unwrap_or(text.len());
     String::from_utf16_lossy(&text[..end])
+}
+
+/// Windows에 딸린 `ssh`. 그 기능을 지웠으면 `PATH`에서 찾는다.
+pub fn ssh() -> PathBuf {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let own = Path::new(&root).join(r"System32\OpenSSH\ssh.exe");
+    if own.is_file() { own } else { "ssh.exe".into() }
+}
+
+/// `ssh`가 물음에 `exe`를 부르게 하는 환경 변수. Windows의 `ssh`는 한글이 든 경로를 실행하지 못해, 이름만 주고 그 폴더를 `PATH` 맨
+/// 앞에 둔다.
+pub fn askpass_env(exe: &Path, path: Option<&str>) -> Vec<(&'static str, OsString)> {
+    let mut dirs = exe.parent().unwrap_or(Path::new("")).as_os_str().to_owned();
+    dirs.push(";");
+    dirs.push(path.unwrap_or_default());
+    let name = exe.file_name().unwrap_or_default().to_owned();
+    vec![("SSH_ASKPASS", name), ("PATH", dirs)]
 }
