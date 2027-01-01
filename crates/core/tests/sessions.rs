@@ -75,16 +75,17 @@ async fn new_and_resumed_args_follow_harness_table() {
             }
             "codex" => {
                 assert_eq!(
-                    args[0..2],
+                    args[0..3],
                     [
+                        s("--no-daemon"),
                         s("-c"),
                         format!("sandbox_workspace_write.writable_roots=[\"{root}\"]")
                     ]
                 );
-                assert_eq!(args[2], "-c");
-                assert!(args[3].starts_with("developer_instructions=\"# Ergane"));
+                assert_eq!(args[3], "-c");
+                assert!(args[4].starts_with("developer_instructions=\"# Ergane"));
                 assert_eq!(
-                    args[4..],
+                    args[5..],
                     [
                         s("-c"),
                         s("model=\"m1\""),
@@ -159,7 +160,11 @@ async fn new_and_resumed_args_follow_harness_table() {
         );
         match harness {
             "claude" => assert_eq!(after(&args, "--resume"), Some(sid.as_str())),
-            "codex" => assert_eq!(after(&args, "resume"), Some(msid.as_str())),
+            "codex" => {
+                assert_eq!(args[0], "--no-daemon");
+                let tail = ["-c", "tui.resume_cwd=\"current\"", "resume", &msid];
+                assert!(args.ends_with(&tail.map(String::from)), "{args:?}");
+            }
             _ => assert_eq!(after(&args, "--conversation"), Some(msid.as_str())),
         }
         a.request("session.detach", json!({ "sessionId": sid }))
@@ -177,7 +182,7 @@ async fn new_and_resumed_args_follow_harness_table() {
         let args = rig.pty.last_plan().args;
         let tail: &[&str] = match harness {
             "claude" => &["--", "더"],
-            "codex" => &["resume", &msid, "더"],
+            "codex" => &["-c", "tui.resume_cwd=\"current\"", "resume", &msid, "더"],
             _ => &["-i", "더"],
         };
         assert!(
