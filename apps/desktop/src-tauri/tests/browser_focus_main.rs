@@ -9,6 +9,7 @@ mod error;
 #[path = "../src/browser"]
 #[allow(dead_code, unused_imports)]
 mod browser {
+    pub mod dialog;
     pub mod emulation;
     pub mod input;
     pub mod layer;
@@ -57,7 +58,11 @@ fn main() {
         let _: bool = msg_send![window, makeFirstResponder: user];
         mac::js(user, "u.focus()");
         let first = || -> *mut AnyObject { msg_send![window, firstResponder] };
-        let send = |value| input::send(tab.cast(), serde_json::from_value(value).unwrap()).unwrap();
+        let send = |value| {
+            let (tx, mut rx) = tokio::sync::oneshot::channel();
+            input::send(tab.cast(), serde_json::from_value(value).unwrap(), tx);
+            rx.try_recv().unwrap().unwrap();
+        };
 
         // 잡는 결함: 페이지가 쓰지 않은 키가 사용자가 치던 칸에 들어간다.
         send(json!({ "kind": "text", "text": "pw" }));

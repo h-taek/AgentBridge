@@ -1,6 +1,6 @@
 //! WKWebView의 격리 공간 스크립트와 메시지 통로.
 
-use super::{dialog_scripts, native};
+use super::native;
 use crate::browser::world::{World, wrap_body};
 use crate::error::{AppError, AppResult, UNAVAILABLE};
 use block2::RcBlock;
@@ -145,9 +145,6 @@ unsafe fn controller(ptr: *mut c_void) -> *mut AnyObject {
         msg_send![config, userContentController]
     }
 }
-pub fn remove_dialog_script(ptr: *mut c_void) {
-    unsafe { dialog_scripts::remove_from_controller(controller(ptr)) }
-}
 pub fn install(ptr: *mut c_void, page: Option<String>, agent: Option<String>, sink: Sink) {
     unsafe {
         let ctrl = controller(ptr);
@@ -220,19 +217,6 @@ pub fn call(
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn recognizes_the_actual_dialog_plugin_script() {
-        use tauri::plugin::Plugin;
-        let plugin = tauri_plugin_dialog::init::<tauri::test::MockRuntime>();
-        let script = plugin
-            .initialization_script()
-            .expect("dialog 플러그인 스크립트");
-        assert!(dialog_scripts::is_dialog_script(&script));
-        assert!(!dialog_scripts::is_dialog_script(
-            "window.alert=1;window.confirm=2"
-        ));
-    }
 
     // 잡는 결함: Foundation의 불리언, 중첩 값, 널과 유니코드가 JSON 왕복 중 바뀐다.
     #[test]

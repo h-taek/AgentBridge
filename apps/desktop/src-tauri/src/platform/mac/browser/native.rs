@@ -13,10 +13,9 @@ use objc2::{class, msg_send, sel};
 use objc2_foundation::NSRect;
 use tokio::sync::oneshot;
 
+use super::emulation::{iphone_user_agent, with_safari_tail};
 use super::stage;
-use crate::browser::emulation::iphone_user_agent;
 use crate::browser::native::{Agents, PageState};
-use crate::browser::policy::with_safari_tail;
 use crate::error::{AppError, AppResult, UNAVAILABLE};
 
 /// 안전한 곳에서 부르는 짧은 틀: `ptr`을 WKWebView 참조로 본다.

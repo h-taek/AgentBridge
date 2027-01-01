@@ -242,7 +242,7 @@ pub fn run() {
     diag::start();
     platform::display::use_overlay_scrollbars();
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
+        .plugin(browser::dialog::plugin())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .register_asynchronous_uri_scheme_protocol(media::SCHEME, media::handle)
         .invoke_handler(dispatcher())

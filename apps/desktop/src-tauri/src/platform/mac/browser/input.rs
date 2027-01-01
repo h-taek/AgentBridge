@@ -27,6 +27,8 @@ use std::{
     },
 };
 
+use tokio::sync::oneshot;
+
 #[derive(Debug, PartialEq)]
 pub struct Key {
     code: u16,
@@ -262,12 +264,12 @@ unsafe fn key(view: *mut AnyObject, key: &Key, down: bool, window: isize) {
         }
     }
 }
-pub fn send(ptr: *mut c_void, input: Input) -> AppResult<()> {
-    input.validate()?;
+/// 검사한 입력을 넣고 `done`에 답한다.
+pub fn send(ptr: *mut c_void, input: Input, done: oneshot::Sender<AppResult<()>>) {
     SENDING.store(true, Ordering::Relaxed);
     let sent = deliver(ptr, input);
     SENDING.store(false, Ordering::Relaxed);
-    sent
+    let _ = done.send(sent);
 }
 fn deliver(ptr: *mut c_void, input: Input) -> AppResult<()> {
     unsafe {

@@ -4,6 +4,62 @@ use block2::RcBlock;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 
+/// 단축키 글의 키 이름(화면 `keyOf`가 내는 글자) → macOS 자판 위치 코드(kVK_*). 화면처럼 자판 배열과 입력기에 상관없이 위치로 맞춘다.
+pub const CODES: [(&str, u16); 52] = [
+    ("a", 0),
+    ("s", 1),
+    ("d", 2),
+    ("f", 3),
+    ("h", 4),
+    ("g", 5),
+    ("z", 6),
+    ("x", 7),
+    ("c", 8),
+    ("v", 9),
+    ("b", 11),
+    ("q", 12),
+    ("w", 13),
+    ("e", 14),
+    ("r", 15),
+    ("y", 16),
+    ("t", 17),
+    ("1", 18),
+    ("2", 19),
+    ("3", 20),
+    ("4", 21),
+    ("6", 22),
+    ("5", 23),
+    ("=", 24),
+    ("9", 25),
+    ("7", 26),
+    ("-", 27),
+    ("8", 28),
+    ("0", 29),
+    ("]", 30),
+    ("o", 31),
+    ("u", 32),
+    ("[", 33),
+    ("i", 34),
+    ("p", 35),
+    ("enter", 36),
+    ("l", 37),
+    ("j", 38),
+    ("'", 39),
+    ("k", 40),
+    (";", 41),
+    ("\\", 42),
+    (",", 43),
+    ("/", 44),
+    ("n", 45),
+    ("m", 46),
+    (".", 47),
+    ("tab", 48),
+    ("space", 49),
+    ("`", 50),
+    ("backspace", 51),
+    ("escape", 53),
+];
+
 /// NSEventMaskKeyDown
 const KEY_DOWN_MASK: u64 = 1 << 10;
 
@@ -67,4 +123,37 @@ pub fn watch(take: impl Fn(u64, u16, usize) -> bool + 'static) {
         let _: *mut AnyObject = msg_send![&*monitor, retain];
     }
     std::mem::forget(block);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::keys::{CMD, CTRL, Chord, SHIFT, parse};
+
+    // 잡는 결함: 화면이 넘긴 단축키 글을 다른 수식키나 다른 자판 위치로 읽어, 브라우저 탭 안에서 그 키가 안 먹거나 엉뚱한 키가 명령을 부른다.
+    // 기대값은 macOS Events.h의 kVK_* 코드와 NSEventModifierFlags다.
+    #[test]
+    fn reads_bindings_as_the_screen_writes_them() {
+        assert_eq!(
+            parse("Shift+Ctrl+Tab").unwrap(),
+            Chord {
+                flags: SHIFT | CTRL,
+                key_code: 48
+            }
+        );
+        assert_eq!(
+            parse("Cmd+,").unwrap(),
+            Chord {
+                flags: CMD,
+                key_code: 43
+            }
+        );
+        assert_eq!(
+            parse("Shift+Cmd+W").unwrap(),
+            Chord {
+                flags: SHIFT | CMD,
+                key_code: 13
+            }
+        );
+        assert!(parse("Hyper+W").is_err());
+    }
 }

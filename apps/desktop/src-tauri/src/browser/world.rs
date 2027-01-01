@@ -31,7 +31,7 @@ pub fn wrap_body(body: &str) -> String {
     )
 }
 
-pub use crate::platform::browser::world::{call, install, remove, remove_dialog_script};
+pub use crate::platform::browser::world::{call, install, remove};
 
 #[cfg(test)]
 mod tests {

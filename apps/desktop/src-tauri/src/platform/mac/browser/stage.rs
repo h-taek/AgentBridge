@@ -12,7 +12,7 @@ use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Imp, Sel};
 use objc2::{class, msg_send, sel};
 use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString};
 
-use crate::browser::emulation::density;
+use super::emulation::density;
 use crate::browser::policy::Bounds;
 
 fn stage_class() -> &'static AnyClass {

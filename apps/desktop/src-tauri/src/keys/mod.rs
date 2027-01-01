@@ -20,6 +20,7 @@ use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, ipc::Invoke};
 
 use crate::error::{AppError, AppResult};
+use crate::platform::keys::CODES;
 use crate::platform::{view, view_id};
 
 const MAIN: &str = "main";
@@ -28,69 +29,13 @@ pub const COMMAND_EVENT: &str = "keys:command";
 /// 초점이 있는 터미널에 전체 선택을 시키는 이벤트.
 const SELECT_ALL_EVENT: &str = "keys:select-all";
 
-// NSEventModifierFlags
-const SHIFT: u64 = 1 << 17;
-const CTRL: u64 = 1 << 18;
-const ALT: u64 = 1 << 19;
-const CMD: u64 = 1 << 20;
+// 수식키(macOS의 NSEventModifierFlags와 같은 값).
+pub const SHIFT: u64 = 1 << 17;
+pub const CTRL: u64 = 1 << 18;
+pub const ALT: u64 = 1 << 19;
+pub const CMD: u64 = 1 << 20;
 /// 단축키 비교에 쓰는 수식키. Caps Lock·fn 등은 보지 않는다.
 pub const MOD_MASK: u64 = SHIFT | CTRL | ALT | CMD;
-
-/// 단축키 글의 키 이름(화면 `keyOf`가 내는 글자) → macOS 자판 위치 코드(kVK_*). 화면처럼 자판 배열과 입력기에 상관없이 위치로 맞춘다.
-const KEY_CODES: [(&str, u16); 52] = [
-    ("a", 0),
-    ("s", 1),
-    ("d", 2),
-    ("f", 3),
-    ("h", 4),
-    ("g", 5),
-    ("z", 6),
-    ("x", 7),
-    ("c", 8),
-    ("v", 9),
-    ("b", 11),
-    ("q", 12),
-    ("w", 13),
-    ("e", 14),
-    ("r", 15),
-    ("y", 16),
-    ("t", 17),
-    ("1", 18),
-    ("2", 19),
-    ("3", 20),
-    ("4", 21),
-    ("6", 22),
-    ("5", 23),
-    ("=", 24),
-    ("9", 25),
-    ("7", 26),
-    ("-", 27),
-    ("8", 28),
-    ("0", 29),
-    ("]", 30),
-    ("o", 31),
-    ("u", 32),
-    ("[", 33),
-    ("i", 34),
-    ("p", 35),
-    ("enter", 36),
-    ("l", 37),
-    ("j", 38),
-    ("'", 39),
-    ("k", 40),
-    (";", 41),
-    ("\\", 42),
-    (",", 43),
-    ("/", 44),
-    ("n", 45),
-    ("m", 46),
-    (".", 47),
-    ("tab", 48),
-    ("space", 49),
-    ("`", 50),
-    ("backspace", 51),
-    ("escape", 53),
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Chord {
@@ -118,7 +63,7 @@ pub fn parse(binding: &str) -> AppResult<Chord> {
         };
     }
     let key = key.to_ascii_lowercase();
-    let key_code = KEY_CODES
+    let key_code = CODES
         .iter()
         .find(|(name, _)| *name == key)
         .map(|(_, code)| *code)
@@ -246,45 +191,18 @@ pub fn on_exit<R: Runtime>(_app: &AppHandle<R>) {}
 mod tests {
     use super::*;
 
-    // 잡는 결함: 화면이 넘긴 단축키 글을 다른 수식키나 다른 자판 위치로 읽어, 브라우저 탭 안에서 그 키가 안 먹거나 엉뚱한 키가 명령을 부른다.
-    // 기대값은 macOS Events.h의 kVK_* 코드와 NSEventModifierFlags다.
-    #[test]
-    fn reads_bindings_as_the_screen_writes_them() {
-        assert_eq!(
-            parse("Shift+Ctrl+Tab").unwrap(),
-            Chord {
-                flags: SHIFT | CTRL,
-                key_code: 48
-            }
-        );
-        assert_eq!(
-            parse("Cmd+,").unwrap(),
-            Chord {
-                flags: CMD,
-                key_code: 43
-            }
-        );
-        assert_eq!(
-            parse("Shift+Cmd+W").unwrap(),
-            Chord {
-                flags: SHIFT | CMD,
-                key_code: 13
-            }
-        );
-        assert!(parse("Hyper+W").is_err());
-    }
-
     // 잡는 결함: Caps Lock·fn 같은 다른 플래그가 켜진 채 누르면 맞는 단축키가 안 맞거나, ⌃Tab에 ⇧가 더해진 입력이 ⌃Tab 명령을 부른다.
     #[test]
     fn matches_only_the_exact_modifiers() {
         let keys = Keys::default();
         keys.0.lock().unwrap().reserved = vec![(parse("Ctrl+Tab").unwrap(), "next".into())];
         const CAPS_LOCK: u64 = 1 << 16;
+        let tab = parse("Tab").unwrap().key_code;
         assert_eq!(
-            keys.command_for(CTRL | CAPS_LOCK, 48).as_deref(),
+            keys.command_for(CTRL | CAPS_LOCK, tab).as_deref(),
             Some("next")
         );
-        assert_eq!(keys.command_for(CTRL | SHIFT, 48), None);
+        assert_eq!(keys.command_for(CTRL | SHIFT, tab), None);
     }
 
     // 잡는 결함: 터미널에 초점이 없을 때도 ⌘A를 가로채 편집기와 입력 칸의 전체 선택이 안 된다.

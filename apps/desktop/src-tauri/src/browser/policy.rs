@@ -94,21 +94,6 @@ pub fn judge(url: &Url) -> Navigation {
     }
 }
 
-/// 탭 웹뷰의 User-Agent: 엔진의 기본 문자열(`default`) 뒤에 Safari가 붙이는 꼬리 `Version/<Safari 버전> Safari/<AppleWebKit 번호>`를 더한다.
-/// macOS 웹뷰(WKWebView)는 앱이 정하지 않으면 이 꼬리 없이 보내서, 브라우저를 가려 보내는 사이트(구글 검색 등)가 옛 페이지를 준다.
-/// 기본 문자열에 이미 `Safari/`가 있거나 AppleWebKit 번호가 없으면 바꾸지 않는다(`None`, 엔진 기본값을 그대로 쓴다).
-pub fn with_safari_tail(default: &str, safari_version: &str) -> Option<String> {
-    if default.contains(" Safari/") || safari_version.is_empty() {
-        return None;
-    }
-    let webkit = default
-        .split_whitespace()
-        .find_map(|t| t.strip_prefix("AppleWebKit/"))?;
-    Some(format!(
-        "{default} Version/{safari_version} Safari/{webkit}"
-    ))
-}
-
 /// 이동 실패 알림 중 '페이지를 열 수 없음' 화면으로 보일 것(spec/02 6.3절). 사용자가 멈추거나 다른 이동에 밀려 취소된 것
 /// (`NSURLErrorCancelled` −999), 탐색 정책이 막은 것(`WebKitErrorFrameLoadInterruptedByPolicyChange` 102 — `file:`
 /// 막기·내려받기), 플러그인이 맡은 것(203·204)은 실패가 아니다.
@@ -218,22 +203,5 @@ mod tests {
         ] {
             assert!(parse_external_url(bad).is_err(), "{bad}");
         }
-    }
-
-    // 잡는 결함: macOS 웹뷰 기본 문자열에 Safari 꼬리를 붙이지 않거나 AppleWebKit 번호를 잘못 옮겨 구글 등이 옛 페이지를 주거나,
-    // 이미 꼬리가 있는 엔진(앞으로의 OS)에 한 번 더 붙인다. 기대값은 Safari 26의 실제 User-Agent 형식이다.
-    #[test]
-    fn appends_the_safari_tail_once() {
-        let mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
-        assert_eq!(
-            with_safari_tail(mac, "26.2").as_deref(),
-            Some(
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15"
-            )
-        );
-        assert_eq!(
-            with_safari_tail(&format!("{mac} Version/26.2 Safari/605.1.15"), "26.2"),
-            None
-        );
     }
 }

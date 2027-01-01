@@ -19,6 +19,7 @@
 //! `{ type: 'world', id, msg }`, `{ type: 'painted', id }`, `{ type: 'dead', id }`, `{ type: 'navStart', id }`, `{ type: 'failed', id, domain, code, message, url }`,
 //! `{ type: 'popup', id, popup, link }`(`id` 탭의 페이지가 새 창을 열었다), `{ type: 'closed', id }`(페이지가 자기 창을 닫았다).
 
+pub(crate) mod dialog;
 pub(crate) mod emulation;
 mod files;
 mod gif;
@@ -33,6 +34,7 @@ pub(crate) mod world;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tauri::webview::{NewWindowFeatures, NewWindowResponse, PageLoadEvent};
@@ -44,7 +46,7 @@ use tauri::{
 use tokio::sync::oneshot;
 
 use crate::error::{AppError, AppResult, NOT_FOUND, UNAVAILABLE};
-use crate::platform::browser::{dialog, native as web, popup, stage};
+use crate::platform::browser::{dialog as dialogs, native as web, popup, stage};
 use crate::platform::{View, open, view, view_id};
 use crate::windows;
 use native::PageState;
@@ -82,6 +84,8 @@ struct Layout {
     original_user_agent: Option<String>,
 }
 
+/// 넣은 입력을 페이지가 다 받기를 기다리는 한도.
+const INPUT_WAIT: Duration = Duration::from_secs(1);
 /// 창 밖 자리(왼쪽). 창 안 어디와도 겹치지 않는다.
 const PARKED_X: f64 = -100_000.0;
 
@@ -213,7 +217,7 @@ fn close_all<R: Runtime>(app: &AppHandle<R>, browser: &Browser) {
     for (label, webview) in app.webviews() {
         if id_of(&label).is_some() {
             let _ = webview.with_webview(move |platform| {
-                dialog::close(view(&platform));
+                dialog::close(view_id(&view(&platform)));
                 world::remove(view(&platform));
                 stage::remove(view(&platform));
             });
@@ -290,7 +294,7 @@ async fn browser_open<R: Runtime>(
             popup::hook(view(&platform), move || {
                 Box::new(move |ptr| close_browser.closed(ptr))
             });
-            let _ = tx.send(dialog::hook(view(&platform)));
+            let _ = tx.send(dialogs::hook(view(&platform)));
         })
         .map_err(tauri_error)?;
         if !rx.await.unwrap_or(false) {
@@ -448,9 +452,8 @@ fn attach<R: Runtime>(
     let (tx, rx) = oneshot::channel();
     webview
         .with_webview(move |platform| {
-            world::remove_dialog_script(view(&platform));
             dialog::register(
-                view(&platform),
+                view_id(&view(&platform)),
                 dialog_tab,
                 Box::new(move |name, payload| {
                     let _ = dialog_app.emit_to("main", name, payload);
@@ -486,6 +489,7 @@ fn open_popup<R: Runtime>(
     features: &NewWindowFeatures,
     scripts: &Scripts,
 ) -> AppResult<()> {
+    let link = popup::from_link();
     let browser = app.state::<Browser>().inner().clone();
     let from = webview_of(app, opener)?;
     let bounds = browser
@@ -497,7 +501,6 @@ fn open_popup<R: Runtime>(
         .map(|layout| layout.bounds)
         .ok_or_else(|| AppError::new(NOT_FOUND, "탭 자리가 없다"))?;
     let id = popup_id();
-    let link = popup::from_link();
     let builder = popup::joined(
         WebviewBuilder::new(label_of(&id)?, WebviewUrl::External(blank())),
         features,
@@ -787,14 +790,16 @@ async fn browser_input<R: Runtime>(
     input: input::Input,
 ) -> AppResult<()> {
     let webview = webview_of(&app, &id)?;
+    input.validate()?;
     let (tx, rx) = oneshot::channel();
     webview
-        .with_webview(move |platform| {
-            let _ = tx.send(input::send(view(&platform), input));
-        })
+        .with_webview(move |platform| input::send(view(&platform), input, tx))
         .map_err(tauri_error)?;
-    rx.await
-        .map_err(|_| AppError::new(UNAVAILABLE, "웹뷰가 입력을 받지 못했다"))?
+    // 페이지가 입력을 받다가 대화상자를 띄우면 답할 때까지 끝나지 않는다. 그 답도 에이전트가 할 수 있으므로 기다리지 않는다.
+    match tokio::time::timeout(INPUT_WAIT, rx).await {
+        Ok(sent) => sent.map_err(|_| AppError::new(UNAVAILABLE, "웹뷰가 입력을 받지 못했다"))?,
+        Err(_) => Ok(()),
+    }
 }
 
 #[tauri::command]
@@ -833,7 +838,7 @@ fn browser_close<R: Runtime>(
         Some(webview) => {
             webview
                 .with_webview(move |platform| {
-                    dialog::close(view(&platform));
+                    dialog::close(view_id(&view(&platform)));
                     world::remove(view(&platform));
                     stage::remove(view(&platform));
                 })
