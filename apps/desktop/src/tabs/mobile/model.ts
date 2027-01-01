@@ -32,8 +32,6 @@ export interface DeviceRef {
   platform: Platform;
   id: string;
   name?: string;
-  /** 실제 기기인지(시리얼이 식별자). 모르면(옛 저장값) 없다. */
-  physical?: boolean;
 }
 
 export interface MobileData {
@@ -59,7 +57,6 @@ export function restoreMobileData(json: unknown): MobileData | null {
         platform: device.platform,
         id: device.id,
         name: typeof device.name === 'string' ? device.name : undefined,
-        physical: typeof device.physical === 'boolean' ? device.physical : undefined,
       },
     };
   }
@@ -141,28 +138,23 @@ export function pickDefaultDevice(list: DeviceList): DeviceRef | null {
   for (const platform of PLATFORMS) {
     // 실제 휴대폰은 고르지 않는다(spec/02 6.3절: 모바일 탭의 범위는 시뮬레이터·에뮬레이터).
     const d = list[platform].devices.find((x) => x.state === 'booted' && x.physical !== true);
-    if (d) return { platform, id: d.id, name: d.name, physical: d.physical === true };
+    if (d) return { platform, id: d.id, name: d.name };
   }
   return null;
 }
 
 /**
- * 탭이 쥔 기기를 목록에서 찾는다. iOS는 UDID, 에뮬레이터는 AVD 이름이 식별자다. 실제 휴대폰을 가리키는 옛 저장값은 찾지 않는다.
- * 에뮬레이터의 시리얼
- * (`emulator-5554`)은 포트 번호라 다시 켜면 다른 AVD의 것이 될 수 있어 지금 주소로만 쓰고 저장한 시리얼은 믿지 않는다.
- * 이름 없이 id만 저장된 옛 값은 id를 이름으로 본다(꺼진 AVD는 id가 곧 AVD 이름이다).
+ * 탭이 쥔 기기를 목록에서 찾는다. iOS는 UDID, 에뮬레이터는 AVD 이름이 식별자다. 에뮬레이터의 시리얼(`emulator-5554`)은 포트
+ * 번호라 다시 켜면 다른 AVD의 것이 될 수 있어 지금 주소로만 쓰고 저장한 시리얼은 믿지 않는다.
  */
 export function resolveDevice(list: DeviceList | null, chosen: DeviceRef | undefined): { ref: DeviceRef; info: DeviceInfo } | null {
   if (!list || !chosen) return null;
   const devices = list[chosen.platform].devices;
   let info: DeviceInfo | undefined;
   if (chosen.platform === 'ios') info = devices.find((d) => d.id === chosen.id);
-  else {
-    if (chosen.physical === true) return null;
-    info = devices.find((d) => d.physical !== true && d.name === (chosen.name ?? chosen.id));
-  }
+  else info = devices.find((d) => d.physical !== true && d.name === chosen.name);
   if (!info) return null;
-  return { ref: { platform: chosen.platform, id: info.id, name: info.name, physical: info.physical === true }, info };
+  return { ref: { platform: chosen.platform, id: info.id, name: info.name }, info };
 }
 
 /** 끊긴 화면을 다시 붙이기까지의 간격(ms): 2 · 4 · 8초로 늘어 30초가 상한이다. `attempt`는 0부터. */

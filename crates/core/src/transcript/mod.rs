@@ -339,7 +339,7 @@ pub async fn switch_claude_record(
                 ));
             }
             let now = now_iso();
-            let mut doc = workspace_store::read_workspace(paths, ws, &now)?;
+            let mut doc = workspace_store::read_workspace(paths, ws)?;
             let meta = doc
                 .sessions()
                 .into_iter()

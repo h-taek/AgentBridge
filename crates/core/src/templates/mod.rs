@@ -22,8 +22,6 @@ pub const COORDINATOR_SKILL_DIR_NAME: &str = "ergane-coordinator";
 pub const ORCHESTRATION_SKILL_DIR_NAME: &str = "ergane-orchestration";
 pub const CLEANUP_SKILL_DIR_NAME: &str = "ergane-memory-cleanup";
 pub const GUIDE_SKILL_DIR_NAME: &str = "ergane-guide";
-/// 0.10.0 이전의 옛 스킬 폴더 이름. 버전 표지가 있을 때만 걷는다.
-pub const LEGACY_SKILL_DIR_NAME: &str = crate::legacy::names::FIRST_SKILL_DIR;
 
 /// 스킬 설치 순서(spec/04 1절): `ergane-cli`를 마지막에 쓴다.
 pub const SKILL_INSTALL_ORDER: [&str; 5] = [

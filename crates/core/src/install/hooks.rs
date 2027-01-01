@@ -1,7 +1,7 @@
 //! 전역 훅·허용 규칙·codex `[features]` 블록 설치·조회·제거, 옛 흔적 정리, codex 훅 신뢰 확인
 //! (spec/03 10.1·10.2·12.2절, spec/02 3.1·4.5·4.6절).
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
@@ -21,16 +21,6 @@ const TOML_MARKER_END: &str = "# Ergane END";
 
 const MANAGED_FLAG: &str = "_ergane_managed";
 const AGY_GROUP: &str = "ergane-memory";
-
-const BLOCKED_HOME_SUBDIRS: &[&str] = &[
-    ".codex",
-    ".agents",
-    ".gemini",
-    ".claude",
-    ".antigravity",
-    ".antigravity-ide",
-    ".antigravitycli",
-];
 
 /// 하니스별 훅 설정 파일 경로.
 pub fn hook_file_path(home: &HomeEnv, harness: Harness) -> PathBuf {
@@ -602,8 +592,8 @@ fn strip_codex_markers(text: &str, path: &Path, edit: MarkerEdit) -> Option<Stri
         let body = line.text.trim();
         if body == TOML_MARKER_START && edit != MarkerEdit::Uninstall(Which::Old) {
             begin = Some((end, TOML_MARKER_END));
-        } else if let Some((_, close)) = names::TOML_MARKERS.iter().find(|(s, _)| body == *s) {
-            begin = Some((end, close));
+        } else if body == names::TOML_MARKER_START {
+            begin = Some((end, names::TOML_MARKER_END));
         } else if let Some((start, marker)) = begin
             && body == marker
         {
@@ -944,47 +934,7 @@ pub fn is_codex_hooks_trusted(home: &HomeEnv) -> bool {
     })
 }
 
-// ─── 옛 흔적 정리 (cleanup_legacy_hooks) ───
-
-fn normalize_lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
-}
-
-/// 작업 폴더가 홈 자체이거나 하니스 전역 설정 폴더(`~/.codex` 등) 안이면 차단 사유를 돌려준다.
-pub fn find_blocked_global_cli_dir(home: &HomeEnv, cwd: &Path) -> Option<String> {
-    let home_norm = normalize_lexical(&home.home);
-    let target = normalize_lexical(cwd);
-    if target == home_norm {
-        return Some("~".into());
-    }
-    if let Ok(rel) = target.strip_prefix(&home_norm)
-        && let Some(Component::Normal(first)) = rel.components().next()
-        && let Some(first_str) = first.to_str()
-        && BLOCKED_HOME_SUBDIRS.contains(&first_str)
-    {
-        return Some(format!("~/{first_str}"));
-    }
-    for extra in [&home.codex_home, &home.claude_config_dir]
-        .into_iter()
-        .flatten()
-    {
-        let extra_norm = normalize_lexical(extra);
-        if target.starts_with(&extra_norm) {
-            return Some(extra_norm.to_string_lossy().into_owned());
-        }
-    }
-    None
-}
+// ─── 파일 확인·수정 ───
 
 /// 심링크를 따라가지 않고 실제 폴더인가.
 pub(crate) fn is_real_dir(path: &Path) -> bool {
@@ -1019,138 +969,10 @@ fn modify_json_if_changed(
     Ok(true)
 }
 
-fn remove_if_empty_hooks_json(path: &Path) {
-    let Some(root) = read_json_object_quiet(path) else {
-        return;
-    };
-    let empty = root.is_empty()
-        || (root.len() == 1
-            && root
-                .get("hooks")
-                .and_then(Value::as_object)
-                .is_some_and(Map::is_empty));
-    if empty {
-        let _ = std::fs::remove_file(path);
-    }
-}
-
-fn remove_if_blank_file(path: &Path) {
-    if let Ok(raw) = std::fs::read_to_string(path)
-        && raw.trim().is_empty()
-    {
-        let _ = std::fs::remove_file(path);
-    }
-}
-
 /// agy 훅 설정에서 우리 그룹을 걷는다.
 fn remove_agy_groups(root: &mut Map<String, Value>, which: Which) -> bool {
     let ours = which == Which::All && root.shift_remove(AGY_GROUP).is_some();
     root.shift_remove(names::AGY_GROUP).is_some() || ours
-}
-
-/// 전역 `~/.agents/hooks.json`에 남은 옛 `ergane-memory` 그룹만 걷는다.
-pub fn cleanup_global_legacy_hooks(home: &HomeEnv) -> Result<Option<PathBuf>, CoreError> {
-    let global_agents = home.agents_dir().join("hooks.json");
-    let changed =
-        modify_json_if_changed(&global_agents, |root| remove_agy_groups(root, Which::All))?;
-    Ok(changed.then_some(global_agents))
-}
-
-/// 구버전이 프로젝트 폴더(`.codex/`, `.agents/`)와 `~/.agents/hooks.json`에 남긴 우리 항목을 걷는다(spec/03 10.2절).
-/// 남의 항목은 보존하고, 우리 항목을 뺀 뒤 비어 버린 프로젝트 파일·폴더 껍데기는 지운다.
-pub fn cleanup_legacy_hooks(home: &HomeEnv, cwd: &Path) -> Result<Vec<PathBuf>, CoreError> {
-    if let Some(blocked) = find_blocked_global_cli_dir(home, cwd) {
-        return Err(CoreError::invalid(format!(
-            "cleanupLegacyHooks: refusing to touch {blocked} — CLI global config directory."
-        )));
-    }
-
-    let mut cleaned = Vec::new();
-
-    // 관리 범위의 폴더(`.codex`·`.agents`)와 파일은 symlink_metadata로 확인한다.
-    // 심링크면 따라가지 않고 링크 자체도 건드리지 않는다. 확인된 실제 폴더·파일만 고친다.
-    let codex_dir = cwd.join(".codex");
-    let agents_dir = cwd.join(".agents");
-    let codex_dir_ok = is_real_dir(&codex_dir);
-    let agents_dir_ok = is_real_dir(&agents_dir);
-
-    // 1. 프로젝트 `.codex/hooks.json`: `_ergane_managed: true` 항목만 제거.
-    let project_codex_hooks = codex_dir.join("hooks.json");
-    if codex_dir_ok
-        && is_real_file(&project_codex_hooks)
-        && modify_json_if_changed(&project_codex_hooks, |root| {
-            let Some(hooks) = root.get("hooks").and_then(Value::as_object).cloned() else {
-                return false;
-            };
-            let mut changed = false;
-            let mut next_hooks = Map::new();
-            for (event, val) in hooks {
-                if let Some(arr) = val.as_array() {
-                    let kept: Vec<Value> = arr
-                        .iter()
-                        .filter(|e| !is_managed_entry(e))
-                        .cloned()
-                        .collect();
-                    if kept.len() != arr.len() {
-                        changed = true;
-                    }
-                    if !kept.is_empty() {
-                        next_hooks.insert(event, Value::Array(kept));
-                    }
-                } else {
-                    next_hooks.insert(event, val);
-                }
-            }
-            if changed {
-                root.insert("hooks".into(), Value::Object(next_hooks));
-            }
-            changed
-        })?
-    {
-        cleaned.push(project_codex_hooks.clone());
-    }
-
-    // 2. 프로젝트 `.agents/hooks.json` + 전역 `~/.agents/hooks.json`: `ergane-memory` 그룹 제거.
-    let project_agents_hooks = agents_dir.join("hooks.json");
-    if agents_dir_ok
-        && is_real_file(&project_agents_hooks)
-        && modify_json_if_changed(&project_agents_hooks, |root| {
-            remove_agy_groups(root, Which::All)
-        })?
-    {
-        cleaned.push(project_agents_hooks.clone());
-    }
-    if let Some(global_agents) = cleanup_global_legacy_hooks(home)? {
-        cleaned.push(global_agents);
-    }
-
-    // 3. 프로젝트 `.codex/config.toml`: 마커 블록 제거.
-    let project_codex_toml = codex_dir.join("config.toml");
-    if codex_dir_ok
-        && is_real_file(&project_codex_toml)
-        && remove_toml_marker_block(&project_codex_toml, Which::All)?
-    {
-        cleaned.push(project_codex_toml.clone());
-    }
-
-    // 4. 비어 버린 프로젝트 파일·폴더 껍데기 정리.
-    if codex_dir_ok {
-        if is_real_file(&project_codex_hooks) {
-            remove_if_empty_hooks_json(&project_codex_hooks);
-        }
-        if is_real_file(&project_codex_toml) {
-            remove_if_blank_file(&project_codex_toml);
-        }
-        let _ = std::fs::remove_dir(&codex_dir);
-    }
-    if agents_dir_ok {
-        if is_real_file(&project_agents_hooks) {
-            remove_if_empty_hooks_json(&project_agents_hooks);
-        }
-        let _ = std::fs::remove_dir(&agents_dir);
-    }
-
-    Ok(cleaned)
 }
 
 // ─── 상태 조회 (install.status) ───
@@ -1450,11 +1272,6 @@ pub(super) fn remove_hooks_and_rules(home: &HomeEnv, which: Which) -> (Vec<PathB
         }
     }
 
-    match cleanup_global_legacy_hooks(home) {
-        Ok(cleaned) => touched.extend(cleaned),
-        Err(e) => failures.push(format!("{}: {e}", home.agents_dir().display())),
-    }
-
     (touched, failures)
 }
 
@@ -1565,7 +1382,7 @@ mod tests {
         let orphan_and_user = "# Ergane BEGIN\n# User comment after the unpaired marker\n";
         let block = "# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n";
         let tui = "[tui]\nnotifications = true\n";
-        let legacy = "# AgentBridge:start\n[features]\nhooks = true\n# AgentBridge:end\n";
+        let legacy = "# AgentBridge BEGIN\n[features]\nhooks = true\n# AgentBridge END\n";
         std::fs::write(&path, format!("{orphan_and_user}{block}{tui}{legacy}")).unwrap();
 
         merge_codex_config_toml(&path).unwrap();

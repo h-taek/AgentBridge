@@ -189,7 +189,7 @@ export function MobileBody(props: { tab: Tab & { data: MobileData }; visible: bo
     const target = picked === null ? null : parseMenuId(picked);
     const info = target && l[target.platform].devices.find((d) => d.id === target.id);
     if (!target || !info) return;
-    const ref: DeviceRef = { platform: target.platform, id: info.id, name: info.name, physical: info.physical === true };
+    const ref: DeviceRef = { platform: target.platform, id: info.id, name: info.name };
     setTabData(props.tab.id, { ...props.tab.data, device: ref });
     if (info.state === 'shutdown') await act(t('mobile.act.boot'), () => api.boot(host, ref));
     else void refresh();

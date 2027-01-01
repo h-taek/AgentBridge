@@ -120,7 +120,6 @@ pub fn register_all(r: &mut Registry) {
     takeover::register(r);
     git_remote::register(r);
     guard_dirs::register(r);
-    legacy::register(r);
     attachments::register(r);
     // 세션과 PTY
     adapter::register(r);

@@ -658,7 +658,7 @@ pub(crate) fn session_cwd(core: &Core, ws: &str, meta: &SessionMeta) -> PathBuf 
 }
 
 fn workspace_path(core: &Core, ws: &str) -> PathBuf {
-    workspace_store::read_workspace(core.paths(), ws, &now_iso())
+    workspace_store::read_workspace(core.paths(), ws)
         .ok()
         .and_then(|d| d.workspace_path().map(PathBuf::from))
         .unwrap_or_default()

@@ -14,7 +14,7 @@ use serde::Deserialize;
 use crate::contracts::CompactionTrigger;
 use crate::core::Core;
 use crate::error::{CoreError, ErrorKind};
-use crate::fsutil::{iso_from, now_iso};
+use crate::fsutil::iso_from;
 use crate::harness::Harness;
 use crate::ir;
 use crate::paths::Paths;
@@ -482,7 +482,7 @@ fn prepare(paths: &Paths, ws: &str, files: &Files, mode: Mode) -> Result<Option<
     if records.is_empty() || (matches!(mode, Mode::Automatic) && !should_compact(&records)) {
         return Ok(None);
     }
-    let workspace = workspace_store::read_workspace(paths, ws, &now_iso())?;
+    let workspace = workspace_store::read_workspace(paths, ws)?;
     let path = workspace
         .workspace_path()
         .filter(|p| Path::new(p).is_absolute())

@@ -11,22 +11,11 @@
   "codexConfigToml": {
     "fresh": "# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n",
     "preserveUserSection": "# user comment\n[user_section]\nmy_setting = \"preserved\"\n\n# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n",
-    "migrateLegacyMarker": "[model]\nname = \"o3\"\n\n\n# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n",
     "userAlreadyHasFeaturesWithStaleBlock": "[features]\nhooks = true\nweb_search = true\n\n",
     "userAlreadyHasFeaturesNoBlock": "[features]\nhooks = false\n"
   },
   "brokenJsonBackup": {
     "backupKey": ".codex/hooks.json.broken.1765843200000.bak",
     "backupBytes": "{not valid json"
-  },
-  "legacyCleanupKeepForeign": {
-    "home/.agents/hooks.json": "{\n  \"orca-status\": {\n    \"enabled\": true\n  }\n}",
-    "project/.agents/hooks.json": "{\n  \"someone-else\": {\n    \"enabled\": true\n  }\n}",
-    "project/.codex/config.toml": "[user]\nkeep = 1\n\n",
-    "project/.codex/hooks.json": "{\n  \"hooks\": {\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"theirs\"\n          }\n        ]\n      }\n    ]\n  }\n}"
-  },
-  "legacyCleanupEmptyShells": {
-    "remainingProjectEntries": [],
-    "files": {}
   }
 }

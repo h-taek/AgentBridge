@@ -118,11 +118,6 @@ impl HomeEnv {
         self.installed_root().join("dev")
     }
 
-    /// 옛 루트 `~/.agentbridge`.
-    pub fn legacy_root(&self) -> PathBuf {
-        self.home.join(crate::legacy::names::DOT_ROOT)
-    }
-
     /// 설치본 실행 파일 `~/ergane/bin/ergane`. 전역 훅·스킬·허용 규칙이 가리킨다(개발 core도 같다).
     pub fn installed_exe(&self) -> PathBuf {
         self.installed_root().join("bin").join("ergane")

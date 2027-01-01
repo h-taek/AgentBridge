@@ -203,7 +203,7 @@ pub async fn plan(
         req.model_session_id = Some(chat.id);
         hermes_home = Some(chat.home);
     } else {
-        crate::install::prepare_for_session(core, harness, Some(&req.cwd)).await;
+        crate::install::prepare_for_session(core, harness).await;
     }
     let req = &req;
     let instructions = instruction_args(core, harness, req, &ws_dir, &cli).await;

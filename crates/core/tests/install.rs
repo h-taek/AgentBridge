@@ -11,17 +11,16 @@ use std::time::{Duration, SystemTime};
 
 use ergane_core::harness::Harness;
 use ergane_core::install::{
-    SelfInstallOutcome, cleanup_legacy_hooks, codex_config_toml_path, codex_rules_path,
-    hook_command, hook_file_path, install_harness, install_hooks, install_hooks_with_clock,
-    prepare_for_session, self_install, server_plugin_path, skill_file_path, skill_root_dir,
-    tui_plugin_path, uninstall,
+    SelfInstallOutcome, codex_config_toml_path, codex_rules_path, hook_command, hook_file_path,
+    install_harness, install_hooks, install_hooks_with_clock, prepare_for_session, self_install,
+    server_plugin_path, skill_file_path, skill_root_dir, tui_plugin_path, uninstall,
 };
 use ergane_core::launch_args::filter_launch_args;
 use ergane_core::paths::HomeEnv;
 use ergane_core::templates::{
     CLEANUP_SKILL_DIR_NAME, COORDINATOR_SKILL_DIR_NAME, GUIDE_SKILL_DIR_NAME, InstructionsInput,
-    LEGACY_SKILL_DIR_NAME, ORCHESTRATION_SKILL_DIR_NAME, SKILL_DIR_NAME, SKILL_INSTALL_ORDER,
-    SKILL_VERSION, render_instructions, render_run_command, render_skill_files, render_skill_md,
+    ORCHESTRATION_SKILL_DIR_NAME, SKILL_DIR_NAME, SKILL_INSTALL_ORDER, SKILL_VERSION,
+    render_instructions, render_run_command, render_skill_files, render_skill_md,
 };
 use ergane_core::trust::{trust_agy_workspace, trust_claude_folder};
 use ergane_core::types::Seat;
@@ -285,7 +284,7 @@ fn golden_pure_and_spec_blocks_match() {
 
 // 잡는 결함: 신뢰 선점·codex config.toml 병합·깨진 JSON 백업·옛 프로젝트/전역 훅 정리의 디스크 바이트가 TS와 달라진다.
 #[test]
-fn golden_fs_effects_trust_toml_backup_and_legacy_cleanup() {
+fn golden_fs_effects_trust_toml_and_backup() {
     let fx = golden_json("fs_effects.json");
     let fixed_now = fx["fixedNowMs"].as_u64().unwrap() as u128;
 
@@ -330,12 +329,6 @@ fn golden_fs_effects_trust_toml_backup_and_legacy_cleanup() {
             Some("# user comment\n[user_section]\nmy_setting = \"preserved\"\n"),
         ),
         (
-            "migrateLegacyMarker",
-            Some(
-                "[model]\nname = \"o3\"\n\n# AgentBridge:start\n[features]\nhooks = true\n# AgentBridge:end\n",
-            ),
-        ),
-        (
             "userAlreadyHasFeaturesWithStaleBlock",
             Some(
                 "[features]\nhooks = true\nweb_search = true\n\n# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n",
@@ -356,12 +349,9 @@ fn golden_fs_effects_trust_toml_backup_and_legacy_cleanup() {
         install_hooks_with_clock(&home, Harness::Codex, Some(fixed_now)).unwrap();
         let actual = std::fs::read_to_string(codex_config_toml_path(&home)).ok();
         let expected = match *name {
-            // These two TS cases appended the managed table after the user tables.
+            // This TS case appended the managed table after the user tables.
             "preserveUserSection" => Some(
                 "# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n# user comment\n[user_section]\nmy_setting = \"preserved\"\n",
-            ),
-            "migrateLegacyMarker" => Some(
-                "# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n[model]\nname = \"o3\"\n\n",
             ),
             _ => fx["codexConfigToml"][name].as_str(),
         };
@@ -385,83 +375,10 @@ fn golden_fs_effects_trust_toml_backup_and_legacy_cleanup() {
         let recreated: Value = serde_json::from_str(&files[".codex/hooks.json"]).unwrap();
         assert!(recreated["hooks"]["UserPromptSubmit"].is_array());
     }
-
-    // 4. 구버전 프로젝트(.codex·.agents)와 전역(~/.agents/hooks.json) 잔재 정리 + 전역 폴더 가드
-    {
-        let tmp = tempfile::tempdir().unwrap();
-        let home_dir = tmp.path().join("home");
-        let cwd = tmp.path().join("project");
-        let home = HomeEnv::isolated(&home_dir);
-
-        std::fs::create_dir_all(cwd.join(".codex")).unwrap();
-        std::fs::write(
-            cwd.join(".codex/hooks.json"),
-            r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"mine"}],"_ergane_managed":true},{"hooks":[{"type":"command","command":"theirs"}]}],"SessionStart":[{"hooks":[{"type":"command","command":"mine2"}],"_ergane_managed":true}]}}"#,
-        )
-        .unwrap();
-        std::fs::write(
-            cwd.join(".codex/config.toml"),
-            "[user]\nkeep = 1\n\n# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n",
-        )
-        .unwrap();
-        std::fs::create_dir_all(cwd.join(".agents")).unwrap();
-        std::fs::write(
-            cwd.join(".agents/hooks.json"),
-            r#"{"ergane-memory":{"enabled":true},"someone-else":{"enabled":true}}"#,
-        )
-        .unwrap();
-        std::fs::create_dir_all(home_dir.join(".agents")).unwrap();
-        std::fs::write(
-            home_dir.join(".agents/hooks.json"),
-            r#"{"ergane-memory":{"enabled":true},"orca-status":{"enabled":true}}"#,
-        )
-        .unwrap();
-
-        let cleaned = cleanup_legacy_hooks(&home, &cwd).unwrap();
-        assert_eq!(cleaned.len(), 4);
-        assert_eq!(
-            serde_json::to_value(collect_tree_strings(tmp.path())).unwrap(),
-            fx["legacyCleanupKeepForeign"]
-        );
-
-        assert!(cleanup_legacy_hooks(&home, &home_dir).is_err());
-        assert!(cleanup_legacy_hooks(&home, &home_dir.join(".codex")).is_err());
-    }
-    {
-        let tmp = tempfile::tempdir().unwrap();
-        let home_dir = tmp.path().join("home");
-        let cwd = tmp.path().join("project");
-        let home = HomeEnv::isolated(&home_dir);
-
-        std::fs::create_dir_all(cwd.join(".codex")).unwrap();
-        std::fs::write(
-            cwd.join(".codex/hooks.json"),
-            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"}],"_ergane_managed":true}]}}"#,
-        )
-        .unwrap();
-        std::fs::write(
-            cwd.join(".codex/config.toml"),
-            "# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n",
-        )
-        .unwrap();
-        std::fs::create_dir_all(cwd.join(".agents")).unwrap();
-        std::fs::write(
-            cwd.join(".agents/hooks.json"),
-            r#"{"ergane-memory":{"enabled":true}}"#,
-        )
-        .unwrap();
-
-        cleanup_legacy_hooks(&home, &cwd).unwrap();
-        assert_eq!(std::fs::read_dir(&cwd).unwrap().count(), 0);
-        assert_eq!(
-            serde_json::to_value(collect_tree_strings(tmp.path())).unwrap(),
-            fx["legacyCleanupEmptyShells"]["files"]
-        );
-    }
 }
 
 // 잡는 결함: 재설치 시 mtime이 바뀌어 하니스가 신뢰를 다시 묻거나, 남의 항목이 손상되거나,
-// 옛 헬퍼 js·SessionStart·옛 스킬이 남거나, uninstall 뒤 우리 항목이 남거나 남의 항목·저장소가 지워진다.
+// 옛 헬퍼 js·SessionStart가 남거나, uninstall 뒤 우리 항목이 남거나 남의 항목·저장소가 지워진다.
 #[test]
 fn full_lifecycle_idempotence_foreign_preservation_legacy_cleanup_and_uninstall() {
     let tmp = tempfile::tempdir().unwrap();
@@ -474,7 +391,7 @@ fn full_lifecycle_idempotence_foreign_preservation_legacy_cleanup_and_uninstall(
     std::fs::create_dir_all(ws_turns.parent().unwrap()).unwrap();
     std::fs::write(&ws_turns, "{\"id\":\"t1\"}\n").unwrap();
 
-    // 남의 설정 + 옛 흔적(헬퍼 js 커맨드, SessionStart, 옛 permissions.allow, 옛 스킬, 전역 ~/.agents/hooks.json) 심기
+    // 남의 설정 + 옛 흔적(헬퍼 js 커맨드, SessionStart, 옛 permissions.allow) 심기
     std::fs::create_dir_all(home.claude_dir()).unwrap();
     std::fs::write(
         hook_file_path(&home, Harness::Claude),
@@ -538,39 +455,12 @@ fn full_lifecycle_idempotence_foreign_preservation_legacy_cleanup_and_uninstall(
     )
     .unwrap();
 
-    std::fs::create_dir_all(home.agents_dir()).unwrap();
-    std::fs::write(
-        home.agents_dir().join("hooks.json"),
-        r#"{"ergane-memory":{"enabled":true},"orca":{"enabled":true}}"#,
-    )
-    .unwrap();
-
-    // claude에는 우리 옛 스킬(표지 있음, 지워져야 함), codex에는 남이 만든 동명 ergane 스킬(표지 없음, 보존돼야 함)
-    let claude_legacy_skill = skill_file_path(&home, Harness::Claude, LEGACY_SKILL_DIR_NAME);
-    std::fs::create_dir_all(claude_legacy_skill.parent().unwrap()).unwrap();
-    std::fs::write(
-        &claude_legacy_skill,
-        "---\nname: ergane\n---\n<!-- @ergane-skill-version 0.6.4 -->\n",
-    )
-    .unwrap();
-
-    let codex_foreign_skill = skill_file_path(&home, Harness::Codex, LEGACY_SKILL_DIR_NAME);
-    std::fs::create_dir_all(codex_foreign_skill.parent().unwrap()).unwrap();
-    let foreign_skill_body = "---\nname: ergane\n---\n남이 만든 같은 이름의 스킬\n";
-    std::fs::write(&codex_foreign_skill, foreign_skill_body).unwrap();
-
     // 세 하니스 설치
     for h in Harness::ALL {
         install_harness(&home, h, true).unwrap();
     }
 
     // 정리·설치 결과 확인
-    assert!(!claude_legacy_skill.exists());
-    assert_eq!(
-        std::fs::read_to_string(&codex_foreign_skill).unwrap(),
-        foreign_skill_body
-    );
-
     let claude_json: Value = serde_json::from_str(
         &std::fs::read_to_string(hook_file_path(&home, Harness::Claude)).unwrap(),
     )
@@ -689,10 +579,6 @@ fn full_lifecycle_idempotence_foreign_preservation_legacy_cleanup_and_uninstall(
     assert_eq!(
         std::fs::read_to_string(&extra_user_file).unwrap(),
         "keep me"
-    );
-    assert_eq!(
-        std::fs::read_to_string(&codex_foreign_skill).unwrap(),
-        foreign_skill_body
     );
     assert!(ws_turns.is_file());
 
@@ -876,7 +762,7 @@ async fn core_rpc_status_repair_hook_failed_action_and_codex_trust_notice() {
     let claude_settings = hook_file_path(t.core.home(), Harness::Claude);
     std::fs::create_dir_all(&claude_settings).unwrap();
 
-    prepare_for_session(&t.core, Harness::Claude, None).await;
+    prepare_for_session(&t.core, Harness::Claude).await;
 
     let _ = host
         .next_event_named("hooks.changed", Duration::from_secs(2))
@@ -939,7 +825,7 @@ async fn core_rpc_status_repair_hook_failed_action_and_codex_trust_notice() {
     assert_eq!(claude_allow["installed"], true);
 
     // codex 첫 세션 준비: 아직 신뢰 기록이 없으므로 codex-hooks-trust 알림이 한 번만 온다.
-    prepare_for_session(&t.core, Harness::Codex, None).await;
+    prepare_for_session(&t.core, Harness::Codex).await;
     let codex_notice = host
         .next_event_named("notice", Duration::from_secs(2))
         .await
@@ -955,7 +841,7 @@ async fn core_rpc_status_repair_hook_failed_action_and_codex_trust_notice() {
         .unwrap()
         .to_owned();
 
-    prepare_for_session(&t.core, Harness::Codex, None).await;
+    prepare_for_session(&t.core, Harness::Codex).await;
     assert!(
         host.next_event_named("notice", Duration::from_millis(150))
             .await
@@ -977,103 +863,6 @@ fn is_symlink(path: &Path) -> bool {
     std::fs::symlink_metadata(path)
         .map(|m| m.file_type().is_symlink())
         .unwrap_or(false)
-}
-
-// 잡는 결함: 프로젝트의 `.codex`·`.agents` 폴더나 그 안의 파일이 심링크일 때 옛 훅 정리가 링크를 따라가
-// 다른 위치의 설정을 고치거나 지운다(링크 자체를 지우거나 바꾸는 것도 결함).
-#[test]
-fn legacy_cleanup_skips_symlinked_project_dirs_and_files() {
-    let managed_hooks = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"}],"_ergane_managed":true}]}}"#;
-    let managed_toml = "# Ergane BEGIN\n[features]\nhooks = true\n# Ergane END\n";
-    let agents_json = r#"{"ergane-memory":{"enabled":true}}"#;
-
-    // 폴더 심링크: `.codex`와 `.agents` 모두 바깥 폴더를 가리킨다.
-    {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = HomeEnv::isolated(&tmp.path().join("home"));
-        let cwd = tmp.path().join("project");
-        let outside_codex = tmp.path().join("outside_codex");
-        let outside_agents = tmp.path().join("outside_agents");
-        std::fs::create_dir_all(&cwd).unwrap();
-        std::fs::create_dir_all(&outside_codex).unwrap();
-        std::fs::create_dir_all(&outside_agents).unwrap();
-        std::fs::write(outside_codex.join("hooks.json"), managed_hooks).unwrap();
-        std::fs::write(outside_codex.join("config.toml"), managed_toml).unwrap();
-        std::fs::write(outside_agents.join("hooks.json"), agents_json).unwrap();
-        std::os::unix::fs::symlink(&outside_codex, cwd.join(".codex")).unwrap();
-        std::os::unix::fs::symlink(&outside_agents, cwd.join(".agents")).unwrap();
-
-        let cleaned = cleanup_legacy_hooks(&home, &cwd).unwrap();
-        assert!(
-            cleaned.is_empty(),
-            "심링크 폴더 안은 정리 대상이 아니다: {cleaned:?}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(outside_codex.join("hooks.json")).unwrap(),
-            managed_hooks
-        );
-        assert_eq!(
-            std::fs::read_to_string(outside_codex.join("config.toml")).unwrap(),
-            managed_toml
-        );
-        assert_eq!(
-            std::fs::read_to_string(outside_agents.join("hooks.json")).unwrap(),
-            agents_json
-        );
-        assert!(is_symlink(&cwd.join(".codex")));
-        assert!(is_symlink(&cwd.join(".agents")));
-    }
-
-    // 파일 심링크: 실제 폴더 안의 `hooks.json`·`config.toml`이 바깥 파일을 가리킨다.
-    {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = HomeEnv::isolated(&tmp.path().join("home"));
-        let cwd = tmp.path().join("project");
-        let outside = tmp.path().join("outside");
-        std::fs::create_dir_all(cwd.join(".codex")).unwrap();
-        std::fs::create_dir_all(cwd.join(".agents")).unwrap();
-        std::fs::create_dir_all(&outside).unwrap();
-        std::fs::write(outside.join("codex_hooks.json"), managed_hooks).unwrap();
-        std::fs::write(outside.join("config.toml"), managed_toml).unwrap();
-        std::fs::write(outside.join("agents_hooks.json"), agents_json).unwrap();
-        std::os::unix::fs::symlink(
-            outside.join("codex_hooks.json"),
-            cwd.join(".codex/hooks.json"),
-        )
-        .unwrap();
-        std::os::unix::fs::symlink(outside.join("config.toml"), cwd.join(".codex/config.toml"))
-            .unwrap();
-        std::os::unix::fs::symlink(
-            outside.join("agents_hooks.json"),
-            cwd.join(".agents/hooks.json"),
-        )
-        .unwrap();
-
-        let cleaned = cleanup_legacy_hooks(&home, &cwd).unwrap();
-        assert!(
-            cleaned.is_empty(),
-            "심링크 파일은 정리 대상이 아니다: {cleaned:?}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(outside.join("codex_hooks.json")).unwrap(),
-            managed_hooks
-        );
-        assert_eq!(
-            std::fs::read_to_string(outside.join("config.toml")).unwrap(),
-            managed_toml
-        );
-        assert_eq!(
-            std::fs::read_to_string(outside.join("agents_hooks.json")).unwrap(),
-            agents_json
-        );
-        for link in [
-            ".codex/hooks.json",
-            ".codex/config.toml",
-            ".agents/hooks.json",
-        ] {
-            assert!(is_symlink(&cwd.join(link)), "{link} 링크는 그대로여야 한다");
-        }
-    }
 }
 
 // 잡는 결함: 스킬 폴더나 `SKILL.md`가 심링크일 때 제거가 링크를 따라가 바깥 파일을 지우거나 링크를 지운다.
@@ -1295,12 +1084,12 @@ async fn first_clean_install_and_repair_emit_hooks_changed_once() {
     let t = TestCore::start().await;
     let mut host = t.host().await;
 
-    prepare_for_session(&t.core, Harness::Claude, None).await;
+    prepare_for_session(&t.core, Harness::Claude).await;
     host.next_event_named("hooks.changed", Duration::from_secs(2))
         .await
         .expect("오류 기록 없는 최초 설치도 hooks.changed를 내야 한다");
 
-    prepare_for_session(&t.core, Harness::Claude, None).await;
+    prepare_for_session(&t.core, Harness::Claude).await;
     assert!(
         host.next_event_named("hooks.changed", Duration::from_millis(200))
             .await
@@ -1331,7 +1120,7 @@ async fn prepare_and_repair_do_not_wait_for_a_hanging_installed_exe_version() {
 
     tokio::time::timeout(
         Duration::from_secs(3),
-        prepare_for_session(&t.core, Harness::Claude, None),
+        prepare_for_session(&t.core, Harness::Claude),
     )
     .await
     .expect("멈추는 --version 때문에 prepare_for_session이 막히면 안 된다");
@@ -1387,32 +1176,6 @@ fn skill_uninstall_keeps_same_name_user_skills_without_our_marker() {
     assert!(!ours.exists());
 }
 
-// 잡는 결함(spec/02 4.6): 세션을 띄울 때의 설치가 사용자 프로젝트 폴더에 훅·스킬·설정 파일을 만들거나 바꾼다.
-#[tokio::test]
-async fn prepare_for_session_never_writes_into_the_project_folder() {
-    let t = TestCore::start().await;
-    let project = t.home.path().join("project");
-    std::fs::create_dir_all(project.join("src")).unwrap();
-    std::fs::write(project.join("src/main.rs"), "fn main() {}\n").unwrap();
-    std::fs::write(project.join("README.md"), "mine\n").unwrap();
-    let before = collect_tree_snapshots(&project);
-    let dirs_before = std::fs::read_dir(&project).unwrap().count();
-
-    for harness in Harness::ALL {
-        prepare_for_session(&t.core, harness, Some(&project)).await;
-    }
-
-    assert_eq!(collect_tree_snapshots(&project), before);
-    assert_eq!(std::fs::read_dir(&project).unwrap().count(), dirs_before);
-    // 설치 자체는 일어났다(전역 쪽에만).
-    for harness in Harness::ALL {
-        assert!(
-            skill_file_path(t.core.home(), harness, SKILL_DIR_NAME).is_file(),
-            "{harness}"
-        );
-    }
-}
-
 // 잡는 결함: CLI 경로가 바뀌었는데(옛 기억 폴더를 박은 정리 스킬) 같은 버전이라며 다시 쓰지 않아, 에이전트가 없는 폴더를 정리한다.
 #[test]
 fn cleanup_skill_is_rewritten_when_the_cli_path_changes() {
@@ -1449,7 +1212,7 @@ async fn coordinator_skill_follows_the_setting() {
         )
         .await
         .unwrap();
-        prepare_for_session(&t.core, Harness::Claude, None).await;
+        prepare_for_session(&t.core, Harness::Claude).await;
         assert_eq!(coordinator.exists(), on);
         assert_eq!(
             std::fs::read_to_string(&subagents)

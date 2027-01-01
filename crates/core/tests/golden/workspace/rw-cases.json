@@ -70,32 +70,5 @@
     "op": "updateSession",
     "error": "session not found: 11111111-1111-4111-8111-111111111111",
     "output": "{\n  \"workspaceId\": \"nl-0001\",\n  \"title\": \"t\",\n  \"createdAt\": \"c\",\n  \"updatedAt\": \"u\",\n  \"workspacePath\": \"/p\",\n  \"sessions\": [],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null\n}\n"
-  },
-  {
-    "name": "legacy-empty-object",
-    "workspaceId": "legacy-0001",
-    "input": "{}",
-    "legacySessions": "[{\"sessionId\":\"11111111-1111-4111-8111-111111111111\",\"model\":\"claude\",\"name\":\"옛 세션\",\"createdAt\":\"2025-06-01T00:00:00.000Z\",\"lastActiveAt\":\"2025-06-02T00:00:00.000Z\",\"active\":true,\"modelSessionId\":\"old-1\"},{\"sessionId\":\"22222222-2222-4222-8222-222222222222\",\"model\":\"codex\",\"createdAt\":\"2025-06-01T01:00:00.000Z\",\"active\":false},{\"sessionId\":\"not-a-uuid\",\"model\":\"claude\"},{\"sessionId\":\"33333333-3333-4333-8333-333333333333\"},\"junk\"]",
-    "op": "load",
-    "error": null,
-    "output": "{\n  \"workspaceId\": \"legacy-0001\",\n  \"title\": \"Workspace legacy-0\",\n  \"createdAt\": \"2025-06-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-01-06T00:00:00.000Z\",\n  \"workspacePath\": \"\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": \"old-1\",\n      \"createdAt\": \"2025-06-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"title\": \"옛 세션\",\n      \"kind\": \"cli\",\n      \"lastChattedAt\": \"2025-06-02T00:00:00.000Z\"\n    },\n    {\n      \"sessionId\": \"22222222-2222-4222-8222-222222222222\",\n      \"model\": \"codex\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2025-06-01T01:00:00.000Z\",\n      \"closedAt\": \"2026-01-06T00:00:00.000Z\",\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": \"11111111-1111-4111-8111-111111111111\",\n  \"compactionInProgress\": null\n}"
-  },
-  {
-    "name": "legacy-empty-no-sessions-file",
-    "workspaceId": "legacy-0001",
-    "input": "{}",
-    "legacySessions": null,
-    "op": "load",
-    "error": null,
-    "output": "{\n  \"workspaceId\": \"legacy-0001\",\n  \"title\": \"Workspace legacy-0\",\n  \"createdAt\": \"2026-01-06T00:00:00.000Z\",\n  \"updatedAt\": \"2026-01-06T00:00:00.000Z\",\n  \"workspacePath\": \"\",\n  \"sessions\": [],\n  \"primarySessionId\": null,\n  \"compactionInProgress\": null\n}"
-  },
-  {
-    "name": "legacy-with-title-path",
-    "workspaceId": "legacy-0001",
-    "input": "{\"title\":\"제목\",\"workspacePath\":\"/golden/legacy\",\"codexHookTrust\":\"pending\",\"folderMark\":{\"dev\":\"1\",\"ino\":\"2\",\"birthtimeNs\":\"3\"}}",
-    "legacySessions": "[{\"sessionId\":\"11111111-1111-4111-8111-111111111111\",\"model\":\"claude\",\"name\":\"옛 세션\",\"createdAt\":\"2025-06-01T00:00:00.000Z\",\"lastActiveAt\":\"2025-06-02T00:00:00.000Z\",\"active\":true,\"modelSessionId\":\"old-1\"},{\"sessionId\":\"22222222-2222-4222-8222-222222222222\",\"model\":\"codex\",\"createdAt\":\"2025-06-01T01:00:00.000Z\",\"active\":false},{\"sessionId\":\"not-a-uuid\",\"model\":\"claude\"},{\"sessionId\":\"33333333-3333-4333-8333-333333333333\"},\"junk\"]",
-    "op": "load",
-    "error": null,
-    "output": "{\n  \"workspaceId\": \"legacy-0001\",\n  \"title\": \"제목\",\n  \"createdAt\": \"2025-06-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-01-06T00:00:00.000Z\",\n  \"workspacePath\": \"/golden/legacy\",\n  \"sessions\": [\n    {\n      \"sessionId\": \"11111111-1111-4111-8111-111111111111\",\n      \"model\": \"claude\",\n      \"modelSessionId\": \"old-1\",\n      \"createdAt\": \"2025-06-01T00:00:00.000Z\",\n      \"closedAt\": null,\n      \"title\": \"옛 세션\",\n      \"kind\": \"cli\",\n      \"lastChattedAt\": \"2025-06-02T00:00:00.000Z\"\n    },\n    {\n      \"sessionId\": \"22222222-2222-4222-8222-222222222222\",\n      \"model\": \"codex\",\n      \"modelSessionId\": null,\n      \"createdAt\": \"2025-06-01T01:00:00.000Z\",\n      \"closedAt\": \"2026-01-06T00:00:00.000Z\",\n      \"kind\": \"cli\"\n    }\n  ],\n  \"primarySessionId\": \"11111111-1111-4111-8111-111111111111\",\n  \"compactionInProgress\": null,\n  \"codexHookTrust\": \"pending\"\n}"
   }
 ]

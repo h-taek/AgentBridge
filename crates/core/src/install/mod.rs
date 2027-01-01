@@ -1,4 +1,4 @@
-//! 실행 파일 정식 위치 설치, 하니스 전역 훅·스킬·허용 규칙 설치와 제거, 옛 훅 정리, 설치 상태 조회,
+//! 실행 파일 정식 위치 설치, 하니스 전역 훅·스킬·허용 규칙 설치와 제거, 설치 상태 조회,
 //! 훅 상태와 `hooks.changed`, `install.*`, `hook-failed`·`codex-hooks-trust` 알림(spec/03 3.9·10·12절).
 
 mod harnesses;
@@ -30,17 +30,15 @@ use crate::single_instance::InstanceLock;
 use crate::types::{HookIssue, HookIssueKind};
 
 pub use hooks::{
-    HookInstallReport, claude_allow_rule, cleanup_global_legacy_hooks, cleanup_legacy_hooks,
-    codex_allow_rule_line, codex_config_toml_path, codex_rules_path, find_blocked_global_cli_dir,
-    hook_command, hook_file_path, inspect_allow_rules, inspect_hooks, install_hooks,
-    install_hooks_with_clock, is_claude_allow_rule_installed, is_codex_allow_rule_installed,
-    is_codex_hooks_trusted, is_hook_installed, is_our_claude_hook_command,
-    uninstall_hooks_and_rules,
+    HookInstallReport, claude_allow_rule, codex_allow_rule_line, codex_config_toml_path,
+    codex_rules_path, hook_command, hook_file_path, inspect_allow_rules, inspect_hooks,
+    install_hooks, install_hooks_with_clock, is_claude_allow_rule_installed,
+    is_codex_allow_rule_installed, is_codex_hooks_trusted, is_hook_installed,
+    is_our_claude_hook_command, uninstall_hooks_and_rules,
 };
 pub use opencode::{server_plugin_path, tui_plugin_path};
 pub use skills::{
-    inspect_skills, install_skills, remove_legacy_skill, skill_file_path, skill_root_dir,
-    uninstall_skills,
+    inspect_skills, install_skills, skill_file_path, skill_root_dir, uninstall_skills,
 };
 pub use state::{
     CODEX_HOOKS_TRUST_MESSAGE, clear_all_hook_issues_for_harness, clear_hook_issue,
@@ -269,7 +267,6 @@ pub fn install_harness(
     coordinator: bool,
 ) -> Result<HookInstallReport, CoreError> {
     let report = install_hooks(home, harness)?;
-    let _ = cleanup_global_legacy_hooks(home)?;
     install_skills(home, harness, coordinator)?;
     Ok(report)
 }
@@ -335,22 +332,16 @@ async fn track(
     reload
 }
 
-/// 세션을 띄울 때 해당 하니스의 훅·규칙·스킬 설치와 옛 흔적 정리, 훅 상태 갱신,
+/// 세션을 띄울 때 해당 하니스의 훅·규칙·스킬 설치, 훅 상태 갱신,
 /// codex 훅 신뢰 안내 알림을 한 번에 처리한다(B3-2 `adapter`가 호출). hermes는 `prepare_hermes`다.
 /// 실패해도 훅 상태·알림만 남기고 세션 기동은 막지 않는다(spec/03 10.2절, spec/04 1절).
-pub async fn prepare_for_session(core: &Core, harness: Harness, workspace_cwd: Option<&Path>) {
+pub async fn prepare_for_session(core: &Core, harness: Harness) {
     let st = state::state_for(core);
     let _guard = st.install_lock.lock().await;
     let home = core.home().clone();
-    let cwd = workspace_cwd.map(Path::to_path_buf);
     let coordinator = core.settings().experimental_coordinator;
     let work = blocking(move || {
         let report = install_hooks(&home, harness)?;
-        if let Some(cwd) = &cwd {
-            cleanup_legacy_hooks(&home, cwd)?;
-        } else {
-            let _ = cleanup_global_legacy_hooks(&home)?;
-        }
         Ok(Installed {
             codex_untrusted: harness == Harness::Codex
                 && (report.hooks_changed || !is_codex_hooks_trusted(&home)),
@@ -420,7 +411,6 @@ pub async fn repair_harness(core: &Core, harness: Harness) -> Result<(), CoreErr
         let coordinator = core.settings().experimental_coordinator;
         blocking(move || {
             install_hooks(&home, harness)?;
-            let _ = cleanup_global_legacy_hooks(&home)?;
             install_skills(&home, harness, coordinator)?;
             Ok(())
         })
