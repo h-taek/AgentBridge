@@ -265,33 +265,14 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// 지역 시각 `YYYYMMDD-HHMMSS`(백업 폴더 이름).
 pub fn local_stamp(t: std::time::SystemTime) -> String {
-    let secs = t
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as libc::time_t)
-        .unwrap_or(0);
-    let mut tm = std::mem::MaybeUninit::<libc::tm>::uninit();
-    // SAFETY: localtime_r는 성공하면 넘긴 tm을 채우고 공유 버퍼를 쓰지 않는다.
-    let ptr = unsafe { libc::localtime_r(&secs, tm.as_mut_ptr()) };
-    if ptr.is_null() {
-        let d = time::OffsetDateTime::from(t);
-        return stamp_from_parts(
-            d.year(),
-            d.month() as u8 as i32,
-            d.day().into(),
-            d.hour().into(),
-            d.minute().into(),
-            d.second().into(),
-        );
-    }
-    // SAFETY: localtime_r가 null이 아닌 값을 돌려주면 tm이 채워졌다.
-    let tm = unsafe { tm.assume_init() };
+    let d = crate::fsutil::local_time(time::OffsetDateTime::from(t).unix_timestamp());
     stamp_from_parts(
-        tm.tm_year + 1900,
-        tm.tm_mon + 1,
-        tm.tm_mday,
-        tm.tm_hour,
-        tm.tm_min,
-        tm.tm_sec,
+        d.year(),
+        u8::from(d.month()).into(),
+        d.day().into(),
+        d.hour().into(),
+        d.minute().into(),
+        d.second().into(),
     )
 }
 

@@ -1,10 +1,16 @@
-//! 원자 쓰기(spec/03 6.2절): `<파일>.<pid>.<ms>.tmp`에 쓴 뒤 rename한다. 감시기는 `.tmp`로 끝나는 이름을 건너뛴다.
+//! 원자 쓰기(spec/03 6.2절): `<파일>.<pid>.<ms>.tmp`에 쓴 뒤 rename한다. 감시기는 `.tmp`로 끝나는 이름을 건너뛴다. 저장 파일과 화면에
+//! 쓰는 시각도 여기 있다.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use ergane_platform::fs::{Access, create_temp};
+use time::{Date, OffsetDateTime, PrimitiveDateTime, Time};
+
+#[cfg_attr(windows, path = "win.rs")]
+#[cfg_attr(not(windows), path = "mac.rs")]
+mod imp;
 
 /// 같은 폴더의 임시 파일에 쓰고 fsync한 뒤 대상 이름으로 바꾼다. 부모 폴더가 없으면 만든다.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -89,6 +95,25 @@ pub fn iso_from(t: SystemTime) -> String {
         "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z"
     );
     dt.format(&fmt).unwrap_or_default()
+}
+
+/// 1970년부터의 초를 이 기기의 현지 시각으로. 시간대를 모르면 UTC다.
+pub fn local_time(seconds: i64) -> PrimitiveDateTime {
+    let utc = OffsetDateTime::from_unix_timestamp(seconds).unwrap_or(OffsetDateTime::UNIX_EPOCH);
+    imp::local(seconds)
+        .and_then(|tm| {
+            let part = |n| u8::try_from(n).ok();
+            let month = part(tm.tm_mon + 1)?.try_into().ok()?;
+            let date = Date::from_calendar_date(tm.tm_year + 1900, month, part(tm.tm_mday)?);
+            // 윤초는 60초로 온다.
+            let time = Time::from_hms(
+                part(tm.tm_hour)?,
+                part(tm.tm_min)?,
+                part(tm.tm_sec)?.min(59),
+            );
+            Some(PrimitiveDateTime::new(date.ok()?, time.ok()?))
+        })
+        .unwrap_or(PrimitiveDateTime::new(utc.date(), utc.time()))
 }
 
 #[cfg(test)]

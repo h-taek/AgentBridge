@@ -1,6 +1,9 @@
-use std::{collections::HashSet, mem::MaybeUninit};
+use std::collections::HashSet;
+
+use time::PrimitiveDateTime;
 
 use crate::{
+    fsutil::local_time,
     protocol::{ModelRow, ModelsTableResult},
     types::{ModelScore, UsageGroupId, UsageSnapshot, UsageWindow, UsageWindowId},
 };
@@ -29,51 +32,7 @@ fn pad(s: &str, columns: usize) -> String {
     format!("{s}{}", " ".repeat(columns.saturating_sub(width(s))))
 }
 
-pub(super) struct Clock {
-    year: i32,
-    month: u8,
-    day: u8,
-    hour: u8,
-    minute: u8,
-}
-
-impl Clock {
-    pub(super) fn date(&self) -> String {
-        format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
-    }
-}
-
-fn utc_clock(seconds: i64) -> Clock {
-    let d = time::OffsetDateTime::from_unix_timestamp(seconds)
-        .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
-    Clock {
-        year: d.year(),
-        month: d.month() as u8,
-        day: d.day(),
-        hour: d.hour(),
-        minute: d.minute(),
-    }
-}
-
-pub(super) fn local_clock(seconds: i64) -> Clock {
-    let mut local = MaybeUninit::<libc::tm>::uninit();
-    // SAFETY: localtime_r writes the supplied tm on success, with no shared output buffer.
-    let ptr = unsafe { libc::localtime_r(&seconds, local.as_mut_ptr()) };
-    if ptr.is_null() {
-        return utc_clock(seconds);
-    }
-    // SAFETY: a non-null return from localtime_r initialized local.
-    let local = unsafe { local.assume_init() };
-    Clock {
-        year: local.tm_year + 1900,
-        month: (local.tm_mon + 1) as u8,
-        day: local.tm_mday as u8,
-        hour: local.tm_hour as u8,
-        minute: local.tm_min as u8,
-    }
-}
-
-fn windows(windows: &[UsageWindow], clock: impl Fn(i64) -> Clock) -> String {
+fn windows(windows: &[UsageWindow], clock: impl Fn(i64) -> PrimitiveDateTime) -> String {
     windows
         .iter()
         .map(|w| {
@@ -84,9 +43,9 @@ fn windows(windows: &[UsageWindow], clock: impl Fn(i64) -> Clock) -> String {
             if let Some(ms) = w.resets_at {
                 let t = clock((ms / 1000) as i64);
                 let reset = if session {
-                    format!("{:02}:{:02}", t.hour, t.minute)
+                    format!("{:02}:{:02}", t.hour(), t.minute())
                 } else {
-                    format!("{:02}/{:02}", t.month, t.day)
+                    format!("{:02}/{:02}", u8::from(t.month()), t.day())
                 };
                 text.push_str(&format!(" ({reset} 초기화)"));
             }
@@ -103,7 +62,10 @@ fn group_label(id: UsageGroupId) -> &'static str {
     }
 }
 
-fn usage_lines(snap: &UsageSnapshot, clock: impl Fn(i64) -> Clock + Copy) -> Vec<String> {
+fn usage_lines(
+    snap: &UsageSnapshot,
+    clock: impl Fn(i64) -> PrimitiveDateTime + Copy,
+) -> Vec<String> {
     if let Some(groups) = &snap.groups {
         let nonempty: Vec<_> = groups.iter().filter(|g| !g.windows.is_empty()).collect();
         let columns = nonempty
@@ -175,7 +137,11 @@ fn tiers(row: &ModelRow, scores_ok: bool) -> &'static str {
         .map_or("등급 없음", tier_name)
 }
 
-fn render(table: &ModelsTableResult, now_ms: u64, clock: impl Fn(i64) -> Clock + Copy) -> String {
+fn render(
+    table: &ModelsTableResult,
+    now_ms: u64,
+    clock: impl Fn(i64) -> PrimitiveDateTime + Copy,
+) -> String {
     let scores_ok = table.scores_error.is_none();
     let mut note_seen = HashSet::new();
     let mut notes = Vec::new();
@@ -301,7 +267,7 @@ fn render(table: &ModelsTableResult, now_ms: u64, clock: impl Fn(i64) -> Clock +
 
 /// Formats the model table for agent-facing output using the local timezone.
 pub fn render_table(table: &ModelsTableResult, now_ms: u64) -> String {
-    render(table, now_ms, local_clock)
+    render(table, now_ms, local_time)
 }
 
 #[cfg(test)]
@@ -315,8 +281,12 @@ mod tests {
                 .unwrap();
         let table = serde_json::from_value(input["table"].clone()).unwrap();
         let now = input["now"].as_u64().unwrap();
+        let utc = |seconds| {
+            let d = time::OffsetDateTime::from_unix_timestamp(seconds).unwrap();
+            PrimitiveDateTime::new(d.date(), d.time())
+        };
         assert_eq!(
-            render(&table, now, utc_clock),
+            render(&table, now, utc),
             include_str!("../../tests/golden/models/table.txt")
         );
     }
