@@ -1169,7 +1169,7 @@ export class ChatPanel implements TabView {
           this.tab.input(msg.data);
           break;
         case 'dropPaths':
-          // 끌어 놓은 경로(절대)를 `@경로`로 넣는다. 작업 폴더 안이면 상대 경로(데스크톱과 같은 mention).
+          // 끌어 놓은 경로(절대)를 세션 입력에 넣는다. 그림은 opencode·hermes·codex가 붙여넣기로 받고, 그 밖은 `@경로`다(데스크톱과 같은 insertion).
           this.tab.input((msg.paths as string[]).map((p) => insertion(p, this.tab.cwd, this.tab.harness)).join(''));
           break;
         case 'getSessions':
@@ -2143,7 +2143,7 @@ export class ChatPanel implements TabView {
           reportDrop(fmt(failed > 1 ? L.skippedMany : L.skippedOne, failed));
           vscode.postMessage({ type: 'log', data: 'DnD: ' + failed + ' file(s) failed, ' + paths.size + ' inserted' });
         }
-        // @<path> mention 형식(claude/codex/agy 모두 지원) — 작업 폴더를 아는 익스텐션 쪽이 mention으로 만든다.
+        // 끌어 놓은 경로는 작업 폴더를 아는 익스텐션 쪽이 입력 글자로 만든다(insertion이 하니스별 그림·@경로를 정한다).
         vscode.postMessage({ type: 'dropPaths', paths: Array.from(paths) });
       });
     }, true);
