@@ -23,6 +23,7 @@ export const terminalFonts = {
 export function isolatedEnvironment(home: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, HOME: home, ...(windows ? {
     USERPROFILE: home,
+    CODEX_HOME: join(home, '.codex'),
     APPDATA: join(home, 'AppData', 'Roaming'),
     LOCALAPPDATA: join(home, 'AppData', 'Local'),
   } : {}) };
