@@ -509,7 +509,7 @@ fn rename(from: &Path, to: &Path) -> Result<(), CoreError> {
     if let Some(d) = to.parent() {
         std::fs::create_dir_all(d)?;
     }
-    std::fs::rename(from, to)
+    ergane_platform::fs::replace(from, to)
         .map_err(|e| CoreError::failed(format!("{}을 옮기지 못했다: {e}", from.display())))
 }
 

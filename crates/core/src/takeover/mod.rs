@@ -286,7 +286,7 @@ async fn finish(f: Finish<'_>) -> TakeoverResult {
                         );
                         return Ok(());
                     }
-                    std::fs::rename(&from, &to).map_err(|e| e.to_string())?;
+                    ergane_platform::fs::replace(&from, &to).map_err(|e| e.to_string())?;
                     // 줄 밖에서 키를 조회한 기억 작업이 줄 안에서 다시 조회하게 한다.
                     crate::memory::note_project_dir_changed();
                     // 끝나지 않은 기억 이전 저널이 옛 키를 가리키면 새 자리로 돌린다(같은 기억 줄 안). 실패해도 이동은 끝났으니 이어간다.
@@ -491,7 +491,7 @@ pub async fn take_over_renamed_workspace(
                 if !still || new_dir.exists() {
                     return TakeoverResult::None;
                 }
-                match std::fs::rename(&old_dir, &new_dir) {
+                match ergane_platform::fs::replace(&old_dir, &new_dir) {
                     Ok(()) => TakeoverResult::TookOver {
                         from_id: old_id.clone(),
                         to_id: new_id.clone(),

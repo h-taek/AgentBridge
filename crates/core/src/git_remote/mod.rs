@@ -191,7 +191,7 @@ pub fn adopt_path_keyed_project(projects_dir: &Path, cwd: &Path, resolved_id: &s
     if !from.exists() || to.exists() {
         return false;
     }
-    match std::fs::rename(&from, &to) {
+    match ergane_platform::fs::replace(&from, &to) {
         Ok(()) => {
             tracing::info!(
                 "git_remote: 경로 키 프로젝트 지식을 remote 키로 옮겼다 — {path_id} -> {resolved_id}"

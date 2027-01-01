@@ -155,7 +155,7 @@ fn copy_executable_atomically(src: &Path, dst: &Path) -> std::io::Result<()> {
         imp::mark_executable(&tmp)?;
         writer.sync_all()?;
         drop(writer);
-        std::fs::rename(&tmp, dst)
+        imp::place(&tmp, dst)
     })();
     if res.is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -197,6 +197,7 @@ pub fn self_install(home: &HomeEnv, exe: &Path) -> Result<SelfInstallOutcome, Co
     imp::finish_move(home)?;
 
     let installed = home.installed_exe();
+    imp::remove_replaced(&installed);
     if std::fs::symlink_metadata(&installed).is_ok()
         && let Ok(installed_ver) = read_binary_version(&installed)
     {

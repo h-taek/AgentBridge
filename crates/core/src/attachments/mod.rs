@@ -242,7 +242,7 @@ async fn import_attachment(dir: &Path, source: &Path) -> Result<PathBuf, CoreErr
             .set_modified(SystemTime::now())?;
         let _g = ATTACHMENT_FILES.lock().unwrap_or_else(|e| e.into_inner());
         let out = free_path(&dir, &name);
-        std::fs::rename(&tmp, &out)?;
+        ergane_platform::fs::replace(&tmp, &out)?;
         Ok(out)
     })
     .await
@@ -284,7 +284,7 @@ async fn save_attachment(
                 append_part(&part, &bytes)?;
                 std::fs::create_dir_all(&dir)?;
                 let out = free_path(&dir, &name);
-                std::fs::rename(&part, &out)?;
+                ergane_platform::fs::replace(&part, &out)?;
                 Ok(out)
             }
         }

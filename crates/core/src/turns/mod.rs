@@ -188,7 +188,7 @@ pub fn rotate_if_needed(
     }
     std::fs::create_dir_all(archive_dir)?;
     let to = archive_dir.join(format!("turns_{}.jsonl.archive", stamp(now)));
-    std::fs::rename(turns_path, &to)?;
+    ergane_platform::fs::replace(turns_path, &to)?;
     std::fs::write(turns_path, b"")?;
     Ok(Some(to))
 }

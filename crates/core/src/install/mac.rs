@@ -10,6 +10,14 @@ pub fn mark_executable(file: &Path) -> std::io::Result<()> {
     std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755))
 }
 
+/// 다 쓴 실행 파일 `new`를 `installed`에 놓는다.
+pub fn place(new: &Path, installed: &Path) -> std::io::Result<()> {
+    std::fs::rename(new, installed)
+}
+
+/// 앞 설치가 비켜 놓은 실행 파일이 없다.
+pub fn remove_replaced(_installed: &Path) {}
+
 /// 에이전트가 명령을 돌리는 claude의 도구.
 pub const CLAUDE_SHELL_TOOLS: &[&str] = &["Bash"];
 
