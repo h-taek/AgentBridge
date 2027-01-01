@@ -44,7 +44,7 @@ use crate::types::{AgentRole, SessionKind};
 
 // ─── PTY (B3-1 구현, B3-2 사용) ───
 
-/// PTY 하나를 띄울 계획. `pty_host`는 `/bin/zsh -lc "exec <program> <args>"`로 띄운다.
+/// PTY 하나를 띄울 계획. macOS는 `/bin/zsh -lc "exec <program> <args>"`로, Windows는 실행 파일을 바로 띄운다.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpawnPlan {
     /// 실행 파일 절대 경로(셸 세션이면 셸).
@@ -163,7 +163,7 @@ pub trait PtyHandle: Send + Sync {
     /// `replay.log`를 닫고 디스크에 다 쓸 때까지 기다린다. 그 뒤의 출력은 가상 터미널·구독에만 간다.
     /// 끝내는 순서(spec/03 7.4절): 진행 중인 턴 기록 → `close_replay` → `terminate`.
     fn close_replay(&self) -> BoxFuture<'static, Result<(), CoreError>>;
-    /// SIGTERM → 3초 → SIGKILL, 회수까지. `close_replay` 뒤에 부른다.
+    /// 끝내 달라고 알리고(macOS는 SIGTERM, Windows는 콘솔 닫기) 3초 뒤 강제로 끝낸다. 회수까지. `close_replay` 뒤에 부른다.
     fn terminate(&self) -> BoxFuture<'static, ExitInfo>;
     fn wait(&self) -> BoxFuture<'static, ExitInfo>;
     /// 지금 화면 글자.

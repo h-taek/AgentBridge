@@ -1,4 +1,4 @@
-//! 실제 PTY(`pty_host::PortablePtyHost`)와 가짜 자식(`tests/fake_child/*.sh`)으로 보는 시험.
+//! 실제 PTY(`pty_host::SystemPtyHost`)와 가짜 자식(`tests/fake_child/*.sh`)으로 보는 시험.
 
 use std::collections::BTreeMap;
 use std::io::BufRead as _;
@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use ergane_core::contracts::{OutputChunk, PtyHandle, PtyHost, SpawnPlan, SubscriptionEvent};
 use ergane_core::error::{CoreError, ErrorKind};
-use ergane_core::pty_host::PortablePtyHost;
+use ergane_core::pty_host::SystemPtyHost;
 use ergane_core::types::SessionKind;
 
 fn fake_child(name: &str) -> String {
@@ -46,7 +46,7 @@ fn try_spawn(script: &str, cols: u16, rows: u16) -> Result<Spawned, CoreError> {
             signal_log.to_string_lossy().into_owned(),
         ),
     ]);
-    let handle = PortablePtyHost.spawn(SpawnPlan {
+    let handle = SystemPtyHost.spawn(SpawnPlan {
         program: PathBuf::from("/bin/sh"),
         args: vec![fake_child(script)],
         env,
@@ -200,7 +200,7 @@ async fn output_flows_while_replay_log_stalls_and_close_writes_it_all() {
         .custom_flags(libc::O_NONBLOCK)
         .open(&fifo)
         .unwrap();
-    let handle = PortablePtyHost
+    let handle = SystemPtyHost
         .spawn(SpawnPlan {
             program: PathBuf::from("/bin/sh"),
             args: vec![
@@ -287,7 +287,7 @@ fn shell_plan(script: &str, tmp: &Path, replay_dir: PathBuf) -> SpawnPlan {
 async fn stalled_replay_close_gives_up_and_term_still_goes_out() {
     let tmp = tempfile::tempdir().unwrap();
     let (session, reader) = stalled_replay_dir(tmp.path());
-    let handle = PortablePtyHost
+    let handle = SystemPtyHost
         .spawn(shell_plan(
             "head -c 300000 /dev/zero | tr '\\0' x; printf 'DONE-MARK\\n'; sleep 30",
             tmp.path(),
@@ -323,7 +323,7 @@ async fn replay_write_failure_is_reported_by_close() {
     let tmp = tempfile::tempdir().unwrap();
     let (session, reader) = stalled_replay_dir(tmp.path());
     let go = tmp.path().join("go");
-    let handle = PortablePtyHost
+    let handle = SystemPtyHost
         .spawn(shell_plan(
             &format!(
                 "while [ ! -e '{}' ]; do sleep 0.05; done; printf 'DONE-MARK\\n'; sleep 30",
@@ -401,7 +401,7 @@ fn helper_hold_pty() {
             PathBuf::from(log).to_string_lossy().into_owned(),
         ),
     ]);
-    let h = PortablePtyHost
+    let h = SystemPtyHost
         .spawn(SpawnPlan {
             program: PathBuf::from("/bin/sh"),
             args: vec![fake_child("hup.sh")],
@@ -505,7 +505,7 @@ fn snapshot_is_not_blocked_by_a_stalled_replay_log() {
         .custom_flags(libc::O_NONBLOCK)
         .open(&fifo)
         .unwrap();
-    let handle = PortablePtyHost
+    let handle = SystemPtyHost
         .spawn(SpawnPlan {
             program: PathBuf::from("/bin/sh"),
             args: vec![

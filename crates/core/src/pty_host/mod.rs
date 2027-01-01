@@ -2,32 +2,28 @@
 //!
 //! 주인: B3-1.
 //!
-//! 스레드 넷이 PTY 하나를 맡는다.
-//! - 읽기: master fd 복제본을 `poll`로 읽어 제어 문자열·UTF-8 경계로 자른 덩어리(`chunker`)를 `replay.log` 기록 대기열·
-//!   seq를 매긴 가상 터미널·구독자에 차례로 넣는다. 덜 끝난 꼬리는 다음 읽기와 합치고, 50ms 안에 다음 읽기가 없으면 그대로 넘긴다.
+//! PTY를 열고 읽고 쓰고 끝내는 방법은 운영체제마다 `mac` · `win` 파일에 있다(spec/03 15.4절). 여기서는 스레드 넷이 PTY 하나를 맡는다.
+//! - 읽기: PTY 출력을 제어 문자열·UTF-8 경계로 자른 덩어리(`chunker`)를 `replay.log` 기록 대기열·seq를 매긴 가상 터미널·
+//!   구독자에 차례로 넣는다. 덜 끝난 꼬리는 다음 읽기와 합치고, 50ms 안에 다음 읽기가 없으면 그대로 넘긴다.
 //! - 기록: 대기열의 덩어리를 받은 순서대로 `replay.log`에 쓴다. 디스크가 느려도 읽기가 막히지 않게 따로 돌고, 대기열이
 //!   한도(`REPLAY_BUFFER_LIMIT`)를 넘으면 그때만 읽기가 기다린다.
 //! - 쓰기: 입력을 받은 순서대로 PTY에 쓴다. 자식이 입력을 안 읽어 PTY 입력 버퍼가 차도 부른 쪽은 막히지 않는다.
-//!   portable-pty의 writer는 버릴 때 자식에게 줄바꿈과 EOF를 보내므로 쓰지 않고 fd에 직접 쓴다.
-//! - 기다림: 자식이 끝나기를 회수 없이 기다린 뒤, 신호 잠금 안에서 회수한다. 신호는 같은 잠금 안에서 회수 전에만 보내므로
-//!   회수된 pid(다른 프로세스가 다시 받을 수 있는 번호)에 신호가 가지 않는다.
+//! - 기다림: 자식이 끝나기를 회수 없이 기다린 뒤 회수한다.
 //! - 종료 알림(`wait`)은 회수와 출력 읽기 끝(남은 출력을 다 읽고 구독을 닫음)이 둘 다 된 뒤에 나간다. 그래서 `wait` 뒤의
 //!   `close_replay`·`session.exit`가 마지막 출력보다 앞서지 않는다.
-//!
-//! 끝내기는 portable-pty의 `kill()`(SIGHUP)을 쓰지 않고 자식 pid에 SIGTERM → 3초 → SIGKILL을 보낸다(plan 2절).
-//! core가 비정상으로 죽으면 master fd가 닫혀 커널이 자식에게 SIGHUP을 보낸다.
 
 mod chunker;
+#[cfg_attr(windows, path = "win.rs")]
+#[cfg_attr(not(windows), path = "mac.rs")]
+mod imp;
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
-use portable_pty::{CommandBuilder, MasterPty, PtySize};
 use tokio::sync::watch;
 
 use crate::contracts::{
@@ -41,7 +37,7 @@ use crate::screen::{self, REPLAY_LOG, VirtualTerminal};
 use chunker::Chunker;
 
 pub fn register(r: &mut Registry) {
-    r.provide_pty_host(Arc::new(PortablePtyHost));
+    r.provide_pty_host(Arc::new(SystemPtyHost));
 }
 
 /// 덜 끝난 꼬리를 그대로 넘기기까지 기다리는 시간(마지막 읽기부터).
@@ -54,7 +50,7 @@ const EXIT_DRAIN: Duration = Duration::from_millis(100);
 const EXIT_DRAIN_MAX: Duration = Duration::from_secs(1);
 /// 할 일이 없을 때 읽기 스레드가 멈춤 표시를 보는 간격.
 const IDLE_POLL: Duration = Duration::from_millis(200);
-/// SIGTERM 뒤 SIGKILL까지(spec/03 7.4절).
+/// 끝내 달라고 한 뒤 강제로 끝낼 때까지(spec/03 7.4절).
 const TERM_GRACE: Duration = Duration::from_secs(3);
 /// `close_replay`가 기록 대기열을 다 쓰고 fsync하기를 기다리는 상한. 디스크가 멈춰도 세션 종료(SIGTERM)가 이만큼보다 늦어지지 않는다.
 const REPLAY_CLOSE_WAIT: Duration = Duration::from_secs(3);
@@ -65,10 +61,10 @@ const REPLAY_BUFFER_LIMIT: usize = 4 * 1024 * 1024;
 /// 띄우기 직전에 지우는 턴 시작 표시(spec/03 7.1절 3단계). 새 PTY는 턴이 진행 중이지 않은 상태에서 시작한다.
 const TURN_START: &str = "turn-start.json";
 
-/// portable-pty로 `/bin/zsh -lc "exec <program> <args>"`를 띄운다.
-pub struct PortablePtyHost;
+/// 운영체제의 PTY로 띄운다.
+pub struct SystemPtyHost;
 
-impl PtyHost for PortablePtyHost {
+impl PtyHost for SystemPtyHost {
     fn spawn(&self, plan: SpawnPlan) -> Result<Arc<dyn PtyHandle>, CoreError> {
         Ok(PtyProcess::spawn(plan)?)
     }
@@ -78,6 +74,47 @@ impl PtyHost for PortablePtyHost {
             .map(|s| s.text)
             .unwrap_or_default())
     }
+}
+
+/// 띄운 PTY. 네 타입은 운영체제마다 있고 함수의 이름과 뜻이 같다.
+struct Opened {
+    child: imp::Child,
+    terminal: imp::Terminal,
+    output: imp::Output,
+    input: imp::Input,
+}
+
+/// 출력 읽기 한 번의 결과.
+enum Read<'a> {
+    Data(&'a [u8]),
+    /// 시간 안에 온 것이 없다.
+    Quiet,
+    /// 더 오지 않는다.
+    End,
+}
+
+fn open_failed(e: impl std::fmt::Display) -> CoreError {
+    CoreError::failed(format!("PTY를 열지 못했다: {e}"))
+        .with_text("session.start-failed", [("detail", e.to_string())])
+}
+
+fn spawn_failed(e: impl std::fmt::Display) -> CoreError {
+    CoreError::failed(format!("하니스를 띄우지 못했다: {e}"))
+        .with_text("session.start-failed", [("detail", e.to_string())])
+}
+
+/// 자식 환경 전체: 계획의 값에 글자·터미널 값을 덮는다(spec/03 7.1절).
+fn child_env(plan: &SpawnPlan) -> BTreeMap<String, String> {
+    let mut env = plan.env.clone();
+    for (k, v) in [
+        ("LANG", "en_US.UTF-8"),
+        ("LC_ALL", "en_US.UTF-8"),
+        ("TERM", "xterm-256color"),
+        ("COLORTERM", "truecolor"),
+    ] {
+        env.insert(k.to_owned(), v.to_owned());
+    }
+    env
 }
 
 /// 출력 쪽 상태. 덩어리 하나를 넣는 일(seq·가상 터미널·지난 덩어리·구독자)과 스냅숏·구독 시작이 이 잠금
@@ -94,14 +131,12 @@ struct OutState {
 }
 
 struct Shared {
-    pid: libc::pid_t,
+    pid: u32,
     out: Mutex<OutState>,
     /// `replay.log` 기록. 쓰기는 기록 스레드가 하므로 디스크가 느려도 읽기와 `out` 잠금(스냅숏·구독·크기)이 막히지 않는다.
     /// 넣는 쪽은 읽기 스레드 하나라 순서는 그대로이고, 닫으면(`close_replay`) 이후 출력은 기록하지 않는다. 기록이 없으면 비어 있다.
     replay: Option<ReplayLog>,
     exit_tx: watch::Sender<Option<ExitInfo>>,
-    /// 회수했으면 참. 신호는 이 잠금 안에서 회수 전에만 보낸다.
-    reaped: Mutex<bool>,
     /// 자식이 끝났다(회수 전에도 참이 될 수 있다).
     exited: AtomicBool,
     /// 종료 알림의 두 조건: 회수한 종료 코드와 출력 읽기 끝.
@@ -131,7 +166,7 @@ impl Shared {
         s.backlog.push_back(chunk);
     }
 
-    fn new(pid: libc::pid_t, cols: u16, rows: u16, replay: Option<(File, PathBuf)>) -> Shared {
+    fn new(pid: u32, cols: u16, rows: u16, replay: Option<(File, PathBuf)>) -> Shared {
         let (exit_tx, _) = watch::channel(None);
         Shared {
             pid,
@@ -147,7 +182,6 @@ impl Shared {
             replay: replay
                 .and_then(|(f, path)| ReplayLog::start_for(&path, f, REPLAY_BUFFER_LIMIT, pid)),
             exit_tx,
-            reaped: Mutex::new(false),
             exited: AtomicBool::new(false),
             finish: Mutex::new(Finish::default()),
         }
@@ -182,15 +216,6 @@ impl Shared {
         update(&mut f);
         if let (Some(code), true) = (f.code, f.output_done) {
             self.exit_tx.send_replace(Some(ExitInfo { code }));
-        }
-    }
-
-    /// 아직 회수하지 않았을 때만 신호를 보낸다.
-    fn signal(&self, sig: libc::c_int) {
-        let reaped = self.reaped.lock().expect("pty reap");
-        if !*reaped {
-            // SAFETY: 회수 전이라 pid는 아직 우리 자식(또는 좀비)이다.
-            unsafe { libc::kill(self.pid, sig) };
         }
     }
 
@@ -263,12 +288,7 @@ enum Push {
 impl ReplayLog {
     /// 같은 `replay.log`를 쓰던 앞 기록 스레드가 아직 살아 있으면(시한 안에 못 닫고 남은 것) 그것이 끝난 뒤에야 쓰기 시작한다.
     /// 그렇지 않으면 막혔던 옛 쓰기가 뒤늦게 풀릴 때 새 기록 사이에 끼어든다. 기다리는 동안 출력은 새 대기열에 쌓인다.
-    fn start_for(
-        path: &Path,
-        sink: impl ReplaySink,
-        limit: usize,
-        pid: libc::pid_t,
-    ) -> Option<ReplayLog> {
+    fn start_for(path: &Path, sink: impl ReplaySink, limit: usize, pid: u32) -> Option<ReplayLog> {
         static WRITERS: Mutex<Vec<(PathBuf, Weak<ReplayInner>)>> = Mutex::new(Vec::new());
         let mut writers = WRITERS.lock().unwrap_or_else(PoisonError::into_inner);
         // 이미 끝난 기록 스레드는 기록에서 뺀다. 스레드는 끝날 때까지 자기 `Arc`를 쥐고 있다.
@@ -286,7 +306,7 @@ impl ReplayLog {
     fn start(
         sink: impl ReplaySink,
         limit: usize,
-        pid: libc::pid_t,
+        pid: u32,
         predecessor: Option<Arc<ReplayInner>>,
     ) -> Option<ReplayLog> {
         let inner = Arc::new(ReplayInner {
@@ -389,7 +409,7 @@ impl ReplayInner {
     }
 
     /// 기록 스레드 본체. 대기열이 비고 닫힐 때까지 받은 순서대로 쓰고, 끝에서 fsync한다. 패닉으로 풀려도 끝났음을 알린다.
-    fn run(&self, mut sink: impl ReplaySink, pid: libc::pid_t) {
+    fn run(&self, mut sink: impl ReplaySink, pid: u32) {
         struct Finish<'a>(&'a ReplayInner, Option<String>);
         impl Drop for Finish<'_> {
             fn drop(&mut self) {
@@ -446,8 +466,9 @@ impl ReplayInner {
 /// 도는 PTY 하나.
 pub struct PtyProcess {
     shared: Arc<Shared>,
+    child: Arc<imp::Child>,
     /// 크기 바꾸기를 이 잠금으로 줄 세운다(PTY 크기와 가상 터미널 크기가 같은 순서로 바뀌게).
-    master: Mutex<Box<dyn MasterPty + Send>>,
+    terminal: Mutex<imp::Terminal>,
     input: Mutex<Option<std::sync::mpsc::Sender<Vec<u8>>>>,
     stop: Arc<AtomicBool>,
     replay_dir: PathBuf,
@@ -473,44 +494,15 @@ impl PtyProcess {
             Err(e) => tracing::warn!("turn-start.json을 지우지 못했다: {e}"),
         }
 
-        let pty = portable_pty::native_pty_system()
-            .openpty(PtySize {
-                rows: plan.rows,
-                cols: plan.cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(|e| {
-                CoreError::failed(format!("PTY를 열지 못했다: {e}"))
-                    .with_text("session.start-failed", [("detail", e.to_string())])
-            })?;
-        let child = pty.slave.spawn_command(command(&plan)).map_err(|e| {
-            CoreError::failed(format!("하니스를 띄우지 못했다: {e}"))
-                .with_text("session.start-failed", [("detail", e.to_string())])
-        })?;
-        drop(pty.slave);
-        let Some(pid) = child
-            .process_id()
-            .and_then(|p| libc::pid_t::try_from(p).ok())
-        else {
-            return Err(CoreError::failed("띄운 프로세스의 pid가 없다"));
-        };
-        // std `Child`는 버려도 기다리거나 죽이지 않는다. 회수는 아래 기다림 스레드가 한다.
-        drop(child);
-
+        let Opened {
+            child,
+            terminal,
+            mut output,
+            mut input,
+        } = imp::open(&plan)?;
+        let child = Arc::new(child);
+        let pid = child.pid();
         // 여기부터 실패하면 띄운 자식을 죽이고 회수한 뒤 돌려준다.
-        let fds = pty
-            .master
-            .as_raw_fd()
-            .ok_or_else(|| std::io::Error::other("master fd가 없다"))
-            .and_then(|fd| Ok((dup_fd(fd)?, dup_fd(fd)?)));
-        let (read_fd, write_fd) = match fds {
-            Ok(fds) => fds,
-            Err(e) => {
-                kill_and_reap(pid);
-                return Err(CoreError::failed(format!("PTY fd를 복제하지 못했다: {e}")));
-            }
-        };
         let replay = open_replay(&plan);
 
         let shared = Arc::new(Shared::new(pid, plan.cols, plan.rows, replay));
@@ -520,25 +512,27 @@ impl PtyProcess {
 
         {
             let shared = shared.clone();
+            let waited = child.clone();
             if let Err(e) = std::thread::Builder::new()
                 .name(format!("pty-wait-{pid}"))
-                .spawn(move || wait_child(&shared))
+                .spawn(move || wait_child(&waited, &shared))
             {
-                kill_and_reap(pid);
+                child.kill();
+                child.reap();
                 return Err(thread_err(e));
             }
         }
-        // 기다림 스레드가 떴으니, 이 뒤의 실패는 SIGKILL만 보내면 그 스레드가 회수한다.
+        // 기다림 스레드가 떴으니, 이 뒤의 실패는 죽이기만 하면 그 스레드가 회수한다.
         {
             let reader = shared.clone();
             let stop = stop.clone();
             if let Err(e) = std::thread::Builder::new()
                 .name(format!("pty-read-{pid}"))
                 .spawn(move || {
-                    read_output(&read_fd, &reader, &stop, |data| reader.deliver(data));
+                    read_output(&mut output, &reader, &stop, |data| reader.deliver(data));
                 })
             {
-                shared.signal(libc::SIGKILL);
+                child.kill();
                 return Err(thread_err(e));
             }
         }
@@ -547,7 +541,7 @@ impl PtyProcess {
             .name(format!("pty-write-{pid}"))
             .spawn(move || {
                 for data in rx {
-                    if let Err(e) = write_all_fd(write_fd.as_raw_fd(), &data) {
+                    if let Err(e) = input.write(&data) {
                         tracing::debug!(pid, "PTY 입력 쓰기 실패, 입력을 멈춘다: {e}");
                         break;
                     }
@@ -555,13 +549,14 @@ impl PtyProcess {
             })
         {
             stop.store(true, Ordering::SeqCst);
-            shared.signal(libc::SIGKILL);
+            child.kill();
             return Err(thread_err(e));
         }
 
         Ok(Arc::new(PtyProcess {
             shared,
-            master: Mutex::new(pty.master),
+            child,
+            terminal: Mutex::new(terminal),
             input: Mutex::new(Some(tx)),
             stop,
             replay_dir: plan.replay_dir,
@@ -571,7 +566,7 @@ impl PtyProcess {
 
 impl Drop for PtyProcess {
     fn drop(&mut self) {
-        // 읽기·쓰기 스레드가 자기 fd를 닫고 끝나게 한다. master가 모두 닫히면 남은 프로세스는 SIGHUP을 받는다.
+        // 읽기·쓰기 스레드가 자기 쪽 통로를 닫고 끝나게 한다. PTY가 닫히면 남은 프로세스는 끊겼다는 알림을 받는다.
         self.stop.store(true, Ordering::SeqCst);
         self.input.lock().expect("pty input").take();
     }
@@ -579,7 +574,7 @@ impl Drop for PtyProcess {
 
 impl PtyHandle for PtyProcess {
     fn pid(&self) -> u32 {
-        u32::try_from(self.shared.pid).unwrap_or_default()
+        self.shared.pid
     }
 
     fn write(&self, data: &[u8]) -> Result<(), CoreError> {
@@ -598,17 +593,13 @@ impl PtyHandle for PtyProcess {
         if cols == 0 || rows == 0 {
             return Err(CoreError::invalid("PTY 크기는 1 이상이다"));
         }
-        let master = self.master.lock().expect("pty master");
-        master
-            .resize(PtySize {
-                rows,
-                cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(|e| CoreError::failed(format!("PTY 크기를 바꾸지 못했다: {e}")))?;
+        let terminal = self.terminal.lock().expect("pty terminal");
         {
+            // 새 크기로 다시 그린 출력이 옛 크기의 가상 터미널에 들어가지 않게, 둘 다 바꿀 때까지 출력을 세운다.
             let mut s = self.shared.out_state();
+            terminal
+                .resize(cols, rows)
+                .map_err(|e| CoreError::failed(format!("PTY 크기를 바꾸지 못했다: {e}")))?;
             s.term.resize(cols, rows);
             s.size = (cols, rows);
         }
@@ -684,15 +675,21 @@ impl PtyHandle for PtyProcess {
 
     fn terminate(&self) -> BoxFuture<'static, ExitInfo> {
         let shared = self.shared.clone();
+        let child = self.child.clone();
         Box::pin(async move {
             if let Some(e) = shared.exit_info() {
                 return e;
             }
-            shared.signal(libc::SIGTERM);
-            match tokio::time::timeout(TERM_GRACE, shared.wait_exit()).await {
+            child.terminate();
+            let ended = async {
+                let exit = shared.wait_exit().await;
+                child.descendants_ended().await;
+                exit
+            };
+            match tokio::time::timeout(TERM_GRACE, ended).await {
                 Ok(e) => e,
                 Err(_) => {
-                    shared.signal(libc::SIGKILL);
+                    child.kill();
                     shared.wait_exit().await
                 }
             }
@@ -732,106 +729,25 @@ fn open_replay(plan: &SpawnPlan) -> Option<(File, PathBuf)> {
         .map(|file| (file, path))
 }
 
-/// 띄우기 뒤 단계가 실패했을 때: 자식을 죽이고 회수한다(좀비를 남기지 않는다).
-fn kill_and_reap(pid: libc::pid_t) {
-    // SAFETY: 아직 회수하지 않은 우리 자식이다.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
-    let mut status: libc::c_int = 0;
-    // SAFETY: status는 쓸 수 있는 자리다.
-    while unsafe { libc::waitpid(pid, &mut status, 0) } < 0
-        && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR)
-    {}
-}
-
-/// `/bin/zsh -lc "exec <program> <args>"`. 환경은 계획의 값으로 비우고 채운 뒤 글자·터미널 값을 덮는다(spec/03 7.1절).
-fn command(plan: &SpawnPlan) -> CommandBuilder {
-    let mut parts = vec![plan.program.to_string_lossy().into_owned()];
-    parts.extend(plan.args.iter().cloned());
-    let mut cmd = CommandBuilder::new("/bin/zsh");
-    cmd.arg("-lc");
-    cmd.arg(format!("exec {}", crate::shell::quote_command_line(&parts)));
-    cmd.env_clear();
-    for (k, v) in &plan.env {
-        cmd.env(k, v);
-    }
-    for (k, v) in [
-        ("LANG", "en_US.UTF-8"),
-        ("LC_ALL", "en_US.UTF-8"),
-        ("TERM", "xterm-256color"),
-        ("COLORTERM", "truecolor"),
-    ] {
-        cmd.env(k, v);
-    }
-    cmd.cwd(&plan.cwd);
-    cmd
-}
-
-fn dup_fd(fd: RawFd) -> std::io::Result<OwnedFd> {
-    // SAFETY: fd는 살아 있는 master fd다. 복제본은 close-on-exec로 연다(자식에 새지 않게).
-    let new = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
-    if new < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: 방금 만든 fd라 다른 주인이 없다.
-    Ok(unsafe { OwnedFd::from_raw_fd(new) })
-}
-
-/// 자식이 끝나기를 회수 없이 기다린 뒤, 신호 잠금 안에서 회수한다. 종료 알림은 읽기도 끝난 뒤에 나간다(`Shared::finish`).
-fn wait_child(shared: &Shared) {
-    let pid = shared.pid;
-    loop {
-        // SAFETY: 0으로 채운 siginfo_t는 올바른 값이다.
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        // SAFETY: info는 쓸 수 있는 자리다.
-        let r = unsafe {
-            libc::waitid(
-                libc::P_PID,
-                libc::id_t::try_from(pid).unwrap_or_default(),
-                &mut info,
-                libc::WEXITED | libc::WNOWAIT,
-            )
-        };
-        if r == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
-            break;
-        }
-    }
+/// 자식이 끝나기를 회수 없이 기다린 뒤 회수한다. 종료 알림은 읽기도 끝난 뒤에 나간다(`Shared::finish`).
+fn wait_child(child: &imp::Child, shared: &Shared) {
+    child.wait_end();
     shared.exited.store(true, Ordering::SeqCst);
-    let code = {
-        let mut reaped = shared.reaped.lock().expect("pty reap");
-        let mut status: libc::c_int = 0;
-        let r = loop {
-            // SAFETY: status는 쓸 수 있는 자리다.
-            let r = unsafe { libc::waitpid(pid, &mut status, 0) };
-            if r >= 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
-                break r;
-            }
-        };
-        *reaped = true;
-        if r == pid {
-            exit_code(status)
-        } else {
-            tracing::warn!(pid, "자식 종료 상태를 얻지 못했다");
-            1
-        }
-    };
-    shared.child_reaped(code);
+    shared.child_reaped(child.reap());
 }
 
-/// 신호로 끝났으면 128 + 신호 번호.
-fn exit_code(status: libc::c_int) -> i32 {
-    if libc::WIFSIGNALED(status) {
-        128 + libc::WTERMSIG(status)
-    } else {
-        libc::WEXITSTATUS(status)
-    }
-}
-
-/// fd를 읽어 경계로 자른 덩어리를 `sink`에 넘긴다. 읽기가 끝나거나(EOF·EIO), 자식이 끝난 뒤 조용해지거나, `stop`이면 끝난다.
-fn pump(fd: &OwnedFd, exited: &AtomicBool, stop: &AtomicBool, mut sink: impl FnMut(Vec<u8>)) {
+/// 출력을 읽어 경계로 자른 덩어리를 `sink`에 넘긴다. 읽기가 끝나거나, 자식이 끝난 뒤 조용해지거나, `stop`이면 끝난다.
+fn pump(
+    output: &mut imp::Output,
+    exited: &AtomicBool,
+    stop: &AtomicBool,
+    mut sink: impl FnMut(Vec<u8>),
+) {
     let mut chunker = Chunker::new();
-    let mut buf = vec![0u8; 64 * 1024];
     let mut last_read = Instant::now();
     let mut exited_at: Option<Instant> = None;
+    // PTY를 닫고 끝이 오기를 기다린다.
+    let mut closing = false;
     loop {
         if stop.load(Ordering::SeqCst) {
             break;
@@ -839,7 +755,11 @@ fn pump(fd: &OwnedFd, exited: &AtomicBool, stop: &AtomicBool, mut sink: impl FnM
         if exited.load(Ordering::SeqCst)
             && exited_at.get_or_insert_with(Instant::now).elapsed() >= EXIT_DRAIN_MAX
         {
-            break;
+            if closing || !output.close() {
+                break;
+            }
+            closing = true;
+            exited_at = None;
         }
         let pending = chunker.pending_len() > 0;
         let timeout = if pending {
@@ -849,24 +769,10 @@ fn pump(fd: &OwnedFd, exited: &AtomicBool, stop: &AtomicBool, mut sink: impl FnM
         } else {
             IDLE_POLL
         };
-        match poll_readable(fd.as_raw_fd(), timeout) {
-            Ok(true) => {
-                // SAFETY: buf는 쓸 수 있는 자리다.
-                let n = unsafe { libc::read(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
-                if n < 0 {
-                    let err = std::io::Error::last_os_error();
-                    if matches!(err.raw_os_error(), Some(libc::EINTR | libc::EAGAIN)) {
-                        continue;
-                    }
-                    // EIO: 자식 쪽이 모두 닫혔다.
-                    break;
-                }
-                if n == 0 {
-                    break;
-                }
+        match output.read(timeout) {
+            Read::Data(data) => {
                 last_read = Instant::now();
-                let n = usize::try_from(n).unwrap_or_default();
-                if let Some(unit) = chunker.push(&buf[..n]) {
+                if let Some(unit) = chunker.push(data) {
                     sink(unit);
                 }
                 if chunker.pending_len() > MAX_PENDING
@@ -875,18 +781,22 @@ fn pump(fd: &OwnedFd, exited: &AtomicBool, stop: &AtomicBool, mut sink: impl FnM
                     sink(rest);
                 }
             }
-            Ok(false) => {
+            Read::Quiet => {
                 if pending {
                     if last_read.elapsed() >= FLUSH_AFTER
                         && let Some(rest) = chunker.take_pending()
                     {
                         sink(rest);
                     }
-                } else if exited.load(Ordering::SeqCst) {
-                    break;
+                } else if exited.load(Ordering::SeqCst) && !closing {
+                    if !output.close() {
+                        break;
+                    }
+                    closing = true;
+                    exited_at = None;
                 }
             }
-            Err(_) => break,
+            Read::End => break,
         }
     }
     if let Some(rest) = chunker.take_pending() {
@@ -895,7 +805,12 @@ fn pump(fd: &OwnedFd, exited: &AtomicBool, stop: &AtomicBool, mut sink: impl FnM
 }
 
 /// 읽기 스레드 본체: 출력을 다 읽고 나면 출력 끝을 알린다. 패닉으로 풀려도 알린다 — 안 그러면 `wait`가 영영 풀리지 않는다.
-fn read_output(fd: &OwnedFd, shared: &Shared, stop: &AtomicBool, deliver: impl FnMut(Vec<u8>)) {
+fn read_output(
+    output: &mut imp::Output,
+    shared: &Shared,
+    stop: &AtomicBool,
+    deliver: impl FnMut(Vec<u8>),
+) {
     struct EndGuard<'a>(&'a Shared);
     impl Drop for EndGuard<'_> {
         fn drop(&mut self) {
@@ -903,61 +818,13 @@ fn read_output(fd: &OwnedFd, shared: &Shared, stop: &AtomicBool, deliver: impl F
         }
     }
     let _end = EndGuard(shared);
-    pump(fd, &shared.exited, stop, deliver);
-}
-
-/// 읽을 것이 있거나 끊겼으면 참, 시간이 다 되면 거짓.
-fn poll_readable(fd: RawFd, timeout: Duration) -> std::io::Result<bool> {
-    let ms = libc::c_int::try_from(timeout.as_micros().div_ceil(1000).min(60_000)).unwrap_or(0);
-    let mut pfd = libc::pollfd {
-        fd,
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    loop {
-        // SAFETY: pfd는 살아 있는 구조체 하나다.
-        let r = unsafe { libc::poll(&mut pfd, 1, ms) };
-        if r > 0 {
-            return Ok(true);
-        }
-        if r == 0 {
-            return Ok(false);
-        }
-        let err = std::io::Error::last_os_error();
-        if err.raw_os_error() != Some(libc::EINTR) {
-            return Err(err);
-        }
-    }
-}
-
-fn write_all_fd(fd: RawFd, mut data: &[u8]) -> std::io::Result<()> {
-    while !data.is_empty() {
-        // SAFETY: data는 읽을 수 있는 자리다.
-        let n = unsafe { libc::write(fd, data.as_ptr().cast(), data.len()) };
-        if n >= 0 {
-            data = &data[usize::try_from(n).unwrap_or_default()..];
-            continue;
-        }
-        let err = std::io::Error::last_os_error();
-        match err.raw_os_error() {
-            Some(libc::EINTR) => {}
-            Some(libc::EAGAIN) => {
-                let mut pfd = libc::pollfd {
-                    fd,
-                    events: libc::POLLOUT,
-                    revents: 0,
-                };
-                // SAFETY: pfd는 살아 있는 구조체 하나다.
-                unsafe { libc::poll(&mut pfd, 1, 100) };
-            }
-            _ => return Err(err),
-        }
-    }
-    Ok(())
+    pump(output, &shared.exited, stop, deliver);
 }
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write as _;
+
     use super::*;
     use crate::contracts::SubscriptionEvent;
 
@@ -1018,24 +885,21 @@ mod tests {
     // 경우: 끝난 부분은 바로, 꼬리는 50ms 뒤에 따로 나온다.
     #[test]
     fn incomplete_tail_is_flushed_after_quiet_period() {
-        let mut fds = [0; 2];
-        // SAFETY: fds는 두 칸짜리 배열이다.
-        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-        // SAFETY: 방금 만든 fd라 다른 주인이 없다.
-        let (r, w) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+        let (r, mut w) = std::io::pipe().unwrap();
+        let mut output = imp::Output::of_pipe(r);
         let stop = AtomicBool::new(false);
         let exited = AtomicBool::new(false);
         let got: Mutex<Vec<(Instant, Vec<u8>)>> = Mutex::default();
         let mut written = Instant::now();
         std::thread::scope(|s| {
             s.spawn(|| {
-                pump(&r, &exited, &stop, |d| {
+                pump(&mut output, &exited, &stop, |d| {
                     got.lock().unwrap().push((Instant::now(), d))
                 })
             });
             // 읽기는 쓴 뒤에 일어나므로 '쓰기 직전 + 50ms'는 꼬리가 나올 수 있는 가장 이른 때다.
             written = Instant::now();
-            write_all_fd(w.as_raw_fd(), b"done\x1b[1").unwrap();
+            w.write_all(b"done\x1b[1").unwrap();
             // 파이프를 열어 둔 채 기다린다 — 닫으면 끝에서 꼬리를 내주므로 타이머로 나왔는지 가릴 수 없다.
             let deadline = Instant::now() + Duration::from_secs(2);
             while got.lock().unwrap().len() < 2 && Instant::now() < deadline {
@@ -1064,7 +928,7 @@ mod tests {
     // 경우: 회수가 먼저, 마지막 덩어리와 읽기 끝이 나중.
     #[tokio::test]
     async fn wait_resolves_only_after_output_ends() {
-        let shared = Shared::new(-1, 20, 5, None);
+        let shared = Shared::new(0, 20, 5, None);
         let (tx, mut sub) = OutputSubscription::channel(16);
         shared.out.lock().unwrap().subscribers.push(tx);
         let mut wait = shared.wait_exit();
@@ -1104,18 +968,15 @@ mod tests {
     // 경우: 덩어리를 넘기다 패닉.
     #[tokio::test]
     async fn wait_resolves_even_if_reader_panics() {
-        let shared = Arc::new(Shared::new(-1, 20, 5, None));
+        let shared = Arc::new(Shared::new(0, 20, 5, None));
         let wait = shared.wait_exit();
-        let mut fds = [0; 2];
-        // SAFETY: fds는 두 칸짜리 배열이다.
-        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-        // SAFETY: 방금 만든 fd라 다른 주인이 없다.
-        let (r, w) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
-        write_all_fd(w.as_raw_fd(), b"x").unwrap();
+        let (r, mut w) = std::io::pipe().unwrap();
+        let mut output = imp::Output::of_pipe(r);
+        w.write_all(b"x").unwrap();
         let reader = shared.clone();
         let t = std::thread::spawn(move || {
             let stop = AtomicBool::new(false);
-            read_output(&r, &reader, &stop, |_| {
+            read_output(&mut output, &reader, &stop, |_| {
                 panic!("가상 터미널이 패닉했다고 친다")
             });
         });
@@ -1171,7 +1032,7 @@ mod tests {
                 synced: synced.clone(),
             },
             250,
-            -1,
+            0,
             None,
         )
         .unwrap();
@@ -1242,14 +1103,14 @@ mod tests {
                 synced: Arc::default(),
             },
             1000,
-            -1,
+            0,
         )
         .unwrap();
         old.try_push(b"OLD1");
         old.try_push(b"OLD2");
         old.begin_close();
 
-        let new = ReplayLog::start_for(&path, OpenSink(written.clone()), 1000, -1).unwrap();
+        let new = ReplayLog::start_for(&path, OpenSink(written.clone()), 1000, 0).unwrap();
         new.try_push(b"NEW");
         new.begin_close();
         // 앞 기록을 기다리지 않는 구현이면 새 기록이 곧바로 쓴다. 그 기회를 준다.

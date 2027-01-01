@@ -142,7 +142,7 @@ impl PtyHost for RecPtyHost {
                     .into_owned(),
             );
             plan.env.insert("AB_FAKE_STAY".into(), "1".into());
-            let h = ergane_core::pty_host::PortablePtyHost.spawn(plan.clone())?;
+            let h = ergane_core::pty_host::SystemPtyHost.spawn(plan.clone())?;
             self.real_plans.lock().unwrap().push(plan);
             (h, None)
         } else {
@@ -162,7 +162,7 @@ impl PtyHost for RecPtyHost {
     }
     fn screen_text_from_replay(&self, dir: &Path) -> Result<String, CoreError> {
         if real_pty() {
-            return ergane_core::pty_host::PortablePtyHost.screen_text_from_replay(dir);
+            return ergane_core::pty_host::SystemPtyHost.screen_text_from_replay(dir);
         }
         self.fake.screen_text_from_replay(dir)
     }
