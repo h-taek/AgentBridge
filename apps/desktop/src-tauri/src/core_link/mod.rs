@@ -8,7 +8,7 @@
 //! `core_link_generation`으로 자기 세대를 받아 모든 명령에 싣는다. 지난 세대의 명령은 버린다(subscribe·request·set_workspaces는
 //! `data.reason: 'generation'`인 unavailable 오류로 알린다).
 
-mod install;
+pub mod install;
 mod link;
 
 #[cfg(test)]
@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ergane_platform::ipc::Endpoint;
 use serde_json::Value;
 use tauri::ipc::{Channel, Invoke};
 use tauri::webview::PageLoadEvent;
@@ -106,8 +107,8 @@ struct RemoteHost {
 }
 
 impl LinkHost for RemoteHost {
-    fn sock_path(&self) -> PathBuf {
-        self.sock.clone()
+    fn endpoint(&self) -> std::io::Result<Endpoint> {
+        Ok(Endpoint::named(&self.sock))
     }
 
     fn version(&self) -> BoxFuture<Result<String, String>> {
@@ -146,14 +147,14 @@ struct RealHost {
 impl RealHost {
     /// 실행 파일에 줄 환경: 로그인 셸의 PATH 등에 core 자리의 HOME(`Location.home`)을 얹는다.
     fn env(&self) -> impl Future<Output = ShellEnv> + Send + 'static {
-        let home = self.loc.home.clone();
-        async move { install::child_env(&*shell_env().await, &home) }
+        let (home, dev) = (self.loc.home.clone(), self.loc.dev);
+        async move { install::child_env(&*shell_env().await, &home, dev) }
     }
 }
 
 impl LinkHost for RealHost {
-    fn sock_path(&self) -> PathBuf {
-        self.loc.sock.clone()
+    fn endpoint(&self) -> std::io::Result<Endpoint> {
+        Endpoint::find(&self.loc.sock, &self.loc.root.join("core.json"))
     }
 
     fn version(&self) -> BoxFuture<Result<String, String>> {
@@ -202,12 +203,10 @@ pub async fn root_made(root: &Path) {
 fn locate<R: Runtime>(app: &AppHandle<R>) -> AppResult<Location> {
     let no_home = || AppError::new(crate::error::IO, "HOME 폴더를 알 수 없다");
     if cfg!(debug_assertions) {
-        let home = install::dev_home_from(
-            std::env::var_os("ERGANE_DEV_HOME"),
-            std::env::var_os("HOME"),
-        )
-        .ok_or_else(no_home)?;
-        let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bin/ergane");
+        let home = install::dev_home().ok_or_else(no_home)?;
+        let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("bin")
+            .join(install::EXE);
         return Ok(install::location(home, true, bundled));
     }
     let home = app.path().home_dir().map_err(|_| no_home())?;
@@ -215,7 +214,8 @@ fn locate<R: Runtime>(app: &AppHandle<R>) -> AppResult<Location> {
         .path()
         .resource_dir()
         .map_err(|e| AppError::external(crate::error::IO, e.to_string()))?
-        .join("bin/ergane");
+        .join("bin")
+        .join(install::EXE);
     Ok(install::location(home, false, bundled))
 }
 

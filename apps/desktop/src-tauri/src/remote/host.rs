@@ -335,8 +335,8 @@ impl Hosts {
         *live = None;
         drop(live);
         if let Some(pid) = host.ssh_pid.lock().expect("pid").take() {
-            // SAFETY: 우리가 띄운 `ssh`에 끝내라는 신호를 보낸다.
-            unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+            // 우리가 띄운 `ssh`다.
+            crate::platform::process::terminate(pid);
         }
     }
 

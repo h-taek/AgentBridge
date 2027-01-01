@@ -4,6 +4,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use ergane_platform::process::{Launch, Prepare};
 use tokio::process::Command;
 
 use crate::error::{AppError, AppResult, IO, TIMEOUT};
@@ -55,6 +56,7 @@ pub async fn run(program: &Path, args: &[&str], limit: Duration) -> AppResult<Ou
     let env = env().await;
     let mut command = Command::new(program);
     command
+        .prepare(Launch::Child)
         .env_clear()
         .envs(env.iter())
         .args(args)

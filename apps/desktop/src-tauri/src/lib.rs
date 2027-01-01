@@ -21,6 +21,7 @@ pub mod kernel;
 pub mod keys;
 pub mod media;
 pub mod mobile;
+mod platform;
 pub mod probe;
 pub mod procs;
 pub mod quit;
@@ -28,7 +29,6 @@ pub mod recover;
 pub mod remote;
 pub mod service;
 pub mod updater;
-mod wheel;
 pub mod windows;
 
 use tauri::{AppHandle, Manager, RunEvent, Runtime, Url, WebviewWindowBuilder, ipc::Invoke};
@@ -240,9 +240,8 @@ fn create_main_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 
 pub fn run() {
     diag::start();
-    #[cfg(target_os = "macos")]
-    display::use_overlay_scrollbars();
-    tauri::Builder::default()
+    platform::display::use_overlay_scrollbars();
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .register_asynchronous_uri_scheme_protocol(media::SCHEME, media::handle)
@@ -252,30 +251,26 @@ pub fn run() {
             windows::on_window_event(window, event);
         })
         .on_page_load(|webview, payload| {
-            wheel::on_page_load(webview, payload);
+            platform::wheel::on_page_load(webview, payload);
             quit::on_page_load(webview, payload);
             browser::on_page_load(webview, payload);
             mobile::on_page_load(webview, payload);
             windows::on_page_load(webview, payload);
         })
-        .on_web_content_process_terminate(recover::on_web_content_process_terminate)
         .on_menu_event(quit::on_menu_event)
         .setup(|app| {
             // 받아 둔 업데이트는 core에 붙기 · 창 띄우기 · 창 상태 쓰기보다 먼저 바꿔 넣는다.
             updater::apply_on_launch(app.handle());
             setup_app(app.handle(), create_main_window)?;
-            // 편집 메뉴(⌘C·⌘V·⌘X·⌘A·⌘Z)가 있어야 WKWebView가 그 단축키를 처리한다. 기본 메뉴에서 Quit만 확인 흐름으로 바꾼다.
-            app.set_menu(quit::app_menu(app.handle())?)?;
-            #[cfg(target_os = "macos")]
-            {
-                glass::apply(app.handle(), true);
-                keys::watch(app.handle());
-                display::watch(app.handle());
-                wheel::watch(app.handle());
-                browser::learn_user_agent(app.handle());
-            }
+            platform::window::set_menu(app.handle())?;
+            glass::apply(app.handle(), true);
+            keys::watch(app.handle());
+            display::watch(app.handle());
+            platform::wheel::watch(app.handle());
+            browser::learn_user_agent(app.handle());
             Ok(())
-        })
+        });
+    platform::window::on_web_process_gone(builder, recover::on_web_content_process_terminate)
         .build(tauri::generate_context!())
         .expect("Ergane 앱을 만들지 못했다")
         .run(|app, event| match event {

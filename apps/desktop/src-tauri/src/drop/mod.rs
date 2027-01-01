@@ -16,6 +16,7 @@ use tauri::{
 };
 
 use crate::error::AppResult;
+use crate::platform::window::shift_down;
 
 const MAIN: &str = "main";
 /// 화면에 알리는 끌어 놓기 이벤트.
@@ -31,19 +32,6 @@ impl Drops {
     pub fn listening(&self) -> bool {
         self.listening.load(Ordering::Relaxed)
     }
-}
-
-/// 지금 Shift가 눌려 있는가(NSEventModifierFlagShift = 1 << 17).
-#[cfg(target_os = "macos")]
-fn shift_down() -> bool {
-    use objc2::{class, msg_send};
-    let flags: usize = unsafe { msg_send![class!(NSEvent), modifierFlags] };
-    flags & (1 << 17) != 0
-}
-
-#[cfg(not(target_os = "macos"))]
-fn shift_down() -> bool {
-    false
 }
 
 fn position(p: &PhysicalPosition<f64>) -> Value {

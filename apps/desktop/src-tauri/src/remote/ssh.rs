@@ -1,11 +1,11 @@
 //! 시스템 `ssh` 다루기(spec/03 14.1절): 호스트마다 마스터 연결 하나, 그 위에 얹는 원격 명령과 포워딩.
 
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ergane_platform::process::{Launch, Prepare};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 
@@ -32,8 +32,9 @@ pub struct SocketDir(PathBuf);
 
 impl SocketDir {
     pub fn new() -> std::io::Result<SocketDir> {
-        let dir = PathBuf::from("/tmp").join(format!("ab-{}", ergane_platform::random::hex(6)?));
-        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        let dir = crate::platform::process::short_temp_dir()
+            .join(format!("ab-{}", ergane_platform::random::hex(6)?));
+        ergane_platform::fs::private_dir(&dir)?;
         Ok(SocketDir(dir))
     }
 
@@ -103,6 +104,7 @@ impl Master {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
+            .prepare(Launch::Child)
             .kill_on_drop(true);
         let mut child = c.spawn()?;
         let err = child.stderr.take();
@@ -152,6 +154,7 @@ impl Master {
             .env_clear()
             .envs(self.env.iter())
             .env("LC_ALL", "C")
+            .prepare(Launch::Child)
             .kill_on_drop(true);
         c
     }

@@ -4,9 +4,9 @@
 
 use std::hash::{DefaultHasher, Hasher};
 use std::io::{Read, Write};
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+
+use ergane_platform::fs::private;
 
 use crate::compare::Content;
 use crate::error::AppResult;
@@ -120,12 +120,13 @@ impl Saving {
     pub fn begin() -> AppResult<Self> {
         let path =
             std::env::temp_dir().join(format!("ergane-save-{}", ergane_platform::random::hex(8)?));
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)?;
+        let file = private(
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true),
+        )
+        .open(&path)?;
         Ok(Self {
             path,
             file,
@@ -168,22 +169,12 @@ impl Saving {
     /// 받은 내용을 `to`에 새 파일로 복제한다(APFS는 내용을 다시 쓰지 않는다). 다른 볼륨이거나 복제를 못 하는 볼륨이면 `None`이고
     /// `to`를 만들지 않는다.
     pub fn clone_to(&self, to: &Path) -> Option<std::fs::File> {
-        #[cfg(target_os = "macos")]
-        {
-            self.file.sync_all().ok()?;
-            let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).ok();
-            let (from, dest) = (c(&self.path)?, c(to)?);
-            // SAFETY: 두 인자 모두 NUL로 끝나는 C 문자열이고 호출 동안 살아 있다. 받을 이름이 있으면 실패한다.
-            if unsafe { libc::clonefile(from.as_ptr(), dest.as_ptr(), 0) } != 0 {
-                return None;
-            }
-            let file = std::fs::OpenOptions::new().write(true).open(to);
-            if file.is_err() {
-                let _ = std::fs::remove_file(to);
-            }
-            file.ok()
+        self.file.sync_all().ok()?;
+        crate::platform::fs::clone_file(&self.path, to).ok()?;
+        let file = std::fs::OpenOptions::new().write(true).open(to);
+        if file.is_err() {
+            let _ = std::fs::remove_file(to);
         }
-        #[cfg(not(target_os = "macos"))]
-        None
+        file.ok()
     }
 }

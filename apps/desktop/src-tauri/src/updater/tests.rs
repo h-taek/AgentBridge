@@ -12,7 +12,8 @@ use tauri::test::{mock_builder, mock_context, noop_assets};
 use tauri_plugin_updater::{Updater, UpdaterExt};
 use tokio::sync::watch;
 
-use super::staged::{Staged, running_from};
+use super::staged::Staged;
+use crate::platform::update::running_from;
 
 const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZBQzNBMUM3QzRDNDFEQzYKUldUR0hjVEV4NkhEYXEvRXZWR3dxUS9rU2p2SG5KU3NCbzFYZkxKWjNsNlNCNkgwWGNkSHdVc0MK";
 const GOOD: &str = "H4sIAAAAAAAA/+3OMQrCQBQE0BzFE7gJIXoAsRQLT7DIYreGJOL1XazEIoUEtXivmc808/fDJea0jn0fdtc8pTyN4RDPx1MoVbWMuth23TOL9yzal7v0Tdts2mpVL7Q/6zZOcSjz39j6Qzndf/0CAAAAAAAAAAAAH3gA6RjfewAoAAA=";

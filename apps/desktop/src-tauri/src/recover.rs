@@ -122,9 +122,7 @@ fn korean<R: Runtime>(app: &AppHandle<R>) -> bool {
     {
         return language == "ko";
     }
-    objc2_foundation::NSLocale::preferredLanguages()
-        .firstObject()
-        .is_some_and(|l| l.to_string().starts_with("ko"))
+    crate::platform::window::prefers_korean()
 }
 
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {

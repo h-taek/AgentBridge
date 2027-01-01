@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::io::SeekFrom;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -27,6 +26,23 @@ struct Attached {
     kernels: Kernels,
     /// 같은 앱이 새 연결로 붙으면 이 연결을 끝낸다.
     replaced: Arc<Notify>,
+}
+
+/// 정해진 자리에 통로를 열고 `info`에 그 내용과 붙을 곳을 적는다. 앞 앱이 남긴 소켓은 치우고, 살아 있는 앱이 열어 두었으면
+/// `AddrInUse`다.
+pub async fn listen(sock: &Path, info: &Path, mut body: Value) -> std::io::Result<Listener> {
+    if let Ok(there) = Endpoint::find(sock, info)
+        && ipc::connect(&there).await.is_ok()
+    {
+        return Err(std::io::ErrorKind::AddrInUse.into());
+    }
+    let _ = std::fs::remove_file(sock);
+    let listener = Listener::bind(sock)?;
+    if let Some(endpoint) = listener.endpoint().published() {
+        body["endpoint"] = json!(endpoint);
+    }
+    std::fs::write(info, body.to_string())?;
+    Ok(listener)
 }
 
 pub struct Hub {
@@ -57,19 +73,16 @@ impl Hub {
     /// 저장 루트에 `desktop.sock`과 `desktop.json`을 두고 받기 시작한다. 이미 다른 앱이 열어 두었으면 건드리지 않는다.
     pub async fn open(self: &Arc<Self>, root: &Path, home: &Path) -> AppResult<()> {
         let (sock, info) = (root.join("desktop.sock"), root.join("desktop.json"));
-        let open = async || ipc::connect(&Endpoint::find(&sock, &info)?).await;
-        if open().await.is_ok() {
-            return Err(AppError::new(CONFLICT, "다른 앱이 이미 열어 두었다"));
-        }
-        let _ = std::fs::remove_file(&sock);
-        let mut listener = Listener::bind(&sock)?;
-        let mut body = json!({
+        let body = json!({
             "pid": std::process::id(), "version": self.me.version, "home": home, "clientId": self.me.client_id,
         });
-        if let Some(endpoint) = listener.endpoint().published() {
-            body["endpoint"] = json!(endpoint);
-        }
-        std::fs::write(&info, body.to_string())?;
+        let mut listener = listen(&sock, &info, body).await.map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AddrInUse {
+                AppError::new(CONFLICT, "다른 앱이 이미 열어 두었다")
+            } else {
+                e.into()
+            }
+        })?;
         *self.files.lock().expect("files") = vec![sock, info];
         let hub = self.clone();
         tokio::spawn(async move {
@@ -380,8 +393,11 @@ async fn write_file(s: &mut BufReader<ipc::Stream>, p: Write) -> AppResult<()> {
         .await
         .map_err(|e| io(&e))?;
     if let Some(mode) = p.mode {
-        f.set_permissions(std::fs::Permissions::from_mode(mode & 0o777))
-            .await?;
+        f = {
+            let f = f.into_std().await;
+            crate::platform::fs::set_mode(&f, mode)?;
+            tokio::fs::File::from_std(f)
+        };
     }
     f.sync_all().await?;
     drop(f);
@@ -453,6 +469,8 @@ async fn stream_mobile(
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
     use crate::remote::wire::{Caller, open_bytes};
 
@@ -510,7 +528,8 @@ mod tests {
 
         let e = open_bytes(&sock, &me, "file.write", put(false))
             .await
-            .unwrap_err();
+            .err()
+            .unwrap();
         assert_eq!(e.kind, CONFLICT);
 
         let (_, mut s) = open_bytes(&sock, &me, "file.write", put(true))

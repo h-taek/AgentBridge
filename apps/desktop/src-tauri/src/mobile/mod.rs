@@ -11,15 +11,11 @@
 //! 같은 탭의 새 시작, 앱 종료가 멈춘다.
 
 mod adb;
-#[cfg(target_os = "macos")]
-mod ios_capture;
-#[cfg(target_os = "macos")]
-mod ios_power;
 mod process;
 mod registry;
 mod scrcpy;
 mod simctl;
-mod stream;
+pub(crate) mod stream;
 mod types;
 
 use std::sync::Arc;
@@ -30,6 +26,7 @@ use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::watch;
 
 use crate::error::{AppError, AppResult, IO, NOT_FOUND, TOOL_MISSING, UNAVAILABLE};
+use crate::platform::mobile as platform;
 use crate::service::{Args, Client, Event, Sink as EventSink, out, unknown};
 use registry::{Streams, Tasks};
 use stream::Sink;
@@ -332,8 +329,10 @@ impl Sink for StreamSink {
 // ---------------------------------------------------------------------------------------------------------------------
 // 기기 목록과 단추
 
-#[cfg(target_os = "macos")]
 async fn ios_status() -> PlatformStatus {
+    if !platform::HAS_IOS {
+        return PlatformStatus::unavailable(types::REASON_NOT_MACOS);
+    }
     match simctl::list().await {
         Ok(devices) => PlatformStatus::ok(devices),
         Err(e) if e.kind == TOOL_MISSING => PlatformStatus::unavailable(REASON_XCODE_MISSING),
@@ -342,11 +341,6 @@ async fn ios_status() -> PlatformStatus {
             PlatformStatus::unavailable(REASON_ERROR)
         }
     }
-}
-
-#[cfg(not(target_os = "macos"))]
-async fn ios_status() -> PlatformStatus {
-    PlatformStatus::unavailable(types::REASON_NOT_MACOS)
 }
 
 async fn android_status(mobile: &Mobile) -> PlatformStatus {
@@ -434,7 +428,7 @@ async fn mobile_home(device: DeviceRef) -> AppResult<()> {
 
 async fn mobile_power(device: DeviceRef) -> AppResult<()> {
     match device.platform {
-        Platform::Ios => power_ios(device.id).await,
+        Platform::Ios => ios_only(platform::press_ios_power(device.id)).await,
         Platform::Android => {
             let sdk = require_sdk().await?;
             adb::keyevent(&sdk, &running_serial(&sdk, &device).await?, adb::KEY_POWER).await
@@ -442,25 +436,9 @@ async fn mobile_power(device: DeviceRef) -> AppResult<()> {
     }
 }
 
-#[cfg(target_os = "macos")]
-async fn power_ios(udid: String) -> AppResult<()> {
-    tokio::task::spawn_blocking(move || ios_power::press_power(&udid))
-        .await
-        .map_err(|e| AppError::external(IO, e.to_string()))?
-        .map_err(|e| AppError::external(IO, e))
-}
-
-#[cfg(not(target_os = "macos"))]
-async fn power_ios(_udid: String) -> AppResult<()> {
-    Err(
-        AppError::new(UNAVAILABLE, "iOS 시뮬레이터는 macOS에서만 쓴다")
-            .with_text("mobile.mac-only", []),
-    )
-}
-
 /// iOS 명령은 macOS에서만 한다.
 async fn ios_only(work: impl std::future::Future<Output = AppResult<()>>) -> AppResult<()> {
-    if cfg!(target_os = "macos") {
+    if platform::HAS_IOS {
         work.await
     } else {
         Err(
@@ -583,7 +561,7 @@ async fn connect(
     stop: &mut watch::Receiver<bool>,
 ) -> AppResult<()> {
     match device.platform {
-        Platform::Ios => stream::run_ios(&device.id, sink, stop).await,
+        Platform::Ios => platform::run_ios(&device.id, sink, stop).await,
         Platform::Android => {
             let sdk = require_sdk().await?;
             let Some(serial) =

@@ -298,7 +298,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
         return Ok(());
     };
     let root = link.root().to_path_buf();
-    let home = std::env::var_os("HOME").map_or_else(|| root.clone(), PathBuf::from);
+    let home = ergane_platform::env::home().unwrap_or_else(|| root.clone());
     open_door(app, &me, &root, &home, client.mobile.shared());
     connect_saved(app, me, data_root, &home)
 }

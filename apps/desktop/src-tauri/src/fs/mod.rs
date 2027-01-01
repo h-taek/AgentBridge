@@ -27,10 +27,11 @@ use crate::compare::Compared;
 use crate::error::{AppError, AppResult, IO, NOT_FOUND};
 use crate::service::{Args, Client, Event, Sink, out, unknown};
 
+pub use crate::platform::fs::has_memory;
 use access::Root;
 pub use access::{Access, EXCLUDED, Op};
 pub use find::Found;
-pub use ops::{Entry, MAX_READ_BYTES, ReadResult, has_memory};
+pub use ops::{Entry, MAX_READ_BYTES, ReadResult};
 use pieces::{Reading, Saving};
 
 const MAIN: &str = "main";

@@ -1,6 +1,5 @@
 //! 이 기기의 파일을 원격 기기로 올려 복사하기(spec/02 6.12절). 거절의 모양은 이 기기 안의 복사(`fs_copy`)와 같다.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -58,7 +57,7 @@ async fn send(dest: &Dest<'_>, from: &Path, mut params: Value) -> AppResult<Valu
     let f = tokio::fs::File::open(from).await?;
     let meta = f.metadata().await?;
     params["size"] = json!(meta.len());
-    params["mode"] = json!(meta.permissions().mode() & 0o777);
+    params["mode"] = json!(crate::platform::fs::mode(&meta));
     wire::upload(dest.sock, dest.me, params, f).await
 }
 

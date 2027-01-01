@@ -3,11 +3,11 @@
 
 use std::collections::HashMap;
 use std::ops::{Deref, Range};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use ergane_platform::fs::private;
 use imara_diff::{Algorithm, Diff as Engine, InternedInput};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -39,11 +39,7 @@ impl Content {
     pub fn temp() -> std::io::Result<(PathBuf, std::fs::File)> {
         let path =
             std::env::temp_dir().join(format!("ergane-diff-{}", ergane_platform::random::hex(8)?));
-        let file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)?;
+        let file = private(std::fs::OpenOptions::new().write(true).create_new(true)).open(&path)?;
         Ok((path, file))
     }
 

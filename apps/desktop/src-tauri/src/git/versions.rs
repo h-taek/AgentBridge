@@ -48,19 +48,14 @@ impl Side {
 
     /// 같으면 내용도 같은 글.
     fn stamp(&self) -> String {
-        use std::os::unix::fs::MetadataExt;
         match self {
             Side::Missing => "-".into(),
             Side::Text(b) => String::from_utf8_lossy(b).into_owned(),
             Side::Blob { sha, .. } => sha.clone(),
-            Side::File { meta: m, .. } => format!(
-                "{:x}.{:x}.{:x}.{:x}.{:x}",
-                m.ino(),
-                m.len(),
-                m.mtime(),
-                m.mtime_nsec(),
-                m.ctime_nsec()
-            ),
+            Side::File { path, meta } => {
+                let now = ergane_platform::fs::stat(path).ok();
+                format!("{:x}.{:?}.{now:?}", meta.len(), meta.modified().ok())
+            }
         }
     }
 

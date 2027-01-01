@@ -9,10 +9,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use ergane_platform::ipc::{Endpoint, Stream, connect};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::error::{AppError, AppResult, IO, UNAVAILABLE};
@@ -96,7 +96,7 @@ pub struct Caller {
 
 impl Caller {
     pub async fn connect(sock: &Path, me: &Hello) -> AppResult<Arc<Caller>> {
-        let (rd, mut wr) = UnixStream::connect(sock).await?.into_split();
+        let (rd, mut wr) = connect(&Endpoint::named(sock)).await?.into_split();
         let (out, mut lines) = mpsc::unbounded_channel::<Vec<u8>>();
         let (closing, closed) = watch::channel(false);
         let table: Arc<Mutex<Table>> = Arc::default();
@@ -194,8 +194,8 @@ pub async fn open_bytes(
     me: &Hello,
     method: &str,
     params: Value,
-) -> AppResult<(Value, BufReader<UnixStream>)> {
-    let mut s = BufReader::new(UnixStream::connect(sock).await?);
+) -> AppResult<(Value, BufReader<Stream>)> {
+    let mut s = BufReader::new(connect(&Endpoint::named(sock)).await?);
     let request = json!({
         "version": me.version, "clientId": me.client_id, "method": method, "params": params,
     });

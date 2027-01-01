@@ -7,6 +7,7 @@
 use std::path::Path;
 use std::process::Stdio;
 
+use ergane_platform::process::{GIT_ARGS, Launch, Prepare};
 use serde::Serialize;
 use serde_json::json;
 #[cfg(test)]
@@ -130,6 +131,7 @@ async fn git(cwd: &Path, args: &[&str]) -> AppResult<GitOut> {
     #[cfg(not(test))]
     let mut cmd = crate::env::tool("git").await?;
     cmd.current_dir(cwd)
+        .args(GIT_ARGS)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C")
@@ -137,6 +139,7 @@ async fn git(cwd: &Path, args: &[&str]) -> AppResult<GitOut> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
+        .prepare(Launch::Child)
         .kill_on_drop(true);
     let child = cmd.spawn().map_err(AppError::from)?;
     match tokio::time::timeout(SHORT, child.wait_with_output()).await {

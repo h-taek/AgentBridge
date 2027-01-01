@@ -1,17 +1,19 @@
 //! 파일 동작. 허용 판정(access.rs)을 마친 경로만 받는다.
 
-use std::ffi::{CString, OsStr};
+use std::ffi::OsStr;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{Read, Write};
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::json;
 
 use crate::error::{AppError, AppResult, CONFLICT, INVALID, IO};
+use crate::platform::fs::{
+    can_write, copy_metadata, has_memory, open_here, rename_exclusive, same_entry,
+};
 
 use super::access::is_excluded_name;
 use super::pieces::{Digest, Reading, Saving};
@@ -55,13 +57,22 @@ pub fn version_of(bytes: &[u8]) -> String {
     digest.version()
 }
 
+/// 고친 시각(1970년부터).
+fn modified(meta: &std::fs::Metadata) -> Duration {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .unwrap_or_default()
+}
+
 /// 내용을 다 읽지 않은 파일은 크기·고친 시각으로 버전을 짓는다.
 fn large_version(meta: &std::fs::Metadata) -> String {
+    let at = modified(meta);
     format!(
         "L{:x}-{:x}.{:x}",
         meta.len(),
-        meta.mtime(),
-        meta.mtime_nsec()
+        at.as_secs(),
+        at.subsec_nanos()
     )
 }
 
@@ -104,10 +115,7 @@ const HEAD_BYTES: u64 = 8000;
 /// `path`는 판정이 푼 실제 자리라 마지막 이름의 링크는 따라가지 않는다(설정 파일 자리의 링크). FIFO를 열어도 기다리지 않게 막지 않고
 /// 연다(종류는 연 핸들에서 본다).
 fn open_file(path: &Path) -> AppResult<(std::fs::File, std::fs::Metadata)> {
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-        .open(path)?;
+    let file = open_here(std::fs::OpenOptions::new().read(true), path)?;
     let meta = file.metadata()?;
     if !meta.is_file() {
         return Err(not_a_file(path));
@@ -179,31 +187,6 @@ pub fn fits(size: u64) -> bool {
     has_memory(size.saturating_mul(COST))
 }
 
-/// 이 기기에 `bytes`만큼 쓸 메모리가 남았는가.
-pub fn has_memory(bytes: u64) -> bool {
-    let number = |name: &std::ffi::CStr| -> Option<u64> {
-        let mut value = 0u64;
-        let mut len = std::mem::size_of::<u64>();
-        // SAFETY: 받을 자리와 그 크기를 함께 주고, 새 값은 주지 않는다. 작은 정수(32비트)는 아래 바이트에 담긴다(리틀 엔디언).
-        let rc = unsafe {
-            libc::sysctlbyname(
-                name.as_ptr(),
-                (&raw mut value).cast(),
-                &mut len,
-                std::ptr::null_mut(),
-                0,
-            )
-        };
-        (rc == 0).then_some(value)
-    };
-    // 알 수 없으면 막지 않는다.
-    let (Some(total), Some(free)) = (number(c"hw.memsize"), number(c"kern.memorystatus_level"))
-    else {
-        return true;
-    };
-    bytes <= total / 100 * free
-}
-
 fn conflict(path: &Path, disk: Option<String>) -> AppError {
     AppError::new(
         CONFLICT,
@@ -234,7 +217,6 @@ fn create_temp(dir: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
         match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .mode(0o666)
             .open(&temp)
         {
             Ok(file) => return Ok((temp, file)),
@@ -246,59 +228,20 @@ fn create_temp(dir: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
 }
 
 /// 내용을 읽지 못하는 항목(폴더 등)의 버전.
-fn stat_version(meta: &std::fs::Metadata) -> String {
+fn stat_version(path: &Path, meta: &std::fs::Metadata) -> String {
+    let at = modified(meta);
     format!(
         "S{:x}-{:x}.{:x}-{:x}",
         meta.len(),
-        meta.mtime(),
-        meta.mtime_nsec(),
-        meta.ino()
+        at.as_secs(),
+        at.subsec_nanos(),
+        ergane_platform::fs::stat(path).map_or(0, |s| s.id.file)
     )
-}
-
-/// 원본의 소유자·그룹·권한·ACL·확장 속성을 새 파일에 옮긴다. 소유자를 옮길 수 없거나(남의 파일) ACL·확장 속성을 옮기지
-/// 못하면 `false` — 바꿔 넣으면 그것들을 잃으므로 제자리 쓰기로 저장한다. 권한을 옮기지 못하면 저장 오류다.
-fn copy_metadata(src: &Path, meta: &std::fs::Metadata, dst: &std::fs::File) -> AppResult<bool> {
-    use std::os::fd::AsRawFd;
-    let fd = dst.as_raw_fd();
-    // SAFETY: fd는 호출 동안 열려 있는 파일이다.
-    if unsafe { libc::fchown(fd, meta.uid(), meta.gid()) } != 0 {
-        return Ok(false);
-    }
-    dst.set_permissions(std::fs::Permissions::from_mode(
-        meta.permissions().mode() & 0o7777,
-    ))?;
-    #[cfg(target_os = "macos")]
-    {
-        let Ok(from) = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-            .open(src)
-        else {
-            return Ok(false);
-        };
-        // SAFETY: 두 fd 모두 호출 동안 열려 있고, 상태 인자는 쓰지 않는다(null).
-        let rc = unsafe {
-            libc::fcopyfile(
-                from.as_raw_fd(),
-                fd,
-                std::ptr::null_mut(),
-                libc::COPYFILE_ACL | libc::COPYFILE_XATTR,
-            )
-        };
-        if rc != 0 {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }
 
 /// 원래 파일(같은 inode)에 덮어쓴다. 소유자·ACL·확장 속성·하드 링크가 그대로 남지만 쓰다 멈추면 반쯤 쓴 내용이 남는다.
 fn write_in_place(path: &Path, content: &Content) -> AppResult<()> {
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
+    let mut file = open_here(std::fs::OpenOptions::new().write(true), path)?;
     if !file.metadata()?.is_file() {
         return Err(not_a_file(path));
     }
@@ -306,34 +249,6 @@ fn write_in_place(path: &Path, content: &Content) -> AppResult<()> {
     content.write_to(&mut file)?;
     file.sync_all()?;
     Ok(())
-}
-
-/// 덮어쓰지 않고 바꿔 넣는다. 받을 이름이 있으면 `AlreadyExists`.
-fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
-    let c = |p: &Path| {
-        CString::new(p.as_os_str().as_bytes())
-            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))
-    };
-    let (from, to) = (c(from)?, c(to)?);
-    #[cfg(target_os = "macos")]
-    // SAFETY: 두 인자 모두 NUL로 끝나는 C 문자열이고 호출 동안 살아 있다.
-    let rc = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
-    #[cfg(target_os = "linux")]
-    // SAFETY: 위와 같다.
-    let rc = unsafe {
-        libc::renameat2(
-            libc::AT_FDCWD,
-            from.as_ptr(),
-            libc::AT_FDCWD,
-            to.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        )
-    };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
 }
 
 /// 저장할 내용.
@@ -375,7 +290,7 @@ pub fn write(path: &Path, content: &Content, expected: Option<&str>) -> AppResul
             let disk = disk_version(path, None).ok().flatten();
             return Err(conflict(
                 path,
-                Some(disk.unwrap_or_else(|| stat_version(meta))),
+                Some(disk.unwrap_or_else(|| stat_version(path, meta))),
             ));
         }
         (None, None) => {}
@@ -393,9 +308,7 @@ pub fn write(path: &Path, content: &Content, expected: Option<&str>) -> AppResul
         if !meta.is_file() {
             return Err(not_a_file(path));
         }
-        let c = CString::new(path.as_os_str().as_bytes()).map_err(|_| not_a_file(path))?;
-        // SAFETY: NUL로 끝나는 C 문자열이다.
-        if unsafe { libc::access(c.as_ptr(), libc::W_OK) } != 0 {
+        if !can_write(path, meta) {
             return Err(AppError::new(
                 IO,
                 format!("쓰기 권한이 없는 파일이다: {}", path.display()),
@@ -438,7 +351,7 @@ pub fn write(path: &Path, content: &Content, expected: Option<&str>) -> AppResul
                 let meta = std::fs::symlink_metadata(path)?;
                 Err(conflict(
                     path,
-                    Some(disk.unwrap_or_else(|| stat_version(&meta))),
+                    Some(disk.unwrap_or_else(|| stat_version(path, &meta))),
                 ))
             }
             r => Ok(r?),
@@ -501,11 +414,7 @@ fn case_change(from: &Path, to: &Path) -> bool {
     let (Some(a), Some(b)) = (from.file_name(), to.file_name()) else {
         return false;
     };
-    let same_entry = from.parent() == to.parent()
-        && matches!(
-            (std::fs::symlink_metadata(from), std::fs::symlink_metadata(to)),
-            (Ok(x), Ok(y)) if x.dev() == y.dev() && x.ino() == y.ino()
-        );
+    let same_entry = from.parent() == to.parent() && same_entry(from, to);
     if !is_case_change(a, b, same_entry, false) {
         return false;
     }
@@ -644,7 +553,7 @@ fn move_entry(from: &Path, to: &Path) -> AppResult<()> {
         trash(to)?;
     }
     match rename_exclusive(from, to) {
-        Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
             copy_entry(from, to)?;
             trash(from)
         }
@@ -675,14 +584,8 @@ pub fn trash(path: &Path) -> AppResult<()> {
     ergane_platform::fs::trash(path).map_err(|e| AppError::external(IO, e.to_string()))
 }
 
+/// 운영체제의 파일 탐색기에서 항목을 골라 보인다.
 pub fn reveal(path: &Path) -> AppResult<()> {
     std::fs::symlink_metadata(path)?;
-    let status = std::process::Command::new("/usr/bin/open")
-        .arg("-R")
-        .arg(path)
-        .status()?;
-    if !status.success() {
-        return Err(AppError::new(IO, format!("open -R이 실패했다: {status}")));
-    }
-    Ok(())
+    crate::platform::open::reveal(path).map_err(|e| AppError::external(IO, e.to_string()))
 }

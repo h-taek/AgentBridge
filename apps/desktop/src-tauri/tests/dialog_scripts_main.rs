@@ -1,6 +1,6 @@
 //! WebKit 객체는 메인 스레드에서 만들어야 한다. test harness 대신 이 main에서 실행한다.
 #[cfg(target_os = "macos")]
-#[path = "../src/browser/dialog_scripts.rs"]
+#[path = "../src/platform/mac/browser/dialog_scripts.rs"]
 mod dialog_scripts;
 
 #[cfg(target_os = "macos")]

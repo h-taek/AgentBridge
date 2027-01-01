@@ -8,9 +8,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use ergane_platform::ipc::{Endpoint, Listener, Stream};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{UnixListener, UnixStream};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
@@ -106,7 +106,11 @@ struct FakeCore {
 
 impl FakeCore {
     fn start(sock: &Path, version: &str) -> FakeCore {
-        let listener = UnixListener::bind(sock).unwrap();
+        let mut listener = Listener::bind(sock).unwrap();
+        if let Some(endpoint) = listener.endpoint().published() {
+            let info = json!({ "endpoint": endpoint }).to_string();
+            std::fs::write(sock.with_file_name("core.json"), info).unwrap();
+        }
         let core = FakeCore {
             st: Arc::default(),
             sock: sock.to_path_buf(),
@@ -115,7 +119,7 @@ impl FakeCore {
         };
         let c = core.clone();
         let accept = tokio::spawn(async move {
-            while let Ok((s, _)) = listener.accept().await {
+            while let Ok(s) = listener.accept().await {
                 c.accept(s);
             }
         });
@@ -169,7 +173,7 @@ impl FakeCore {
         let _ = std::fs::remove_file(&self.sock);
     }
 
-    fn accept(&self, s: UnixStream) {
+    fn accept(&self, s: Stream) {
         let (mut rd, mut wr) = s.into_split();
         let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let writer = tokio::spawn(async move {
@@ -404,8 +408,9 @@ struct TestHost {
 }
 
 impl LinkHost for TestHost {
-    fn sock_path(&self) -> PathBuf {
-        self.m.lock().sock.clone()
+    fn endpoint(&self) -> std::io::Result<Endpoint> {
+        let sock = self.m.lock().sock.clone();
+        Endpoint::find(&sock, &sock.with_file_name("core.json"))
     }
 
     fn version(&self) -> BoxFuture<Result<String, String>> {

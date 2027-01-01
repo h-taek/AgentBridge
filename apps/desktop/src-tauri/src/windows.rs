@@ -17,11 +17,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::webview::{NewWindowFeatures, NewWindowResponse, PageLoadEvent, PageLoadPayload};
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Runtime, State, TitleBarStyle, Url,
-    Webview, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent, ipc::Invoke,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Runtime, State, Url, Webview,
+    WebviewUrl, WebviewWindowBuilder, Window, WindowEvent, ipc::Invoke,
 };
 
 use crate::error::{AppError, AppResult, NOT_FOUND, UNAVAILABLE};
+use crate::platform::{view, view_id, window as native};
 use crate::{browser, core_link, drop, glass, keys};
 
 const MAIN: &str = "main";
@@ -35,9 +36,6 @@ const DEFAULT_SIZE: (f64, f64) = (1000.0, 700.0);
 const MIN_SIZE: (f64, f64) = (480.0, 320.0);
 /// 같은 자리에 뜬 창에서 비켜 여는 거리.
 const CASCADE: f64 = 28.0;
-/// 제목 줄(28px) 가운데에 신호등을 놓는 자리.
-const LIGHTS: (f64, f64) = (14.0, 11.0);
-
 /// 창의 자리(모든 화면을 아우르는 좌표, 논리 픽셀).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Rect {
@@ -229,9 +227,8 @@ fn open<R: Runtime>(
     features: NewWindowFeatures,
 ) -> tauri::Result<tauri::WebviewWindow<R>> {
     let at = place_now(app, ticket.bounds)?;
-    #[cfg(target_os = "macos")]
     native::own_controller(&features);
-    let window = WebviewWindowBuilder::new(
+    let builder = WebviewWindowBuilder::new(
         app,
         &ticket.label,
         WebviewUrl::External("about:blank".parse().unwrap()),
@@ -241,32 +238,25 @@ fn open<R: Runtime>(
     .position(at.x, at.y)
     .inner_size(at.width, at.height)
     .min_inner_size(MIN_SIZE.0, MIN_SIZE.1)
-    .title_bar_style(TitleBarStyle::Overlay)
-    .hidden_title(true)
-    .traffic_light_position(LogicalPosition::new(LIGHTS.0, LIGHTS.1))
     .transparent(true)
     // 앱을 앞으로 꺼내지 않는다. 사용자가 연 창은 화면이 `window_focus`로 앞에 둔다.
     .focused(false)
     .on_navigation(may_load)
-    .on_new_window(|_, _| NewWindowResponse::Deny)
-    .build()?;
+    .on_new_window(|_, _| NewWindowResponse::Deny);
+    let window = native::bare_title(builder).build()?;
     let webview: &Webview<R> = window.as_ref();
     drop::listen(webview);
     core_link::follow_focus(&webview.window());
-    #[cfg(target_os = "macos")]
-    {
-        let handle = app.clone();
-        let keys = app.state::<keys::Keys>().inner().clone();
-        webview.with_webview(move |platform| {
-            let view = platform.inner();
-            keys.add_host(view as usize);
-            browser::add_host(&handle, view);
-            native::stay_blank(view);
-            native::take_keyboard(view);
-        })?;
-        glass::apply_to(&webview.window());
-        native::keep_timers(app, true);
-    }
+    let handle = app.clone();
+    let keys = app.state::<keys::Keys>().inner().clone();
+    webview.with_webview(move |platform| {
+        keys.add_host(view_id(&view(&platform)));
+        browser::add_host(&handle, view(&platform));
+        native::stay_blank(view(&platform));
+        native::take_keyboard(view(&platform));
+    })?;
+    glass::apply_to(&webview.window());
+    native::keep_timers(app, true);
     Ok(window)
 }
 
@@ -300,16 +290,14 @@ fn window_close<R: Runtime>(app: AppHandle<R>, id: String) -> AppResult<()> {
 }
 
 fn destroy<R: Runtime>(app: &AppHandle<R>, window: &Window<R>) -> tauri::Result<()> {
-    #[cfg(target_os = "macos")]
     if let Some(webview) = app.get_webview(window.label()) {
         let keys = app.state::<keys::Keys>().inner().clone();
         let _ = webview.with_webview(move |platform| {
-            keys.remove_host(platform.inner() as usize);
-            browser::remove_host(platform.inner());
+            keys.remove_host(view_id(&view(&platform)));
+            browser::remove_host(view(&platform));
         });
     }
     window.destroy()?;
-    #[cfg(target_os = "macos")]
     if !app
         .windows()
         .keys()
@@ -335,11 +323,8 @@ pub fn close_all<R: Runtime>(app: &AppHandle<R>) {
 #[tauri::command]
 fn window_focus<R: Runtime>(app: AppHandle<R>, id: Option<String>) -> AppResult<()> {
     let window = window_of(&app, id.as_deref())?;
-    #[cfg(target_os = "macos")]
     app.run_on_main_thread(move || native::bring_forward(&window))
         .map_err(tauri_error)?;
-    #[cfg(not(target_os = "macos"))]
-    let _ = window;
     Ok(())
 }
 
@@ -450,150 +435,6 @@ pub fn on_page_load<R: Runtime>(webview: &Webview<R>, payload: &PageLoadPayload<
     };
     if let Err(e) = sent {
         tracing::warn!("새 창의 문서를 화면에 알리지 못했다: {e}");
-    }
-}
-
-#[cfg(target_os = "macos")]
-mod native {
-    use std::ffi::c_void;
-    use std::sync::OnceLock;
-
-    use block2::Block;
-    use objc2::ffi::{
-        OBJC_ASSOCIATION_ASSIGN, class_replaceMethod, objc_getAssociatedObject,
-        objc_setAssociatedObject,
-    };
-    use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
-    use objc2::{class, msg_send, sel};
-    use objc2_foundation::NSString;
-    use tauri::webview::NewWindowFeatures;
-    use tauri::{AppHandle, Manager, Runtime, Window};
-
-    /// 새 창 웹뷰가 메인 웹뷰의 스크립트와 명령 통로를 나눠 쓰지 않게 새 것을 쥐여 준다.
-    pub fn own_controller(features: &NewWindowFeatures) {
-        // WebKit이 넘긴 살아 있는 설정이다. 설정이 새 통로를 붙잡고(+1), 우리 몫은 놓는다.
-        unsafe {
-            let config: *const AnyObject =
-                (&*features.opener().target_configuration as *const _) as *const AnyObject;
-            let fresh: *mut AnyObject = msg_send![class!(WKUserContentController), new];
-            let _: () = msg_send![config, setUserContentController: fresh];
-            let _: () = msg_send![fresh, release];
-        }
-    }
-
-    /// 이 웹뷰의 최상위 문서가 빈 문서에서 다른 주소로 가지 못하게 한다. wry의 이동 훅은 안쪽 틀의 이동과 가리지 못해 위임 메서드 앞에서
-    /// 거른다. 위임 클래스는 웹뷰가 모두 나눠 쓰므로 표시해 둔 웹뷰에만 적용한다.
-    pub fn stay_blank(view: *mut c_void) {
-        type Decide = unsafe extern "C-unwind" fn(
-            &AnyObject,
-            Sel,
-            *mut AnyObject,
-            *mut AnyObject,
-            *mut c_void,
-        );
-        static MARK: u8 = 0;
-        static ORIGINAL: OnceLock<Decide> = OnceLock::new();
-
-        unsafe extern "C-unwind" fn decide(
-            this: &AnyObject,
-            sel: Sel,
-            view: *mut AnyObject,
-            action: *mut AnyObject,
-            handler: *mut c_void,
-        ) {
-            // WebKit이 넘긴 살아 있는 객체들이다. 위임의 원래 메서드는 같은 모양이다.
-            unsafe {
-                if !objc_getAssociatedObject(view, (&raw const MARK).cast()).is_null() {
-                    let frame: *mut AnyObject = msg_send![action, targetFrame];
-                    let top: bool = !frame.is_null() && msg_send![frame, isMainFrame];
-                    let request: *mut AnyObject = msg_send![action, request];
-                    let url: *mut AnyObject = msg_send![request, URL];
-                    let scheme: Option<Retained<NSString>> = msg_send![url, scheme];
-                    if top && scheme.is_none_or(|s| s.to_string() != "about") {
-                        (*handler.cast::<Block<dyn Fn(isize)>>()).call((0 /* Cancel */,));
-                        return;
-                    }
-                }
-                if let Some(original) = ORIGINAL.get() {
-                    original(this, sel, view, action, handler);
-                }
-            }
-        }
-
-        // with_webview가 넘긴 살아 있는 웹뷰다. 표시는 웹뷰와 함께 사라진다.
-        unsafe {
-            let view = view as *mut AnyObject;
-            objc_setAssociatedObject(
-                view,
-                (&raw const MARK).cast(),
-                (class!(NSObject) as *const _ as *mut AnyObject).cast(),
-                OBJC_ASSOCIATION_ASSIGN,
-            );
-            let delegate: *mut AnyObject = msg_send![view, navigationDelegate];
-            let class = (*delegate).class();
-            let sel = sel!(webView:decidePolicyForNavigationAction:decisionHandler:);
-            ORIGINAL.get_or_init(|| {
-                let original = class
-                    .instance_method(sel)
-                    .expect("wry의 위임이 가진 메서드다")
-                    .implementation();
-                class_replaceMethod(
-                    class as *const AnyClass as *mut AnyClass,
-                    sel,
-                    std::mem::transmute::<Decide, Imp>(decide),
-                    c"v@:@@@?".as_ptr(),
-                );
-                std::mem::transmute::<Imp, Decide>(original)
-            });
-        }
-    }
-
-    /// 창 안에서 앱 화면이 키 입력을 받게 한다. 창의 순서와 앞에 있는 앱은 바꾸지 않는다.
-    pub fn take_keyboard(view: *mut c_void) {
-        // with_webview가 넘긴 살아 있는 웹뷰다.
-        unsafe {
-            let view = view as *mut AnyObject;
-            let window: *mut AnyObject = msg_send![view, window];
-            if !window.is_null() {
-                let _: Bool = msg_send![window, makeFirstResponder: view];
-            }
-        }
-    }
-
-    /// 메인 스레드에서만 부른다.
-    pub fn bring_forward<R: Runtime>(window: &Window<R>) {
-        let Ok(ns_window) = window.ns_window() else {
-            return;
-        };
-        unsafe {
-            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-            let active: bool = msg_send![app, isActive];
-            if active {
-                let nil = std::ptr::null_mut::<AnyObject>();
-                let _: () = msg_send![ns_window as *mut AnyObject, makeKeyAndOrderFront: nil];
-            }
-        }
-    }
-
-    /// 새 창이 있는 동안에는 메인 창이 가려져도 메인 화면의 타이머를 늦추지 않는다. 새 창의 탭도 그 타이머로 돈다. WebKit의 비공개
-    /// 설정이라 없으면 그대로 둔다.
-    pub fn keep_timers<R: Runtime>(app: &AppHandle<R>, on: bool) {
-        let Some(main) = app.get_webview(super::MAIN) else {
-            return;
-        };
-        let _ = main.with_webview(move |platform| unsafe {
-            let config: *mut AnyObject =
-                msg_send![platform.inner() as *mut AnyObject, configuration];
-            let preferences: *mut AnyObject = msg_send![config, preferences];
-            let known: bool = msg_send![
-                preferences,
-                respondsToSelector: sel!(_setHiddenPageDOMTimerThrottlingEnabled:)
-            ];
-            if known {
-                let _: () = msg_send![preferences, _setHiddenPageDOMTimerThrottlingEnabled: !on];
-            }
-        });
     }
 }
 

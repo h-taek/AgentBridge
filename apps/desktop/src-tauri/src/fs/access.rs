@@ -122,7 +122,7 @@ fn follow(path: &Path, hops: u32) -> std::io::Result<PathBuf> {
                 return Ok(follow(parent, hops)?.join(name));
             }
             if hops >= MAX_HOPS {
-                return Err(std::io::Error::from_raw_os_error(libc::ELOOP));
+                return Err(crate::platform::fs::link_loop());
             }
             // 상대 대상은 링크가 있는 폴더 기준이고, 절대 대상이면 join이 그것으로 바꾼다.
             follow(&parent.join(std::fs::read_link(path)?), hops + 1)

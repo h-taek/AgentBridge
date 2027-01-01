@@ -148,7 +148,7 @@ fn apply<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     let updater = app.updater().ok()?;
     let busy = || {
         let deadline = Instant::now() + LEAVING;
-        while staged::running_from(macos, std::process::id()) {
+        while crate::platform::update::running_from(macos, std::process::id()) {
             if Instant::now() >= deadline {
                 return true;
             }

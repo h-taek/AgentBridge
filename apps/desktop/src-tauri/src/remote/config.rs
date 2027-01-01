@@ -1,9 +1,9 @@
 //! `~/.ssh/config`의 `Host` 이름 읽기와 끝에 더하기(spec/02 6.12절). 있던 내용은 고치지 않는다.
 
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
+use ergane_platform::fs::{private, private_dir};
 use serde_json::json;
 
 use crate::error::{AppError, AppResult, CONFLICT};
@@ -185,15 +185,11 @@ pub fn add(
         block.push_str(&format!("  IdentityFile \"{k}\"\n"));
     }
     if let Some(dir) = config.parent() {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
+        if !dir.is_dir() {
+            private_dir(dir)?;
+        }
     }
-    std::fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .mode(0o600)
+    private(std::fs::OpenOptions::new().append(true).create(true))
         .open(config)?
         .write_all(block.as_bytes())?;
     Ok(())

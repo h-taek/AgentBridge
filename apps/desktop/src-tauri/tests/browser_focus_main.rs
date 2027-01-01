@@ -14,7 +14,13 @@ mod browser {
     pub mod layer;
     pub mod native;
     pub mod policy;
-    pub mod stage;
+    pub mod world;
+}
+#[cfg(target_os = "macos")]
+#[path = "../src/platform/mac"]
+#[allow(dead_code, unused_imports)]
+mod platform {
+    pub mod browser;
 }
 
 #[cfg(target_os = "macos")]
@@ -88,7 +94,7 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::browser::input;
+    use super::platform::browser::input;
     use block2::RcBlock;
     use objc2::runtime::{AnyObject, Bool, ClassBuilder, Sel};
     use objc2::{class, msg_send, sel};

@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use ergane_platform::process::{Launch, Prepare};
+use ergane_platform::process::{GIT_ARGS, Launch, Prepare};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
@@ -83,6 +83,7 @@ pub async fn run_with(
 ) -> AppResult<Out> {
     let mut cmd = base().await?;
     cmd.current_dir(cwd)
+        .args(GIT_ARGS)
         .args(["-c", "color.ui=false", "-c", "core.quotepath=off"])
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")

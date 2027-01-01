@@ -465,6 +465,7 @@ async fn kernel_specs(cwd: String) -> AppResult<Vec<KernelSpec>> {
                     .envs(env.iter())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
+                    .prepare(Launch::Child)
                     .status(),
             )
             .await;
@@ -535,7 +536,7 @@ async fn kernel_interrupt(kernels: &Kernels, id: String) -> AppResult<()> {
     if let Some(live) = k.live.lock().await.as_ref()
         && live.pid > 0
     {
-        unsafe { libc::kill(live.pid as i32, libc::SIGINT) };
+        crate::platform::process::interrupt(live.pid);
     }
     Ok(())
 }
