@@ -39,6 +39,9 @@ pub fn bare_title<'a, R: Runtime, M: Manager<R>>(
         .transparent(true)
 }
 
+/// 최대화 단추는 시스템이 그린다.
+pub fn set_snap_button(_main: super::View, _button: Option<[f64; 4]>) {}
+
 /// 새 창 웹뷰가 메인 웹뷰의 스크립트와 명령 통로를 나눠 쓰지 않게 새 것을 쥐여 준다.
 pub fn own_controller(features: &NewWindowFeatures) {
     // WebKit이 넘긴 살아 있는 설정이다. 설정이 새 통로를 붙잡고(+1), 우리 몫은 놓는다.

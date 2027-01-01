@@ -265,7 +265,7 @@ impl FakeCore {
             }
             "hello" => {
                 st.hosts.push(tx.clone());
-                let r = json!({ "coreVersion": self.version, "protocol": 1, "hostId": format!("h{}", st.hosts.len()), "scratchpadPath": "/ab/scratchpad", "runningSessions": st.running });
+                let r = json!({ "coreVersion": self.version, "protocol": 1, "hostId": format!("h{}", st.hosts.len()), "scratchpadPath": "/ab/scratchpad", "runningSessions": st.running, "platform": { "os": "windows", "build": 26100 } });
                 send(tx, &[ok(id, r)]);
             }
             "core.replace" if params["expectedSessions"] != json!(st.running) => send(
@@ -743,6 +743,11 @@ async fn without_a_core_it_installs_then_spawns_and_respawns_a_serve_that_exits_
     assert_eq!(
         c.states().last().unwrap()["scratchpadPath"],
         "/ab/scratchpad"
+    );
+    // 터미널과 경로 규칙이 core의 운영체제를 따른다(spec/03 5.2절).
+    assert_eq!(
+        c.states().last().unwrap()["platform"],
+        json!({ "os": "windows", "build": 26100 })
     );
 }
 

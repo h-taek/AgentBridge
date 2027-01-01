@@ -299,6 +299,8 @@ struct State {
     core_version: Option<String>,
     /// hello가 준 '폴더 없음' 워크스페이스 폴더(spec/02 2.9절).
     scratchpad_path: Option<String>,
+    /// hello가 준 core의 운영체제. 화면에 그대로 넘긴다.
+    platform: Option<Value>,
     running_sessions: Option<u64>,
     question: Option<(String, oneshot::Sender<bool>)>,
     question_count: u64,
@@ -370,6 +372,11 @@ impl State {
             && let Some(p) = &self.scratchpad_path
         {
             msg["scratchpadPath"] = json!(p);
+        }
+        if matches!(self.phase, Phase::Ready)
+            && let Some(p) = &self.platform
+        {
+            msg["platform"] = p.clone();
         }
         if let (Phase::ConfirmReplace, Some((q, _))) = (self.phase, &self.question) {
             msg["questionId"] = json!(q);
@@ -512,6 +519,7 @@ impl Link {
                 waiting_bytes: 0,
                 core_version: None,
                 scratchpad_path: None,
+                platform: None,
                 running_sessions: None,
                 question: None,
                 question_count: 0,
@@ -1876,6 +1884,7 @@ impl Link {
             .get("scratchpadPath")
             .and_then(Value::as_str)
             .map(str::to_owned);
+        st.platform = hello.get("platform").cloned();
         tracing::info!("core {}에 붙었다", st.core_version.as_deref().unwrap_or(""));
         self.set_phase(&mut st, Phase::Ready);
         self.workspaces_answered(&mut st, serial, generation, workspaces);

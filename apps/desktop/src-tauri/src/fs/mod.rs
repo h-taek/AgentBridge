@@ -533,6 +533,7 @@ pub async fn run(
         "fs_list" => out(fs_list(fs, a.get("dir")?).await),
         "fs_read" => fs_read(fs, a.get("path")?, a.get("force")?, a.get("known")?).await,
         "fs_read_more" => fs_read_more(fs, a.get("id")?).await,
+        "fs_drives" => out(blocking(|| Ok(crate::platform::fs::drives())).await),
         "fs_fits" => out(Ok(ops::fits(a.get("size")?))),
         "fs_pieces_drop" => {
             fs.drop_pieces(a.get("id")?);

@@ -7,6 +7,7 @@ pub mod mobile;
 pub mod open;
 pub mod process;
 pub mod quit;
+mod snap;
 pub mod update;
 pub mod wheel;
 pub mod window;

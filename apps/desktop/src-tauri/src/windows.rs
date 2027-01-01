@@ -275,6 +275,23 @@ fn tauri_error(e: tauri::Error) -> AppError {
     AppError::external(UNAVAILABLE, e.to_string())
 }
 
+/// 화면이 그린 최대화 단추의 자리(앱 화면의 CSS px)를 알린다. 단추가 없어지면 null이다.
+#[tauri::command]
+fn window_snap_rect<R: Runtime>(
+    app: AppHandle<R>,
+    window: Option<String>,
+    rect: Option<Rect>,
+) -> AppResult<()> {
+    let label = host_label(window.as_deref())?;
+    let Some(webview) = app.get_webview(&label) else {
+        return Ok(());
+    };
+    let rect = rect.map(|r| [r.x, r.y, r.width, r.height]);
+    webview
+        .with_webview(move |platform| native::set_snap_button(view(&platform), rect))
+        .map_err(tauri_error)
+}
+
 /// 새 창을 닫는다. 화면이 탭을 모두 옮긴 뒤 부른다.
 #[tauri::command]
 fn window_close<R: Runtime>(app: AppHandle<R>, id: String) -> AppResult<()> {
@@ -362,7 +379,8 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         window_focus,
         window_drag,
         window_toggle_zoom,
-        window_set_title
+        window_set_title,
+        window_snap_rect
     ]
 }
 

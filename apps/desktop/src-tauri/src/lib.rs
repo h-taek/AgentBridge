@@ -196,7 +196,7 @@ fn exit_modules<R: Runtime>(app: &AppHandle<R>) {
 /// 이 훅은 메인 웹뷰의 모든 프레임이 받는다(wry는 최상위 프레임만 가리지 않는다). 워크스페이스 HTML 뷰어는 메인 DOM의 iframe이라 그
 /// 서버(`http://127.0.0.1:<포트>`)와 빈 문서(`about:`)를 막으면 뷰어가 아예 뜨지 않는다. 앱 문서의 CSP `frame-src http://127.0.0.1:*`가 이미
 /// 허용하는 같은 범위를 여기서도 통과시킨다. 편집기 탭의 PDF 보기도 iframe이 미디어 프로토콜(`abmedia://localhost`)로 파일을
-/// 여므로 같이 통과시킨다(CSP `frame-src`와 같은 범위).
+/// 여므로 같이 통과시킨다(CSP `frame-src`와 같은 범위). Windows는 그 주소가 `http://abmedia.localhost`다.
 pub fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
     let bundled = match url.scheme() {
         "tauri" => url.host_str() == Some("localhost"),
@@ -206,7 +206,7 @@ pub fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
     let frame_content = match url.scheme() {
         "about" => true,
         media::SCHEME => url.host_str() == Some("localhost"),
-        "http" => url.host_str() == Some("127.0.0.1"),
+        "http" => matches!(url.host_str(), Some("127.0.0.1" | "abmedia.localhost")),
         _ => false,
     };
     bundled
@@ -335,6 +335,7 @@ mod tests {
             "about:srcdoc",
             // 편집기 탭의 PDF 보기: 막으면 PDF가 빈 틀로 남는다.
             "abmedia://localhost/key/local/%2Ftmp%2Fa.pdf",
+            "http://abmedia.localhost/key/local/C%3A%2Fa.pdf",
         ] {
             assert!(is_app_url(&url(frame), None), "{frame}");
         }

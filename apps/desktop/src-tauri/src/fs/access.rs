@@ -5,7 +5,7 @@
 //! 폴더는 옮기거나 휴지통에 넣지 못한다.
 
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use ergane_platform::{fs::stat, path};
 use serde_json::json;
@@ -90,12 +90,14 @@ pub fn outside(path: &Path) -> AppError {
     )
 }
 
-/// 절대 경로이고 `.`·`..` 마디가 없어야 한다.
+/// 절대 경로이고 `.`·`..` 마디가 없어야 한다. Windows는 드라이브(`C:/`)와 네트워크(`//서버/공유`) 경로만 받는다.
 pub fn check_shape(path: &Path) -> AppResult<()> {
     let ok = path.is_absolute()
-        && path
-            .components()
-            .all(|c| matches!(c, Component::RootDir | Component::Normal(_)));
+        && path.components().all(|c| match c {
+            Component::RootDir | Component::Normal(_) => true,
+            Component::Prefix(p) => matches!(p.kind(), Prefix::Disk(_) | Prefix::UNC(..)),
+            _ => false,
+        });
     if ok {
         Ok(())
     } else {

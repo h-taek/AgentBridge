@@ -28,11 +28,15 @@ use super::{View, taken};
 #[cfg(test)]
 pub const APP_URL: &str = "http://tauri.localhost";
 
+/// 제목 줄과 창 단추를 화면이 그리게 한다.
 pub fn bare_title<'a, R: Runtime, M: Manager<R>>(
     builder: WebviewWindowBuilder<'a, R, M>,
 ) -> WebviewWindowBuilder<'a, R, M> {
-    builder
+    // 그림자를 켜야 운영체제가 둥근 모서리와 크기 조절 테두리를 준다.
+    builder.decorations(false).shadow(true)
 }
+
+pub use super::snap::set as set_snap_button;
 
 /// 새 창 웹뷰는 처음부터 자기 스크립트와 통로를 쓴다.
 pub fn own_controller(_features: &NewWindowFeatures) {}

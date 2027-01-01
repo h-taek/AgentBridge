@@ -16,7 +16,7 @@ use std::sync::OnceLock;
 use serde_json::json;
 use webview2_com::FocusChangedEventHandler;
 use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CombineRgn, CreateRectRgn, CreateRectRgnIndirect, CreateRoundRectRgn, DeleteObject, HRGN,
     RGN_COMBINE_MODE, RGN_DIFF, RGN_OR, SetWindowRgn,
@@ -154,7 +154,7 @@ fn split(holes: &[[f64; 4]], hits: Vec<[f64; 4]>) -> (Vec<[f64; 4]>, Vec<[f64; 4
 }
 
 /// 앱 화면의 CSS px 하나의 논리 픽셀 수.
-fn zoom_of(view: &View) -> f64 {
+pub fn zoom_of(view: &View) -> f64 {
     let mut zoom = 1.0;
     let _ = unsafe { view.controller.ZoomFactor(&mut zoom) };
     zoom
@@ -242,6 +242,26 @@ unsafe fn rounded(rect: [f64; 4], radius: f64, corners: u8, scale: f64) -> HRGN 
     }
 }
 
+/// 창 안의 물리 픽셀을 앱 화면의 CSS px로.
+fn css(main: &View, at: POINT) -> (f64, f64) {
+    let scale = scale_of(main.hwnd) * zoom_of(main);
+    (f64::from(at.x) / scale, f64::from(at.y) / scale)
+}
+
+/// 앱 화면이 받지 못한 마우스 입력을 앱 화면에 넘긴다.
+pub fn mouse(main: &View, kind: &str, button: &str, at: POINT) {
+    let (x, y) = css(main, at);
+    let clicks = u8::from(button != "none");
+    let params = json!({
+        "type": kind, "x": x, "y": y, "button": button, "clickCount": clicks,
+    });
+    cdp::call(main, "Input.dispatchMouseEvent", params, |sent| {
+        if let Err(e) = sent {
+            tracing::warn!("마우스 입력을 앱 화면에 넘기지 못했다: {e}");
+        }
+    });
+}
+
 /// 앱 화면을 키보드 초점으로 삼는다.
 pub fn focus_main(main: View) {
     let _ = unsafe {
@@ -287,21 +307,14 @@ unsafe extern "system" fn parent_proc(
     if let Some((kind, button)) = kind
         && let Some(host) = host(|h| h.parent == hwnd)
     {
-        let zoom = zoom_of(&host.view);
-        let scale = scale_of(hwnd) * zoom;
         // 좌표는 부호 있는 16비트 둘이다.
-        let (x, y) = (lparam.0 as i16, (lparam.0 >> 16) as i16);
-        let (x, y) = (f64::from(x) / scale, f64::from(y) / scale);
+        let at = POINT {
+            x: i32::from(lparam.0 as i16),
+            y: i32::from((lparam.0 >> 16) as i16),
+        };
+        let (x, y) = css(&host.view, at);
         if contains(&host.shut, x, y) {
-            let clicks = u8::from(button != "none");
-            let params = json!({
-                "type": kind, "x": x, "y": y, "button": button, "clickCount": clicks,
-            });
-            cdp::call(&host.view, "Input.dispatchMouseEvent", params, |sent| {
-                if let Err(e) = sent {
-                    tracing::warn!("막은 구멍의 입력을 앱 화면에 넘기지 못했다: {e}");
-                }
-            });
+            mouse(&host.view, kind, button, at);
         }
     }
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }

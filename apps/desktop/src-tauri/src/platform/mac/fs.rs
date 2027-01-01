@@ -124,3 +124,8 @@ pub fn mode(meta: &Metadata) -> Option<u32> {
 pub fn set_mode(file: &File, mode: u32) -> io::Result<()> {
     file.set_permissions(Permissions::from_mode(mode & 0o777))
 }
+
+/// 드라이브가 없다.
+pub fn drives() -> Vec<String> {
+    Vec::new()
+}

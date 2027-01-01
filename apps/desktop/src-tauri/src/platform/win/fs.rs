@@ -9,7 +9,7 @@ use std::path::Path;
 use windows::Win32::Foundation::{ERROR_CANT_RESOLVE_FILENAME, HANDLE};
 use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_READ_ATTRIBUTES,
-    FileIdInfo, GetFileInformationByHandleEx, MOVE_FILE_FLAGS, MoveFileExW,
+    FileIdInfo, GetFileInformationByHandleEx, GetLogicalDrives, MOVE_FILE_FLAGS, MoveFileExW,
 };
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
@@ -106,4 +106,14 @@ pub fn mode(_meta: &Metadata) -> Option<u32> {
 
 pub fn set_mode(_file: &File, _mode: u32) -> io::Result<()> {
     Ok(())
+}
+
+/// 드라이브 뿌리들(`C:/`).
+pub fn drives() -> Vec<String> {
+    // SAFETY: 인자가 없다. 아래 비트부터 A, B, C, …다.
+    let found = unsafe { GetLogicalDrives() };
+    (0..26u8)
+        .filter(|i| found & (1 << i) != 0)
+        .map(|i| format!("{}:/", char::from(b'A' + i)))
+        .collect()
 }
