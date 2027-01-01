@@ -437,8 +437,8 @@ async fn once(
     if status.success() {
         return Ok(BTreeSet::new());
     }
-    // 신호로 죽었거나 패닉(101)이면 읽던 파일 탓이다. 나머지 종료 코드는 스스로 알린 오류다.
-    if status.code().is_none_or(|c| c == 101) && !reading.is_empty() {
+    // 신호로 죽었거나(Windows에서는 음수인 예외 번호) 패닉(101)이면 읽던 파일 탓이다. 나머지 종료 코드는 스스로 알린 오류다.
+    if status.code().is_none_or(|c| c == 101 || c < 0) && !reading.is_empty() {
         return Ok(reading);
     }
     let text = String::from_utf8_lossy(&text);
