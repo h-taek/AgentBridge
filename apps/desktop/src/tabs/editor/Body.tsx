@@ -177,7 +177,7 @@ export function EditorBody(props: BodyProps) {
     view.getDomNode()?.querySelector('.view-lines')?.setAttribute('data-probe', 'tab.editor.body');
     view.getDomNode()?.querySelector('.margin')?.setAttribute('data-probe', 'tab.editor.gutter');
     find = s.createFind(view, host);
-    s.onKeys(view, { 'Cmd+S': () => void doc.saveNow(), ...find.keys });
+    s.onKeys(view, { 'Mod+S': () => void doc.saveNow(), ...find.keys });
     trackScroll(view);
   };
   // 다른 창으로 옮겨졌다. 편집기만 새로 만들고 문서는 그대로 둔다(저장하지 않은 수정과 되돌리기 이력이 문서에 있다).

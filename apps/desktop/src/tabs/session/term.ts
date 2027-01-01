@@ -8,6 +8,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
+import { hostOs, keys } from '@ergane/ui/platform';
 import { attachInputRules, createTermQueue, layoutToPty, SHIFT_ENTER, type Size } from '@ergane/ui/terminal';
 import type { Screen } from './controller';
 import { parkWebgl, unparkWebgl } from './webglPool';
@@ -189,6 +190,11 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
     if (e.defaultPrevented) return false;
     markUser();
     if (e.type === 'keydown' && !e.metaKey) o.onKey();
+    if (hostOs === 'windows' && e.type === 'keydown' && keys.matches('Ctrl+Backspace', e)) {
+      e.preventDefault();
+      term.input('\x17', true);
+      return false;
+    }
     return true;
   });
   // 입력 규칙의 onData 처리가 끝난 뒤(등록 순서) 이 데이터의 출처 표시를 지운다.

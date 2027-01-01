@@ -1,3 +1,4 @@
+import { fileKeys, matches } from '../../commands/registry';
 // 첨부 보기(spec/02 6.5절, 목업 11 '첨부 보기 — 그림' · '첨부 보기 — 글 파일'). 창 전체를 덮고, 내용은 창 가로 · 세로 80% 상자 안
 // 가운데에 보인다(원본이 작으면 원본 크기). 그림 · 영상 · PDF는 그대로, 글 파일은 편집기 탭과 같은 모양의 읽기 전용 편집기,
 // UTF-8이 아니면 편집기 탭의 이진 파일 안내. 닫기는 X · Esc · 내용 바깥 바탕 누르기. ⌥⌘R · ⌘⌫는 보고 있는 첨부에 동작한다.
@@ -42,8 +43,8 @@ function Sheet(props: { path: string; actions: AttachmentActions }) {
   const src = mediaSrc(props.path);
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') close();
-    else if (e.metaKey && e.altKey && !e.shiftKey && e.code === 'KeyR') props.actions.reveal();
-    else if (e.metaKey && !e.altKey && !e.shiftKey && e.code === 'Backspace') {
+    else if (matches(fileKeys.reveal, e)) props.actions.reveal();
+    else if (matches(fileKeys.remove, e)) {
       props.actions.remove();
       close();
     } else return;

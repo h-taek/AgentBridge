@@ -10,3 +10,5 @@ export type Os = Platform['os'];
 export const hostOs: Os = /^win/i.test(globalThis.navigator?.platform ?? '') ? 'windows' : 'macos';
 
 export * as path from './path.ts';
+
+export * as keys from './keys.ts';

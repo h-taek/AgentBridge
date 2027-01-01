@@ -1,3 +1,4 @@
+import { keyCaps } from '../../commands/registry';
 // 검색 창 규칙(spec/02 6.4절, 대조 장부 210~220). 기대값은 spec 문장과 손으로 구한 값이다.
 import { describe, expect, it } from 'vitest';
 import type { SearchConversationHit, SessionListItem } from '@ergane/ui/protocol';
@@ -14,7 +15,6 @@ import {
   pathRows,
   pathTarget,
   sessionRows,
-  splitKeys,
   tildeDir,
   type Row,
   type WorkspaceInfo,
@@ -184,7 +184,7 @@ describe('commandRows', () => {
   });
 
   it('splits modifier symbols one by one', () => {
-    expect(splitKeys('⇧⌘W')).toEqual(['⇧', '⌘', 'W']);
+    expect(keyCaps('Shift+Cmd+W')).toEqual(['⇧', '⌘', 'W']);
   });
 });
 

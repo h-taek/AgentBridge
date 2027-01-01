@@ -36,7 +36,8 @@ registerCommand({
   id: 'shell.newSession',
   titleKey: 'shell.cmd.newSession',
   descKey: 'shell.cmd.newSession.desc',
-  keybinding: 'Cmd+N',
+  keybinding: 'Mod+N',
+  passThroughOnWindowsTerminal: true,
   overWebPage: true,
   // 새 창에서 부르면 메인 창에 그 프로젝트로 연다.
   run: () => openNewSession(inMain() ? undefined : { workspacePath: activePath(state) ?? undefined }),
@@ -46,7 +47,7 @@ registerCommand({
   id: 'shell.settings',
   titleKey: 'shell.cmd.settings',
   descKey: 'shell.cmd.settings.desc',
-  keybinding: 'Cmd+,',
+  keybinding: 'Mod+,',
   overWebPage: true,
   run: () => setCenter('settings'),
 });
@@ -55,7 +56,8 @@ registerCommand({
   id: 'shell.toggleSidebar',
   titleKey: 'shell.cmd.toggleSidebar',
   descKey: 'shell.cmd.toggleSidebar.desc',
-  keybinding: 'Cmd+B',
+  keybinding: 'Mod+B',
+  passThroughOnWindowsTerminal: true,
   when: () => inMain() && state.center !== 'settings',
   run: () => setLeft({ open: !state.left.open }),
 });
@@ -73,7 +75,7 @@ registerCommand({
   id: 'shell.closeTab',
   titleKey: 'shell.cmd.closeTab',
   descKey: 'shell.cmd.closeTab.desc',
-  keybinding: 'Cmd+W',
+  keybinding: 'Mod+W',
   overWebPage: true,
   when: () => onTabs() && !!focusedGroup()?.activeTabId,
   run: () => void requestCloseTabs([focusedGroup()!.activeTabId!]),
@@ -83,7 +85,7 @@ registerCommand({
   id: 'shell.closeWorkspace',
   titleKey: 'shell.cmd.closeWorkspace',
   descKey: 'shell.cmd.closeWorkspace.desc',
-  keybinding: 'Shift+Cmd+W',
+  keybinding: 'Shift+Mod+W',
   overWebPage: true,
   when: () => focused() !== undefined,
   // 새 창에서는 그 창만 닫는다. 남은 탭은 메인 창으로 돌아간다.
@@ -117,7 +119,8 @@ registerCommand({
   id: 'shell.splitRight',
   titleKey: 'shell.cmd.splitRight',
   descKey: 'shell.cmd.splitRight.desc',
-  keybinding: 'Cmd+\\',
+  keybinding: 'Mod+\\',
+  passThroughOnWindowsTerminal: true,
   when: onTabs,
   run: () => splitGroup(focused()!.focusGroupId, 'row'),
 });
@@ -142,7 +145,7 @@ registerCommand({
   id: 'shell.sideBySide',
   titleKey: 'shell.cmd.sideBySide',
   descKey: 'shell.cmd.sideBySide.desc',
-  keybinding: 'Alt+Cmd+\\',
+  keybinding: 'Alt+Mod+\\',
   when: () => inMain() && state.focusPath !== null,
   run: () => {
     // 분할 보기(묶음이든 빈 옆자리든)를 보고 있으면 닫는다. 아니면 초점 워크스페이스를 한쪽에 두고 옆자리를 비운다(Chrome 분할 보기).
@@ -203,7 +206,7 @@ registerCommand({
   id: 'shell.zoomIn',
   titleKey: 'shell.cmd.zoomIn',
   descKey: 'shell.cmd.zoomIn.desc',
-  keybinding: 'Cmd+=',
+  keybinding: 'Mod+=',
   run: () => void stepZoom(1).catch(() => undefined),
 });
 
@@ -211,7 +214,7 @@ registerCommand({
   id: 'shell.zoomOut',
   titleKey: 'shell.cmd.zoomOut',
   descKey: 'shell.cmd.zoomOut.desc',
-  keybinding: 'Cmd+-',
+  keybinding: 'Mod+-',
   run: () => void stepZoom(-1).catch(() => undefined),
 });
 
@@ -219,7 +222,7 @@ registerCommand({
   id: 'shell.zoomReset',
   titleKey: 'shell.cmd.zoomReset',
   descKey: 'shell.cmd.zoomReset.desc',
-  keybinding: 'Cmd+0',
+  keybinding: 'Mod+0',
   run: () => void stepZoom(0).catch(() => undefined),
 });
 

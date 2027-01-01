@@ -1,3 +1,4 @@
+import { fileKeyLabel, fileKeys, hasControlModifier, matches, primaryModifier } from '../../commands/registry';
 // 오른쪽 파일 패널의 몸(spec/02 6.1절 •7, 목업 01 .right .scroll). 작업 공간 뿌리마다 머리 줄(.rsec)과 그 아래 트리(모든 파일,
 // 기본 제외 목록만 뺀다). 폴더 줄을 누르면 접고 펴고, 파일 줄을 누르면 편집기 탭으로 연다. 우클릭 메뉴는 목업 11 rc-file,
 // 뿌리 머리 줄은 rc-root다. 이름 바꾸기·새 파일 이름은 줄 안 입력 칸에서 받는다. 활성 편집기 파일을 따라 그 줄을 고른다.
@@ -226,7 +227,7 @@ function Tree(props: { tree: FileTree }) {
   const click = (v: Line, e: MouseEvent) => {
     el.focus();
     if (dragged) return;
-    if (e.metaKey) return tree.togglePick(v.row.path, isDirLine(v));
+    if (primaryModifier(e)) return tree.togglePick(v.row.path, isDirLine(v));
     if (e.shiftKey) return rangeTo(v);
     activate(v, e.detail < 2);
   };
@@ -245,7 +246,7 @@ function Tree(props: { tree: FileTree }) {
   };
   const startDrag = (v: Line, e: PointerEvent) => {
     dragged = false;
-    if (e.button !== 0 || e.metaKey || tree.editing() || v.type === 'section') return;
+    if (e.button !== 0 || primaryModifier(e) || tree.editing() || v.type === 'section') return;
     const x0 = e.clientX;
     const y0 = e.clientY;
     let ghost: HTMLElement | null = null;
@@ -316,13 +317,13 @@ function Tree(props: { tree: FileTree }) {
     const items: MenuItem[] = [
       { id: 'newFile', label: t('files.newFile'), disabled: ro },
       { id: 'newFolder', label: t('files.newFolder'), disabled: ro },
-      ...(deviceOf(row.path) === LOCAL ? [{ id: 'reveal', label: t('files.reveal'), keybinding: '⌥⌘R', disabled: ro }] : []),
+      ...(deviceOf(row.path) === LOCAL ? [{ id: 'reveal', label: t('files.reveal'), keybinding: fileKeyLabel('reveal'), disabled: ro }] : []),
       { separator: true },
-      { id: 'copyPath', label: t('files.copyPath'), keybinding: '⌥⌘C' },
-      { id: 'copyRelativePath', label: t('files.copyRelativePath'), keybinding: '⇧⌥⌘C' },
+      { id: 'copyPath', label: t('files.copyPath'), keybinding: fileKeyLabel('copyPath') },
+      { id: 'copyRelativePath', label: t('files.copyRelativePath'), keybinding: fileKeyLabel('copyRelativePath') },
       { separator: true },
-      { id: 'rename', label: t('files.rename'), keybinding: '↵', disabled: ro },
-      { id: 'delete', label: t('files.delete'), keybinding: '⌘⌫', disabled: ro },
+      { id: 'rename', label: t('files.rename'), keybinding: fileKeyLabel('rename'), disabled: ro },
+      { id: 'delete', label: t('files.delete'), keybinding: fileKeyLabel('remove'), disabled: ro },
     ];
     const picked = await openMenu(new DOMRect(e.clientX, e.clientY, 0, 0), items, { probe: 'overlay.rc-file' });
     await run(picked, row.path, row.isDir);
@@ -333,8 +334,8 @@ function Tree(props: { tree: FileTree }) {
     if (!tree.isPicked(row.path)) tree.select(row.path, true);
     const ro = tree.preview();
     const picked = await openMenu(new DOMRect(e.clientX, e.clientY, 0, 0), [
-      ...(deviceOf(row.path) === LOCAL ? [{ id: 'reveal', label: t('files.reveal'), keybinding: '⌥⌘R', disabled: ro }] : []),
-      { id: 'copyPath', label: t('files.copyPath'), keybinding: '⌥⌘C' },
+      ...(deviceOf(row.path) === LOCAL ? [{ id: 'reveal', label: t('files.reveal'), keybinding: fileKeyLabel('reveal'), disabled: ro }] : []),
+      { id: 'copyPath', label: t('files.copyPath'), keybinding: fileKeyLabel('copyPath') },
       { separator: true },
       { id: 'removeRoot', label: t('files.removeRoot'), disabled: ro || row.path === tree.key },
     ], { probe: 'overlay.rc-root' });
@@ -379,12 +380,11 @@ function Tree(props: { tree: FileTree }) {
     const list = entries();
     const cur = current();
     const i = cur ? list.indexOf(cur) : -1;
-    const meta = e.metaKey && !e.ctrlKey;
     const handled = () => {
       e.preventDefault();
       e.stopPropagation();
     };
-    if (!e.metaKey && !e.altKey && !e.ctrlKey) {
+    if (!hasControlModifier(e) && e.code.startsWith('Arrow')) {
       if (e.code === 'ArrowDown' || e.code === 'ArrowUp') {
         const next = list[Math.min(list.length - 1, Math.max(0, i + (e.code === 'ArrowDown' ? 1 : -1)))];
         if (next && e.shiftKey && cur) rangeTo(next);
@@ -410,27 +410,28 @@ function Tree(props: { tree: FileTree }) {
         }
         return handled();
       }
-      if (e.code === 'Enter' && cur.type === 'entry' && !tree.preview()) {
-        tree.setEditing({ mode: 'rename', path: cur.row.path });
-        return handled();
-      }
       return;
     }
     if (!cur || (cur.type === 'section' && !targets(cur.row.path).length)) return;
-    if (meta && !e.altKey && !e.shiftKey && e.code === 'Backspace' && (cur.type === 'entry' || targets(cur.row.path).length > 1)) {
+    if (matches(fileKeys.remove, e) && (cur.type === 'entry' || targets(cur.row.path).length > 1)) {
       void run('delete', cur.row.path, isDirLine(cur));
       return handled();
     }
-    if (meta && !e.altKey && !e.shiftKey && e.code === 'ArrowDown') {
+    if (matches(fileKeys.rename, e) && cur.type === 'entry' && !tree.preview()) {
+      tree.setEditing({ mode: 'rename', path: cur.row.path });
+      return handled();
+    }
+    if (matches(fileKeys.open, e)) {
       activate(cur);
       return handled();
     }
-    if (meta && e.altKey && !e.shiftKey && e.code === 'KeyR' && !tree.preview() && cur.type !== 'section') {
+    if (matches(fileKeys.reveal, e) && !tree.preview() && cur.type !== 'section') {
       void tree.revealInFinder(cur.row.path);
       return handled();
     }
-    if (meta && e.altKey && e.code === 'KeyC') {
-      void (e.shiftKey ? tree.copyRelativePath(targets(cur.row.path)) : tree.copyPath(targets(cur.row.path)));
+    const relative = matches(fileKeys.copyRelativePath, e);
+    if (relative || matches(fileKeys.copyPath, e)) {
+      void (relative ? tree.copyRelativePath(targets(cur.row.path)) : tree.copyPath(targets(cur.row.path)));
       return handled();
     }
   };

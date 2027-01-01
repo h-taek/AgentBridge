@@ -1,7 +1,7 @@
 // spec/02 6.8절 단축키 표(열여섯)가 명령 등록부에 있고, 키 입력 하나가 그 명령 하나에만 묶이는지 본다.
 import { describe, expect, it } from 'vitest';
 import './all';
-import { allCommands, matches } from './registry';
+import { allCommands, matches, matchesCommandKey, resolveBinding } from './registry';
 import { webPageBindings } from './webPageKeys';
 
 type Mods = { cmd?: boolean; shift?: boolean; alt?: boolean; ctrl?: boolean };
@@ -39,8 +39,7 @@ describe('단축키 등록부', () => {
   // 잡는 결함: 표의 단축키가 빠지거나 글자가 틀리거나(설정 단축키 목록에서도 빠진다), 표에 없는 단축키가 몰래 붙는다.
   it('registers exactly the sixteen spec shortcuts', () => {
     const bound = allCommands()
-      .map((c) => c.keybinding)
-      .filter((b): b is string => !!b)
+      .flatMap((c) => c.keybinding ? [resolveBinding(c.keybinding, 'macos')] : [])
       .sort();
     expect(bound).toEqual(SPEC.map((r) => r.binding).sort());
   });
@@ -72,5 +71,18 @@ describe('단축키 등록부', () => {
       .filter((c) => c.keybinding && matches(c.keybinding, event(row)))
       .map((c) => c.id);
     expect(hits).toEqual([row.id]);
+  });
+
+  it('Windows 터미널은 Ctrl+N · Ctrl+B · Ctrl+\\를 CLI에 넘기고 Ctrl+K를 앱이 받는다', () => {
+    const hits = (code: string, key: string, terminal: boolean) => allCommands()
+      .filter((c) => matchesCommandKey(c, { code, key, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false }, 'windows', terminal))
+      .map((c) => c.id);
+    expect(hits('KeyN', 'n', false)).toEqual(['shell.newSession']);
+    expect(hits('KeyB', 'b', false)).toEqual(['shell.toggleSidebar']);
+    expect(hits('Backslash', '\\', false)).toEqual(['shell.splitRight']);
+    expect(hits('KeyN', 'n', true)).toEqual([]);
+    expect(hits('KeyB', 'b', true)).toEqual([]);
+    expect(hits('Backslash', '\\', true)).toEqual([]);
+    expect(hits('KeyK', 'k', true)).toEqual(['search.open']);
   });
 });

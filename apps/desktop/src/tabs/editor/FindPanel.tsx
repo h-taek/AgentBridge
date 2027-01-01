@@ -4,7 +4,7 @@ import { FindModelBoundToEditorModel, MATCHES_LIMIT } from 'monaco-editor/editor
 import { FindReplaceState, type FindQuery } from 'monaco-editor/editor/contrib/find/browser/findState.js';
 import { createRenderEffect, createSignal, Show, type JSX } from 'solid-js';
 import { render } from 'solid-js/web';
-import { matches } from '../../commands/registry';
+import { editorKeys, matches, resolveBinding } from '../../commands/registry';
 import { t } from '../../i18n';
 import '../../overlays/overlays.css';
 import { Chevron } from '../../ui/chevron';
@@ -201,11 +201,11 @@ export function createPanels(place: HTMLElement, at: Findable): FindPanels {
     },
     // ⇧⌘G는 앱의 '경로로 열기'라 넣지 않는다.
     keys: {
-      'Cmd+F': () => find.open(),
-      'Cmd+G': () => find.next(),
+      'Mod+F': () => find.open(),
+      [resolveBinding(editorKeys.findNext)]: () => find.next(),
       F3: () => find.next(),
       'Shift+F3': () => find.previous(),
-      'Alt+Cmd+G': () => find.gotoLine(),
+      [resolveBinding(editorKeys.gotoLine)]: () => find.gotoLine(),
       Escape: () => find.close(),
     },
     renew() {
@@ -260,9 +260,9 @@ function panel({ state, ...at }: Findable, place: HTMLElement, close: () => void
       if (e.target === replaceInput) model.replace();
       else model.next();
     } else if (e.target === findInput && matches('Shift+Enter', e)) model.previous();
-    else if (matches('Cmd+G', e) || matches('F3', e)) model.next();
+    else if (matches(editorKeys.findNext, e) || matches('F3', e)) model.next();
     else if (matches('Shift+F3', e)) model.previous();
-    else if (matches('Cmd+F', e)) findInput.select();
+    else if (matches('Mod+F', e)) findInput.select();
     else return;
     e.preventDefault();
     e.stopPropagation();

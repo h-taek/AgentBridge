@@ -1,3 +1,4 @@
+import { commandKeyLabel } from '../commands/registry';
 // 왼쪽 패널(spec/02 6.1절, 목업 01 .side): 윗단 메뉴 넷, 아랫단 워크스페이스별 세션 목록과 그 아래 '최근' 묶음(모든 워크스페이스의
 // 최근 세션), 맨 아래 사용량·새로고침·설정 톱니.
 // 묶음은 워크스페이스 경로로, 줄은 세션 id로 유지한다(목록이 새로 와도 접힘·펼침·이름 고치기가 남는다).
@@ -87,8 +88,8 @@ export function LeftPanel() {
         </button>
       </div>
       <nav class="menu">
-        <MenuItem icon="plus" label={t('shell.left.newSession')} keys="⌘N" on={state.center === 'new-session'} run={() => openNewSession()} />
-        <MenuItem icon="search" label={t('shell.left.search')} keys="⌘K" run={() => void runCommand('search.open')} />
+        <MenuItem icon="plus" label={t('shell.left.newSession')} keys={commandKeyLabel('shell.newSession')} on={state.center === 'new-session'} run={() => openNewSession()} />
+        <MenuItem icon="search" label={t('shell.left.search')} keys={commandKeyLabel('search.open')} run={() => void runCommand('search.open')} />
         <MenuItem
           icon="book"
           label={t('shell.left.context')}

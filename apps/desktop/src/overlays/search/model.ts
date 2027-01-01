@@ -4,7 +4,7 @@ import { displayPath } from '../../core/ref';
 import type { Harness, SearchConversationHit, SessionActivity, SessionListItem } from '@ergane/ui/protocol';
 import type { ContextDoc } from '../../state/model';
 import { toEntries } from '../../shell/sessionRows';
-import { formatKeybinding, type Command } from '../../commands/registry';
+import { keyCaps, type Command } from '../../commands/registry';
 import type { FsEntry, FsFound } from '../../panels/files/api';
 import { collator } from '../../panels/files/tree';
 import { entriesShown, foldName, splitTyped } from '../../panels/files/typedPath';
@@ -206,12 +206,6 @@ export function pathRows(entries: readonly FsEntry[], name: string, at: string, 
     }));
 }
 
-/** '⇧⌘W' → ['⇧', '⌘', 'W']. 수식키 기호는 하나씩, 나머지는 키 하나다. */
-export function splitKeys(formatted: string): string[] {
-  const m = /^([⌃⌥⇧⌘]*)(.*)$/u.exec(formatted)!;
-  return [...Array.from(m[1]), ...(m[2] ? [m[2]] : [])];
-}
-
 /**
  * 명령: 지금 쓸 수 있는(when) 명령 중 이름이나 하는 일에 글이 든 것. 글이 비면 전부(`>`만 친 경우). 검색 창을 여는 명령은 뺀다.
  * `alt`(영어 문구)가 있으면 영어 이름으로도 찾는다(한국어 화면에서 'reload'로 '창 다시 불러오기'를 찾는다).
@@ -232,7 +226,7 @@ export function commandRows(
       group: 'commands' as const,
       title,
       sub,
-      keys: c.keybinding ? splitKeys(formatKeybinding(c.keybinding)) : undefined,
+      keys: c.keybinding ? keyCaps(c.keybinding) : undefined,
       icon: 'term' as const,
       target: { kind: 'command' as const, id: c.id },
     }));

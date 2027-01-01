@@ -1,3 +1,4 @@
+import { commandKeyLabel } from '../commands/registry';
 // 가운데 탭 영역(spec/02 6.1절, 목업 01 .stage). 분할은 두 층이다.
 // - 워크스페이스 사이: 나란히 띄운 둘만 떨어진 카드(테두리·틈·꼬리)로, 하나면 내용이 판 전체를 채운다.
 // - 워크스페이스 안: VS Code 편집기 그룹처럼 칸마다 납작한 탭 줄.
@@ -521,7 +522,7 @@ async function tabMenu(view: ViewRef, gid: string, tabId: string, anchor: DOMRec
   const locked = !!group?.locked;
   const closable = (list: readonly Tab[]) => list.some((x) => !isPinnedTab(state, x));
   const picked = await openMenu(anchor, [
-    { id: 'close', label: t('shell.menu.close'), keybinding: '⌘W', disabled: !closable(tabs.slice(i, i + 1)) },
+    { id: 'close', label: t('shell.menu.close'), keybinding: commandKeyLabel('shell.closeTab'), disabled: !closable(tabs.slice(i, i + 1)) },
     { id: 'others', label: t('shell.menu.closeOthers'), disabled: !closable(tabs.filter((x) => x.id !== tabId)) },
     { id: 'right', label: t('shell.menu.closeRight'), disabled: !closable(tabs.slice(i + 1)) },
     { separator: true },
