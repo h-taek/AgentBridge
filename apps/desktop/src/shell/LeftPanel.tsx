@@ -21,7 +21,7 @@ import { HostMark } from '../ui/HostMark';
 import { Chevron } from '../ui/chevron';
 import { StatusDot } from '../ui/dot';
 import { Icon } from '../ui/icons';
-import { buildRows, byRecentUse, recentSessions, subsBelow, timeAgo, toEntries, type Row, type SessionEntry } from './sessionRows';
+import { SUB_MORE, buildRows, byRecentUse, recentSessions, subsBelow, timeAgo, toEntries, type Row, type SessionEntry } from './sessionRows';
 import { dragWithPointer } from './drag';
 import { UsageStrip } from './UsageStrip';
 
@@ -297,7 +297,15 @@ function Recent() {
   );
 }
 
-const rowKey = (r: Row) => (r.type === 'more' ? 'more' : `${r.type}:${r.entry.sessionId}`);
+const rowKey = (r: Row) => (r.type === 'more' ? `more:${r.parent ?? ''}` : `${r.type}:${r.entry.sessionId}`);
+
+/** 그 세션의 탭을 지금 이 창에서 보고 있다. */
+function isViewing(sessionId: string): boolean {
+  const place = findSessionTab(state, sessionId);
+  if (!place || place.window !== null || state.center !== 'tabs' || state.focusPath !== place.path) return false;
+  const w = state.workspaces.find((x) => x.path === place.path)!;
+  return w.focusGroupId === place.groupId && w.groups[place.groupId].activeTabId === place.tab.id;
+}
 
 function WorkspaceSessions(props: { path: string }) {
   const now = useNow();
@@ -345,12 +353,13 @@ function WorkspaceSessions(props: { path: string }) {
   // (메인 6개 + '더 보기', 서브 접힘)으로 돌아간다.
   const open = () => !state.left.folded.includes(props.path);
   const [showAll, setShowAll] = createSignal(false);
-  const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set());
+  // 서브를 펼친 세션과 '더 보기'로 더 연 수. 접으면 지워져 다시 펼 때 처음 수가 된다.
+  const [expanded, setExpanded] = createSignal<ReadonlyMap<string, number>>(new Map());
   // 이름 고치기: 고치는 세션과 입력 중인 글. 목록 응답과 따로 쥔다.
   const [renaming, setRenaming] = createSignal<{ id: string; text: string } | null>(null);
   const items = (): SessionListItem[] => state.sessions[props.path] ?? [];
   const entries = createMemo(() => toEntries(items()));
-  const rows = createMemo(() => buildRows(entries(), showAll(), expanded()));
+  const rows = createMemo(() => buildRows(entries(), showAll(), expanded(), isViewing));
   // 이름을 고치는 동안에는 보이는 줄의 순서·자리를 통째로 얼린다(목록에서 빠진 줄도 마지막 모양으로 자리를 지키고, 새 줄은
   // 붙이지 않는다). 줄 내용(상태 점·시간)은 목록에 남아 있으면 최신을 쓴다. 편집이 끝나면 최신 목록을 보인다.
   const [frozen, setFrozen] = createSignal<{ id: string; keys: string[]; rows: Map<string, Row> } | null>(null);
@@ -372,14 +381,17 @@ function WorkspaceSessions(props: { path: string }) {
     setLeft({ folded: next ? others : [...others, props.path] });
     if (next) {
       setShowAll(false);
-      setExpanded(new Set<string>());
+      setExpanded(new Map<string, number>());
     }
   };
   const toggleSubs = (id: string) => {
-    const next = new Set(expanded());
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
+    const next = new Map(expanded());
+    if (!next.delete(id)) next.set(id, 0);
     setExpanded(next);
+  };
+  const showMore = (parent?: string) => {
+    if (parent === undefined) setShowAll(true);
+    else setExpanded(new Map(expanded()).set(parent, expanded().get(parent)! + SUB_MORE));
   };
   return (
     <>
@@ -450,7 +462,7 @@ function WorkspaceSessions(props: { path: string }) {
                   now={now()}
                   renaming={renaming()}
                   setRenaming={rename}
-                  onMore={() => setShowAll(true)}
+                  onMore={showMore}
                   onSubs={toggleSubs}
                   workspacePath={props.path}
                   entries={entries()}
@@ -468,13 +480,14 @@ interface RowProps {
   now: number;
   renaming: { id: string; text: string } | null;
   setRenaming: (r: { id: string; text: string } | null) => void;
-  onMore: () => void;
+  onMore: (parent?: string) => void;
   onSubs: (id: string) => void;
   workspacePath: string;
   entries: SessionEntry[];
 }
 
 function SessionRow(props: RowProps & { row: Row }) {
+  const more = () => props.row as Extract<Row, { type: 'more' }>;
   return (
     <Show
       when={props.row.type !== 'more' && (props.row as Exclude<Row, { type: 'more' }>)}
@@ -482,9 +495,10 @@ function SessionRow(props: RowProps & { row: Row }) {
         <button
           type="button"
           class="row morer"
+          classList={{ child: !!more().depth, deep: (more().depth ?? 0) > 1 }}
           data-nav
-          data-probe="shell.left.more"
-          onClick={() => props.onMore()}
+          data-probe={more().parent === undefined ? 'shell.left.more' : 'shell.left.more-subs'}
+          onClick={() => props.onMore(more().parent)}
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
               e.preventDefault();
@@ -504,12 +518,7 @@ function SessionRow(props: RowProps & { row: Row }) {
 function EntryRow(props: RowProps & { row: Exclude<Row, { type: 'more' }> }) {
   const e = () => props.row.entry;
   const subCount = () => props.row.subCount;
-  const selected = () => {
-    const place = findSessionTab(state, e().sessionId);
-    if (!place || place.window !== null || state.center !== 'tabs' || state.focusPath !== place.path) return false;
-    const w = state.workspaces.find((x) => x.path === place.path)!;
-    return w.focusGroupId === place.groupId && w.groups[place.groupId].activeTabId === place.tab.id;
-  };
+  const selected = () => isViewing(e().sessionId);
   const ago = () => agoText(e().lastActiveAt, props.now);
   const showMenu = (anchor: DOMRect) => sessionMenu(anchor, e(), props.entries, props.workspacePath, props.setRenaming);
   const editing = () => (props.renaming?.id === e().sessionId ? props.renaming : null);
