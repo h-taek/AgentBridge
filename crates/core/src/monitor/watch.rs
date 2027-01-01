@@ -9,6 +9,10 @@
 //! 결과를 넣은 뒤 주기만큼 기다리기를 되풀이한다. 항목이 빠지거나 갱신 명령이 바뀌면 그 작업을 멈춘다. 연 화면이 모두
 //! 닫거나 끊기거나 core가 내려가면 감독 작업을 멈추고, 그 안의 항목 작업과 돌던 명령도 함께 멈춘다.
 
+#[cfg_attr(windows, path = "watch/win.rs")]
+#[cfg_attr(not(windows), path = "watch/mac.rs")]
+mod imp;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -83,9 +87,7 @@ pub async fn run_once(
     key: &str,
     limit: Duration,
 ) -> Result<MonitorItem, String> {
-    let mut child = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(cmd)
+    let mut child = Command::from(imp::shell(cmd))
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
