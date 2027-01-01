@@ -1,3 +1,5 @@
+import { path as paths } from '@ergane/ui/platform';
+import { containsPath, nameOf, parentRef, pathOf, relativeTo, samePath } from '../../core/ref';
 // 파일 트리의 순수 규칙: 줄 펼치기(정렬·한 줄로 합친 폴더·안내선), 감시 알림으로 다시 읽을 폴더 고르기, 보이는 줄 고르기.
 // 정렬과 합치기는 VS Code 탐색기 기본값(폴더 먼저·자연 정렬·`explorer.compactFolders`)이다. 이름을 고치는 중인 폴더는 합치지
 // 않고 제 줄로 둔다(VS Code도 합친 폴더 안에 새 파일을 만들 때 풀어 보인다).
@@ -165,15 +167,12 @@ export function flatten(
 }
 
 export function parentOf(path: string): string {
-  const i = path.lastIndexOf('/');
-  return i <= 0 ? '/' : path.slice(0, i);
+  return parentRef(path) ?? path;
 }
 
 export function isUnder(path: string, dir: string): boolean {
-  return path === dir || path.startsWith(dir.endsWith('/') ? dir : `${dir}/`);
+  return containsPath(dir, path);
 }
-
-const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
 /**
  * 감시 알림에서 다시 읽을 폴더, 지워진 항목, 다시 훑을 폴더. 목록이 바뀐 변경만 부모를 다시 읽는다: 내용만 바뀐 것(`modify`),
@@ -234,16 +233,17 @@ export function forget(data: TreeData, removed: readonly string[]): void {
 
 /** 뿌리 기준 상대 경로. 뿌리가 여럿이면 VS Code처럼 뿌리 폴더 이름부터 적는다. */
 export function relativePath(path: string, root: string, rootCount: number): string {
-  const rest = path === root ? '' : path.slice(root.length + 1);
+  const rest = samePath(path, root) ? '' : relativeTo(root, path);
   if (rootCount <= 1) return rest;
-  const name = root.slice(root.lastIndexOf('/') + 1);
-  return rest ? `${name}/${rest}` : name;
+  const name = nameOf(root) || pathOf(root);
+  return rest ? paths.join(name, rest) : name;
 }
 
 /** `~`로 줄인 부모 폴더(더한 뿌리 머리 줄의 흐린 글자, 목업 01 `.rsec .meta`). */
 export function tildeParent(path: string, home: string | null): string {
   const parent = parentOf(path);
-  if (home && isUnder(parent, home)) return `~${parent.slice(home.replace(/\/$/, '').length)}`;
+  if (home && samePath(parent, home)) return home === '/' ? '~/' : '~';
+  if (home && isUnder(parent, home)) return `~/${relativeTo(home, parent)}`;
   return parent;
 }
 
@@ -254,8 +254,8 @@ export function tildeParent(path: string, home: string | null): string {
 export function placeOf(path: string, roots: readonly string[], home: string | null): string {
   const [project, ...folders] = roots;
   const parent = parentOf(path);
-  if (parent === project) return '';
-  if (isUnder(path, project)) return parent.slice(project.length + 1);
+  if (samePath(parent, project)) return '';
+  if (isUnder(path, project)) return relativeTo(project, parent);
   const folder = folders.filter((f) => isUnder(parent, f)).sort((a, b) => b.length - a.length)[0];
   return folder ? nameOf(folder) : tildeParent(path, home);
 }

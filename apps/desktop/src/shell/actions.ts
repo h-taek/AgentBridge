@@ -1,3 +1,4 @@
+import { readRef } from '../core/ref';
 // 공통 틀의 사용자 동작: 탭·워크스페이스 닫기 확인(spec/02 2.2절), 폴더 열기, 경로 복사, Finder에 표시.
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { readAppSettings } from '../app_store/api';
@@ -213,7 +214,7 @@ export async function requestCloseWorkspaces(paths: readonly string[]): Promise<
 export async function pickWorkspaceFolder(): Promise<void> {
   try {
     const picked = await openDialog({ directory: true, multiple: false });
-    if (typeof picked === 'string') openWorkspace(picked);
+    if (typeof picked === 'string') openWorkspace(readRef(picked));
   } catch (e) {
     void toast({ kind: 'error', message: t('shell.action.failed', [errorText(e)]) });
   }
@@ -222,7 +223,7 @@ export async function pickWorkspaceFolder(): Promise<void> {
 /** SSH 호스트를 붙이고 그 기기의 폴더를 연다. */
 export async function pickRemoteWorkspace(): Promise<void> {
   const picked = await pickRemoteFolder();
-  if (picked) openWorkspace(picked);
+  if (picked) openWorkspace(readRef(picked));
 }
 
 /** 프로젝트를 여는 메뉴: 이 기기의 폴더 · SSH 호스트. */

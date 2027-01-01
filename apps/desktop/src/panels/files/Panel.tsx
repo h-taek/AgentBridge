@@ -6,7 +6,7 @@
 // 줄의 git 표시(이름 색·M/U 글자)는 git/marks.ts가 주고, 뿌리 머리의 브랜치 이름도 거기서 온다.
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
 import { homeOf } from '../../core/home';
-import { deviceOf, LOCAL, pathOf } from '../../core/ref';
+import { displayPath, nameOf, deviceOf, LOCAL, pathOf } from '../../core/ref';
 import { t } from '../../i18n';
 import { openMenu, type MenuItem } from '../../overlays';
 import { state } from '../../state/store';
@@ -268,7 +268,7 @@ function Tree(props: { tree: FileTree }) {
         );
         ghost = document.createElement('div');
         ghost.className = 'files-ghost';
-        ghost.textContent = paths.length > 1 ? t('files.dragCount', [paths.length]) : paths[0].slice(paths[0].lastIndexOf('/') + 1);
+        ghost.textContent = paths.length > 1 ? t('files.dragCount', [paths.length]) : nameOf(paths[0]);
         document.body.append(ghost);
         light(null);
         dragged = true;
@@ -538,7 +538,7 @@ function RootHeader(props: {
   onPointerDown: (e: PointerEvent) => void;
   onMenu: (e: MouseEvent) => void;
 }) {
-  const name = () => props.row.path.slice(props.row.path.lastIndexOf('/') + 1) || props.row.path;
+  const name = () => nameOf(props.row.path) || props.row.path;
   const extra = () => props.row.path !== props.tree.key;
   return (
     <div
@@ -546,7 +546,7 @@ function RootHeader(props: {
       classList={{ sel: props.tree.isPicked(props.row.path) }}
       data-probe="files.root"
       data-path={props.row.path}
-      title={pathOf(props.row.path)}
+      title={displayPath(props.row.path)}
       onClick={(e) => props.onClick(e)}
       onPointerDown={(e) => props.onPointerDown(e)}
       onContextMenu={(e) => props.onMenu(e)}
@@ -555,7 +555,7 @@ function RootHeader(props: {
       <span class="rn">{name()}</span>
       {/* 레포 뿌리는 브랜치 이름을, 더한 뿌리는 부모 폴더를 흐리게 적는다. */}
       <span class="meta" data-slot={extra() ? undefined : 'git-branch'}>
-        {extra() ? tildeParent(pathOf(props.row.path), homeOf(deviceOf(props.row.path))) : props.tree.preview() ? '' : (branchOf(props.row.path) ?? '')}
+        {extra() ? displayPath(props.row.path, tildeParent(pathOf(props.row.path), homeOf(deviceOf(props.row.path)))) : props.tree.preview() ? '' : (branchOf(props.row.path) ?? '')}
       </span>
     </div>
   );
@@ -574,7 +574,7 @@ function FileRow(props: {
   // 변경 표시가 없는 줄만 무시 색으로 칠한다(VS Code와 같이 변경 색이 앞선다).
   const ignored = () => !props.tree.preview() && git() === null && gitIgnored(props.row.path);
   const place = () =>
-    props.row.placed ? placeOf(pathOf(props.row.chain[0]), props.tree.roots().map(pathOf), homeOf(deviceOf(props.row.path))) : '';
+    props.row.placed ? displayPath(props.row.path, placeOf(pathOf(props.row.chain[0]), props.tree.roots().map(pathOf), homeOf(deviceOf(props.row.path)))) : '';
   const renaming = () => {
     const e = props.tree.editing();
     return e?.mode === 'rename' && e.path === props.row.path;
@@ -598,11 +598,11 @@ function FileRow(props: {
         </Show>
       </span>
       {/* 그림은 WebKit이 기본으로 끌어 가 줄 끌기(포인터)를 가로챈다(research 13 8절). */}
-      <img class="fi" src={fileIconUrl(props.row.path.slice(props.row.path.lastIndexOf('/') + 1), props.row.isDir)} alt="" draggable={false} />
+      <img class="fi" src={fileIconUrl(nameOf(props.row.path), props.row.isDir)} alt="" draggable={false} />
       <Show
         when={renaming()}
         fallback={
-          <span class="nm" title={pathOf(props.row.path)}>
+          <span class="nm" title={displayPath(props.row.path)}>
             {props.row.label}
           </span>
         }

@@ -11,6 +11,7 @@ const LONG = /^[\\/]{2}[?.][\\/]/;
 const ROOT = /^(?:[A-Z]:\/|\/\/[^/]+\/[^/]+\/?|\/)/;
 
 export const isAbsolute = (path: string): boolean => path.startsWith('/') || DRIVE.test(path) || SHARE.test(path) || LONG.test(path);
+export const isWindows = (path: string): boolean => DRIVE.test(path) || SHARE.test(path) || LONG.test(path);
 
 /** 사용자가 적거나 운영체제가 준 글을 안쪽 모양으로. Windows의 절대 경로가 아니면 그대로다(macOS에서는 `\`가 이름의 글자다). */
 export function read(text: string): string {
@@ -55,12 +56,35 @@ export function name(path: string): string {
 /** 폴더 아래의 경로를 잇는다. */
 export const join = (folder: string, ...names: string[]): string => [folder.replace(/\/+$/, ''), ...names].join('/');
 
-/** `folder` 아래의 마디들. 아래가 아니면 null이다. 풀어 쓴 한글과 합친 한글은 같은 이름으로 견준다. */
+/** 사용자가 적은 절대 경로의 `.` · `..`를 푼다. POSIX 경로의 `\`는 이름의 일부다. */
+export function normalize(path: string, rejectAboveRoot = false): string | null {
+  if (isWindows(path)) return read(path);
+  const parts: string[] = [];
+  for (const part of path.split('/')) {
+    if (part === '..') {
+      if (parts.length === 0 && rejectAboveRoot) return null;
+      parts.pop();
+    } else if (part !== '' && part !== '.') parts.push(part);
+  }
+  return `/${parts.join('/')}`;
+}
+
+/** 경로를 견줄 때만 글자 모양을 맞춘다. 디스크에 있는 이름은 그대로 쓴다. */
+const comparable = (path: string): string => {
+  const text = path.replace(/\/+$/, '').normalize('NFC');
+  return isWindows(path) ? text.toLowerCase() : text;
+};
+
+export const equal = (a: string, b: string): boolean => comparable(a) === comparable(b);
+
+/** `folder` 아래의 마디들. 아래가 아니면 null이다. */
 function below(folder: string, path: string): string[] | null {
-  const base = folder.replace(/\/+$/, '').split('/');
+  if (isWindows(folder) !== isWindows(path)) return null;
+  const base = comparable(folder);
+  const target = comparable(path);
+  if (!target.startsWith(`${base}/`) || target === base) return null;
   const parts = path.replace(/\/+$/, '').split('/');
-  const same = base.every((part, i) => part.normalize('NFC') === parts[i]?.normalize('NFC'));
-  return same && parts.length > base.length ? parts.slice(base.length) : null;
+  return parts.slice(base.split('/').length);
 }
 
 /** `folder` 안에 있는가. 폴더 자신은 아니다. */

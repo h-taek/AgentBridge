@@ -1,3 +1,4 @@
+import { parentRef } from '../../../core/ref';
 // 노트북 탭(spec/02 6.3절 노트북 탭). 셀이 위에서부터 늘어서고, 코드 셀은 편집기와 출력, 마크다운 셀은 렌더한 글(두 번 누르면
 // 고친다)이다. 저장 · 바깥 변경 · 충돌은 편집기 탭과 같은 FileDoc이 맡는다 — 화면은 노트북을 글로 내주고(getText) 받는다(setText).
 // 고치기 전에는 읽은 글을 그대로 내줘 열기만 해도 파일 모양이 바뀌지 않게 한다.
@@ -66,7 +67,7 @@ export function NotebookBody(props: BodyProps) {
   const indexOf = (key: string) => nb.cells.findIndex((c) => c.key === key);
 
   // ─── 커널 ───
-  const folder = () => doc.path.slice(0, doc.path.lastIndexOf('/')) || '/';
+  const folder = () => parentRef(doc.path) ?? doc.path;
   const [specs, setSpecs] = createSignal<KernelSpec[] | null>(null);
   const [status, setStatus] = createSignal<KernelStatus>('off');
   const [running, setRunning] = createStore<Record<string, boolean>>({});

@@ -1,3 +1,4 @@
+import { path as paths } from '@ergane/ui/platform';
 import { parser } from '@lezer/javascript';
 import { homeDir } from '@tauri-apps/api/path';
 import { homeOf } from '../../../core/home';
@@ -128,7 +129,7 @@ function standing(tabId: string, sessionId: string): string {
   if (!opener) return '사용자가 연 탭';
   return opener === sessionId ? '이 세션이 연 탭' : '다른 세션이 연 탭';
 }
-const homeFor = async (device: Device): Promise<string | null> => (device === LOCAL ? homeDir() : homeOf(device));
+const homeFor = async (device: Device): Promise<string | null> => (device === LOCAL ? homeDir().then(paths.read) : homeOf(device));
 async function resolveAddress(address: string, workspacePath: string): Promise<string> {
   const device = deviceOf(workspacePath);
   const target = classifyAddress(address, rootsOf(workspacePath).map(pathOf), await homeFor(device));
@@ -146,17 +147,18 @@ async function ready(id: string, label: string): Promise<void> {
   catch { throw new Error(`${label} 탭의 페이지를 열지 못했다.`); }
   await opening.get(id);
 }
-async function filePaths(paths: string[], ctx: Context): Promise<string[]> {
+async function filePaths(inputs: string[], ctx: Context): Promise<string[]> {
   const session = Object.values(state.sessions).flat().find((item) => item.sessionId === ctx.sessionId);
   const device = deviceOfSession(ctx.sessionId);
   const resolved: string[] = [];
-  for (const path of paths) {
-    if (path.startsWith('/')) resolved.push(path);
+  for (const input of inputs) {
+    const path = paths.read(input);
+    if (paths.isAbsolute(path)) resolved.push(path);
     else if (path.startsWith('~')) {
-      resolved.push(`${((await homeFor(device)) ?? '').replace(/\/+$/, '')}${path.slice(1)}` || '/');
+      resolved.push(paths.join((await homeFor(device)) ?? '/', path.slice(1).replace(/^[\\/]/, '')));
     } else {
       if (!session?.cwd) throw new Error(`${path}: 세션 작업 폴더를 알 수 없어 상대 경로를 풀지 못했다.`);
-      resolved.push(`${pathOf(session.cwd).replace(/\/+$/, '')}/${path}`);
+      resolved.push(paths.read(paths.join(pathOf(session.cwd), path)));
     }
   }
   return resolved;

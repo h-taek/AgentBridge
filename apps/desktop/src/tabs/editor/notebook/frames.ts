@@ -1,3 +1,4 @@
+import { path as paths } from '@ergane/ui/platform';
 // 노트북의 HTML · JS 출력을 그리는 격리된 틀(spec/03 14절 보안 경계). 출력마다 HTML 파일을 임시 폴더에 쓰고, core 뷰어 서버
 // (127.0.0.1의 다른 출처)가 그 폴더를 내보낸다. 앱 화면과 출처가 달라 틀 안 스크립트는 앱 명령을 부르지 못한다. 앱 문서의 CSP도
 // 그 출처의 틀만 허용한다(`frame-src http://127.0.0.1:*`). 틀은 출력을 감싼 칸의 높이를 부모에 알린다(`abNbHeight`) — 문서 높이는
@@ -39,8 +40,8 @@ export class FrameHost {
 
   private folder(): Promise<string> {
     this.root ??= (async () => {
-      const tmp = (await tempDir()).replace(/\/+$/, '');
-      const base = `${tmp}/ergane-notebook`;
+      const tmp = paths.read(await tempDir());
+      const base = paths.join(tmp, 'ergane-notebook');
       await fsCreate(base, true).catch(ignore);
       const dir = `${base}/${this.tabId}`;
       await fsCreate(dir, true).catch(ignore);

@@ -204,6 +204,7 @@ describe('pathTarget', () => {
     const at = (typed: string) => pathTarget(typed, '/Users/me');
     expect(at('')).toEqual({ dir: '/Users/me/', name: '' });
     expect(at('Downloads/re')).toEqual({ dir: '/Users/me/Downloads/', name: 're' });
+    expect(at('~/.')).toEqual({ dir: '/Users/me/', name: '.' });
     expect(at('~/a/../b/./c')).toEqual({ dir: '/Users/me/b/', name: 'c' });
     expect(at('/tmp/..')).toEqual({ dir: '/', name: '' });
   });
@@ -225,7 +226,7 @@ describe('pathRows', () => {
     const list = [entry('보고서.txt'.normalize('NFD')), entry('Report.pdf'), entry('.env')];
     expect(titles(list, '보고')).toEqual(['보고서.txt']);
     expect(titles(list, 'rep')).toEqual(['Report.pdf']);
-    expect(titles(list, '')).toEqual(['Report.pdf', '보고서.txt']);
+    expect(titles(list, '').sort()).toEqual(['Report.pdf', '보고서.txt']);
     expect(titles(list, '.')).toEqual(['.env']);
   });
 

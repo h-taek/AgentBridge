@@ -1,3 +1,4 @@
+import { nameOf } from '../../../core/ref';
 // 파일 이름 → 문법 색. VS Code의 문법(TextMate, @shikijs/langs)과 Dark+ 색(Dark Modern이 쓰는 색)을 그대로 쓴다. 문법은 언어마다 따로 불러온다.
 // 정규식은 자바스크립트 엔진으로 돌린다 — 앱의 CSP가 WebAssembly를 막는다.
 import { createJavaScriptRegexEngine } from '@shikijs/engine-javascript';
@@ -157,7 +158,7 @@ const byExtension = new Map(Object.entries(LANGUAGES).flatMap(([id, l]) => l.ext
 
 /** 파일 이름으로 언어를 고른다. 모르는 이름이면 null. */
 export function languageOf(path: string): string | null {
-  const name = path.slice(path.lastIndexOf('/') + 1);
+  const name = nameOf(path);
   const ext = /\.([^.]+)$/.exec(name)?.[1].toLowerCase();
   if (ext === 'csv' || ext === 'tsv') return ext;
   for (const [id, l] of Object.entries(LANGUAGES)) if (l.name?.test(name)) return id;

@@ -11,7 +11,7 @@ import { onAppSettings, readAppSettings } from '../../app_store/api';
 import { DEFAULT_APP_SETTINGS } from '../../app_store/files';
 import { insertion } from '@ergane/ui/mention';
 import { attachSession, connOf, on, onReady, request } from '../../core/client';
-import { deviceOf, LOCAL, pathOf } from '../../core/ref';
+import { nameOf, deviceOf, LOCAL, pathOf } from '../../core/ref';
 import { uploadTemp } from '../../core/upload';
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
@@ -140,7 +140,7 @@ export function SessionBody(props: {
           const saved = (await request('attachment.import', { workspaceId, sessionId: ctl.sessionId ?? '', path: device === LOCAL ? p : await uploadTemp(device, p) })).path;
           parts.push(insertionOf(saved));
         } catch (e) {
-          failed ??= t('session.drop.failed', [p.split('/').pop() || p, errorText(e)]);
+          failed ??= t('session.drop.failed', [nameOf(p) || p, errorText(e)]);
         }
       }
     } finally {
@@ -176,7 +176,7 @@ export function SessionBody(props: {
         if (!workspaceId) throw new Error(t('session.drop.noWorkspace'));
         await request('attachment.import', { workspaceId, sessionId, path: p });
       } catch (e) {
-        void toast({ kind: 'error', message: t('session.drop.failed', [p.split('/').pop() || p, errorText(e)]) });
+        void toast({ kind: 'error', message: t('session.drop.failed', [nameOf(p) || p, errorText(e)]) });
       }
     }
   }

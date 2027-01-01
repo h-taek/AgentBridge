@@ -3,7 +3,7 @@ import { createEffect, createSignal, on, onCleanup, onMount, Show, untrack } fro
 import { buildPagePrompt, buildViewerPrompt } from '@ergane/ui/payload';
 import { on as onCore, onReady, request } from '../../core/client';
 import { reach } from '../../core/ports';
-import { deviceOf, LOCAL, pathOf } from '../../core/ref';
+import { displayPath, parentRef, samePath, deviceOf, LOCAL, pathOf } from '../../core/ref';
 import { t } from '../../i18n';
 import { fsList, fsRealPath } from '../../panels/files/api';
 import { state } from '../../state/store';
@@ -22,8 +22,8 @@ const viewers = new Map<string, (url: string) => Promise<string | null>>();
 export const viewerFile = (tabId: string, url: string): Promise<string | null> => viewers.get(tabId)?.(url) ?? Promise.resolve(null);
 
 async function fileExists(path: string): Promise<boolean> {
-  const at = path.lastIndexOf('/');
-  try { return (await fsList(path.slice(0, at) || '/')).some((e) => e.path === path); }
+  const parent = parentRef(path);
+  try { return parent !== null && (await fsList(parent)).some((e) => samePath(e.path, path)); }
   catch { return false; }
 }
 
@@ -166,10 +166,10 @@ export function FileViewer(props: {
 
   const source = () => <><Show when={fresh()}><span class="bfresh" title={t('browser.freshHint')} data-probe="browser.top.fresh"><Icon name="check" size={12} />{t('browser.fresh')}</span></Show><span class="ib" role="button" title={t('browser.source')} data-probe="browser.top.source" onClick={() => props.onSource(page())}><Icon name="file" size={15} /></span></>;
   return <>
-    <Show when={src()} fallback={<AddressBar value={pathOf(page())} icon="file" onSubmit={props.onSubmit} error={props.addressError} right={source()} />}>
+    <Show when={src()} fallback={<AddressBar value={displayPath(page())} icon="file" onSubmit={props.onSubmit} error={props.addressError} right={source()} />}>
       {(url) => <WebPage
         tabId={props.tabId} workspacePath={props.workspacePath} url={url()} loadUrl={url()}
-        display={viewingFile() ? { value: pathOf(page()), icon: 'file' } : undefined} extraRight={viewingFile() ? source() : undefined}
+        display={viewingFile() ? { value: displayPath(page()), icon: 'file' } : undefined} extraRight={viewingFile() ? source() : undefined}
         visible={props.visible && pageState() !== 'missing'} hideStage={pageState() === 'missing'} focused={props.focused}
         onSubmit={props.onSubmit} addressError={props.addressError} onReport={(address, title) => { if (!viewingFile() && new URL(address).origin !== new URL(url()).origin) props.onWebReport?.(address, title); }} onFocus={props.onFocus}
         candidates={() => viewingFile() ? fileCandidates(state.sessions[props.workspacePath] ?? [], page()) : webCandidates(state.sessions[props.workspacePath] ?? [])}

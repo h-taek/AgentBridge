@@ -1,3 +1,4 @@
+import { readRef } from '../../core/ref';
 // 편집기 탭(계획 6절 D4.2, spec/02 6.3절): openFileTab이 여는 탭. 탭은 파일 경로만 되살린다(계획 4.2절).
 import { t } from '../../i18n';
 import { basename, findTab } from '../../state/actions';
@@ -21,7 +22,7 @@ export default defineTabKind<EditorTabData>({
   serialize: (data) => ({ path: data.path }),
   restore: (json) => {
     const path = (json as { path?: unknown } | null)?.path;
-    return typeof path === 'string' && path ? { path } : null;
+    return typeof path === 'string' && path ? { path: readRef(path) } : null;
   },
   // 닫기·끝내기 확인을 모을 때 걸린 저장을 먼저 마친다(그동안 더 친 글까지, 5초 시한). 그래도 남은 수정 — 띠(바깥 변경과
   // 어긋남·저장 충돌)나 저장 오류 — 이거나 시한을 넘기면 '내 수정 버림'을 묻는다.

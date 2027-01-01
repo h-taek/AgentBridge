@@ -1,3 +1,5 @@
+import { path as paths } from '@ergane/ui/platform';
+import { displayPath } from '../../core/ref';
 // 검색 창의 순수 규칙(spec/02 6.4절): 입력 해석, 묶음별 결과 줄 만들기, 찾은 글자 나누기, 경로로 열기의 경로 읽기. 화면(Search.tsx)과 core·파일 요청은 모른다.
 import type { Harness, SearchConversationHit, SessionActivity, SessionListItem } from '@ergane/ui/protocol';
 import type { ContextDoc } from '../../state/model';
@@ -55,30 +57,22 @@ export function parseInput(raw: string): Parsed {
   return { commandsOnly: false, text: raw.trim(), path: null };
 }
 
-/** `.`·`..` 마디를 없앤 폴더 경로(`/`로 끝난다). 백엔드는 두 마디가 든 경로를 받지 않는다. */
-function collapse(dir: string): string {
-  const out: string[] = [];
-  for (const part of dir.split('/')) {
-    if (part === '..') out.pop();
-    else if (part !== '' && part !== '.') out.push(part);
-  }
-  return out.length === 0 ? '/' : `/${out.join('/')}/`;
-}
-
 /** '$' 뒤의 글을 보일 폴더와 거를 이름으로 나눈다. `/`나 `~`로 시작하지 않으면 홈 폴더 기준이다. */
 export function pathTarget(typed: string, home: string): { dir: string; name: string } {
   let text = typed.trim();
-  if (!/^(\/|~(\/|$))/.test(text)) text = `~/${text}`;
+  if (paths.isWindows(text) || paths.isWindows(home)) text = text.replaceAll('\\', '/');
+  if (!paths.isAbsolute(text) && !/^~(\/|$)/.test(text)) text = `~/${text}`;
   // 이름 자리의 '..'은 거를 이름이 아니라 윗 폴더다.
   if (text.endsWith('/..')) text = `${text}/`;
-  const { dir, name } = splitTyped(text, home);
-  return { dir: collapse(dir), name };
+  return splitTyped(text, home);
 }
 
 /** 보이는 폴더 경로: 홈 아래는 `~`로 줄인다. 끝의 `/`는 그대로다. */
 export function tildeDir(dir: string, home: string): string {
-  const base = home.replace(/\/$/, '');
-  return base !== '' && dir.startsWith(`${base}/`) ? `~${dir.slice(base.length)}` : dir;
+  if (!home || home === '/') return dir;
+  if (paths.equal(home, dir)) return dir.endsWith('/') ? '~/' : dir;
+  if (!paths.isUnder(home, dir)) return dir;
+  return `~/${paths.relative(home, dir)}${dir.endsWith('/') ? '/' : ''}`;
 }
 
 const fold = (s: string) => s.toLocaleLowerCase();
@@ -181,7 +175,7 @@ export function fileRows(found: readonly FsFound[]): Row[] {
     rows.push({
       key: `file:${f.path}`,
       group: 'files',
-      title: f.relative.slice(f.relative.lastIndexOf('/') + 1),
+      title: paths.name(f.relative),
       sub: f.relative,
       icon: 'file',
       target: { kind: 'file', path: f.path },
@@ -197,7 +191,7 @@ export function fileRows(found: readonly FsFound[]): Row[] {
 export function pathRows(entries: readonly FsEntry[], name: string, at: string, shown: string): Row[] {
   const exact = foldName(name);
   const same = (e: FsEntry) => Number(foldName(e.name) === exact);
-  const sub = shown.replace(/(.)\/$/, '$1').normalize('NFC');
+  const sub = displayPath(at, shown.replace(/(.)\/$/, '$1').normalize('NFC'));
   return entriesShown(entries, name)
     .sort((a, b) => same(b) - same(a) || Number(b.isDir) - Number(a.isDir) || collator.compare(a.name, b.name))
     .map((e) => ({

@@ -1,3 +1,4 @@
+import { path as paths } from '@ergane/ui/platform';
 // core notice → 알림(spec/03 5.5절). 문장과 단추 이름은 공용 사전으로 만들고(5.1절), 화면은 같은 알림을 연결마다 한 번만 보인다.
 // '다시 표시 안 함'(mute) 단추는 core에 알리고 그 종류를 앱 설정 mutedNotices에 남긴다. settings-invalid의 '파일 열기'는
 // core 설정 파일을 편집기 탭으로 연다. 앱 저장소 파일이 깨져 옮긴 것도 여기서 알린다.
@@ -60,7 +61,7 @@ async function mute(kind: NoticeKind): Promise<void> {
 
 async function openCoreSettings(device: Device): Promise<void> {
   const root = device === LOCAL ? await call<string>('core_link_root') : `${homeOf(device) ?? ''}/ergane`;
-  openFileTab(refOf(device, `${root.replace(/\/$/, '')}/settings.json`));
+  openFileTab(refOf(device, paths.join(root, 'settings.json')));
 }
 
 export function startNotices(): () => void {

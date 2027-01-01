@@ -6,7 +6,7 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { readAppSettings } from '../../app_store/api';
 import { on } from '../../core/client';
 import { online } from '../../core/devices';
-import { deviceOf, LOCAL } from '../../core/ref';
+import { readRef, deviceOf, LOCAL } from '../../core/ref';
 import { uploadTemp } from '../../core/upload';
 import { isNoFolder, scratchpadPath } from '../../shell/scratchpad';
 import { t } from '../../i18n';
@@ -253,7 +253,7 @@ export function NewSession() {
   const pickFiles = async () => {
     try {
       const picked = await openDialog({ multiple: true, directory: false });
-      if (picked && picked.length > 0) await attach(picked);
+      if (picked && picked.length > 0) await attach(picked.map(readRef));
     } catch (e) {
       void toast({ kind: 'error', message: errorText(e) });
     }

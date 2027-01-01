@@ -1,3 +1,4 @@
+import { nameOf } from '../../core/ref';
 // 오른쪽 패널 GitHub 쪽의 몸(spec/02 6.7절, 목업 06 .ghv). VS Code GitHub Pull Requests and Issues 확장처럼, 초점 워크스페이스
 // 레포의 PR 세 묶음과 이슈 두 묶음을 보인다. PR 줄을 누르면 가운데 PR 탭, 펼치면 Description과 바뀐 파일(누르면 diff 탭),
 // 줄에 올리면 Checkout. 이슈 줄에 올리면 Start Working on Issue. 이름은 그 확장의 영어 공식 이름이다.
@@ -29,7 +30,7 @@ const MARK: Record<Exclude<Checks, 'none'>, { glyph: string; cls: string; label:
   failed: { glyph: '✕', cls: 'no', label: 'github.pr.checks.failed' },
 };
 
-const basename = (p: string) => p.slice(p.lastIndexOf('/') + 1);
+const basename = nameOf;
 
 function FileRow(props: { h: GithubHandle; number: number; file: PrFile }) {
   const on = () => {

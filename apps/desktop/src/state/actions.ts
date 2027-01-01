@@ -1,3 +1,4 @@
+import { containsPath, deviceOf, joinRef, nameOf, pathOf, readRef, relativeTo, samePath } from '../core/ref';
 // 앱 상태 규칙(계획 3.4절). 모두 `(s, …) => AppState` 순수 함수이고 받은 상태를 고치지 않는다. store.ts가 같은 이름으로 감싼다.
 //
 // 규칙(시험 대상):
@@ -49,8 +50,8 @@ function draft(s: AppState): AppState {
 }
 
 export function basename(path: string): string {
-  const parts = path.replace(/\/+$/, '').split('/');
-  return parts[parts.length - 1] || path;
+  const name = pathOf(path);
+  return name === '/' ? deviceOf(path) || name : nameOf(path) || name;
 }
 
 const HARNESS_NAME = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode', hermes: 'Hermes' } as const;
@@ -186,7 +187,7 @@ export function emptyWorkspace(path: string): WorkspaceView {
 // ─── 찾기 ───
 
 export function findWorkspace(s: AppState, path: string | null): WorkspaceView | undefined {
-  return path === null ? undefined : s.workspaces.find((w) => w.path === path);
+  return path === null ? undefined : s.workspaces.find((w) => samePath(w.path, path));
 }
 
 /** 탭 칸을 가진 자리: 메인 창의 워크스페이스 카드이거나 새 창. */
@@ -294,6 +295,7 @@ export function pendingSplitShown(s: AppState): boolean {
 
 /** `stay`면 보던 화면(center)과 초점을 옮기지 않고 목록에만 더한다(새 세션 화면이 세션을 시작하기 전에 폴더를 열 때). */
 export function openWorkspace(s: AppState, path: string, opts: { stay?: boolean; now?: string } = {}): AppState {
+  path = findWorkspace(s, path)?.path ?? Object.keys(s.parked).find((saved) => samePath(saved, path)) ?? readRef(path);
   const n = draft(s);
   n.opened[path] = opts.now ?? new Date().toISOString();
   if (!findWorkspace(n, path)) {
@@ -982,7 +984,7 @@ export function startSession(s: AppState, workspacePath: string, pending: Pendin
 /** 파일·경로가 든 워크스페이스. 어느 워크스페이스 안도 아니면 초점이 있는 창의 워크스페이스. */
 function workspaceFor(s: AppState, filePath: string): string | null {
   const inside = s.workspaces
-    .filter((w) => filePath === w.path || filePath.startsWith(w.path.replace(/\/?$/, '/')))
+    .filter((w) => containsPath(w.path, filePath))
     .sort((a, b) => b.path.length - a.path.length)[0];
   return inside?.path ?? activePath(s) ?? s.workspaces[0]?.path ?? null;
 }
@@ -1027,7 +1029,7 @@ export function openFileTab(s: AppState, filePath: string, opts: { line?: number
     title: basename(filePath),
     data: opts.line === undefined ? { path: filePath } : { path: filePath, line: opts.line },
   };
-  return openOrFocus(s, path, tab, (t) => (t.data as { path?: string }).path === filePath, opts);
+  return openOrFocus(s, path, tab, (t) => samePath((t.data as { path?: string }).path ?? '', filePath), opts);
 }
 
 /**
@@ -1037,7 +1039,7 @@ export function openFileTab(s: AppState, filePath: string, opts: { line?: number
 export function openFileTabIn(s: AppState, filePath: string, groupId: string, zone: Zone): AppState {
   const w = viewOfGroup(s, groupId);
   if (!w) return s;
-  const same = w.groups[groupId].tabs.find((t) => t.kind === 'editor' && (t.data as { path?: string }).path === filePath);
+  const same = w.groups[groupId].tabs.find((t) => t.kind === 'editor' && samePath((t.data as { path?: string }).path ?? '', filePath));
   const tab: Tab = same ?? { id: newId('t'), kind: 'editor', title: basename(filePath), data: { path: filePath } };
   const n = same ? focusTab(s, same.id) : openTab(s, w.path, tab, { groupId });
   return zone === 'center' ? n : dropTab(n, tab.id, groupId, zone);
@@ -1047,8 +1049,7 @@ export function openFileTabIn(s: AppState, filePath: string, groupId: string, zo
  * 파일·폴더 이름이 바뀌었다(파일 패널). 그 경로나 그 아래 파일을 연 편집기 탭의 경로와 제목을 따라 바꾼다(VS Code와 같음).
  */
 export function renameFileTabs(s: AppState, from: string, to: string): AppState {
-  const prefix = from.endsWith('/') ? from : `${from}/`;
-  const moved = (p: string) => (p === from ? to : p.startsWith(prefix) ? to + p.slice(from.length) : null);
+  const moved = (p: string) => samePath(from, p) ? to : containsPath(from, p) ? joinRef(to, relativeTo(from, p)) : null;
   let n: AppState | null = null;
   for (const [wi, w] of allViews(s).entries()) {
     for (const [gid, g] of Object.entries(w.groups)) {
@@ -1225,7 +1226,7 @@ export function restore(json: unknown): AppState {
     const area = restoreArea(raw);
     if (!area) continue;
     n.workspaces.push({
-      path: raw.path,
+      path: readRef(raw.path),
       workspaceId: typeof raw.workspaceId === 'string' ? raw.workspaceId : null,
       title: typeof raw.title === 'string' ? raw.title : basename(raw.path),
       ...area,
@@ -1234,29 +1235,29 @@ export function restore(json: unknown): AppState {
   // 새 창. 이 기능이 없던 때의 저장본에는 없다. 한 탭이나 한 세션이 두 창에 있으면 앞의 것만 남긴다.
   for (const raw of Array.isArray(json.windows) ? json.windows : []) {
     if (!isObj(raw) || typeof raw.id !== 'string' || typeof raw.path !== 'string') continue;
-    if (!findWorkspace(n, raw.path) || n.windows.some((w) => w.id === raw.id)) continue;
+    const workspace = findWorkspace(n, raw.path);
+    if (!workspace || n.windows.some((w) => w.id === raw.id)) continue;
     const area = restoreArea(raw, (tab) => !findTab(n, tab.id) && !findSessionTab(n, sessionIdOf(tab) ?? ''));
-    if (area && tabsOf(area).length > 0) n.windows.push({ id: raw.id, path: raw.path, bounds: restoreBounds(raw.bounds), ...area });
+    if (area && tabsOf(area).length > 0) n.windows.push({ id: raw.id, path: workspace.path, bounds: restoreBounds(raw.bounds), ...area });
   }
   if (Array.isArray(json.parked)) {
     for (const raw of json.parked) {
-      if (!isObj(raw) || typeof raw.path !== 'string' || findWorkspace(n, raw.path) || raw.path in n.parked) continue;
-      n.parked[raw.path] = {
+      if (!isObj(raw) || typeof raw.path !== 'string' || findWorkspace(n, raw.path) || readRef(raw.path) in n.parked) continue;
+      n.parked[readRef(raw.path)] = {
         title: typeof raw.title === 'string' ? raw.title : basename(raw.path),
         workspaceId: typeof raw.workspaceId === 'string' ? raw.workspaceId : null,
       };
     }
   }
   if (isObj(json.opened)) {
-    for (const [path, at] of Object.entries(json.opened)) if (typeof at === 'string' && known0(n, path)) n.opened[path] = at;
+    for (const [path, at] of Object.entries(json.opened)) if (typeof at === 'string' && known0(n, readRef(path))) n.opened[readRef(path)] = at;
   }
   // 왼쪽 목록 순서: 저장된 순서에서 아는 경로만, 빠진 워크스페이스는 뒤에 붙인다(옛 저장본은 윗단 탭 순서).
   const known = new Set([...n.workspaces.map((w) => w.path), ...Object.keys(n.parked)]);
-  const order = Array.isArray(json.listed) ? json.listed.filter((p): p is string => typeof p === 'string' && known.has(p)) : [];
+  const order = Array.isArray(json.listed) ? json.listed.filter((p): p is string => typeof p === 'string').map(readRef).filter((p) => known.has(p)) : [];
   n.listed = [...new Set([...order, ...known])];
-  if (typeof json.focusPath === 'string' && findWorkspace(n, json.focusPath)) n.focusPath = json.focusPath;
-  else n.focusPath = n.workspaces[0]?.path ?? null;
-  const group = json.sideBySide;
+  n.focusPath = (typeof json.focusPath === 'string' ? findWorkspace(n, json.focusPath)?.path : undefined) ?? n.workspaces[0]?.path ?? null;
+  const group = Array.isArray(json.sideBySide) ? json.sideBySide.map((p) => typeof p === 'string' ? findWorkspace(n, p)?.path : undefined) : null;
   if (Array.isArray(group) && group.length >= 2 && new Set(group).size === group.length && group.every((p) => typeof p === 'string' && findWorkspace(n, p))) {
     n.sideBySide = group as string[];
   }

@@ -4,7 +4,7 @@
 //
 // 메인 창과 새 창(Detached.tsx)이 같은 칸(LayoutView)을 쓴다. 탭 몸체는 여기서 그리지 않는다(Bodies.tsx).
 import { For, Index, Show, createEffect, createMemo, createSignal, onMount, type JSX } from 'solid-js';
-import { deviceOf, pathOf } from '../core/ref';
+import { displayPath, nameOf, deviceOf } from '../core/ref';
 import { t } from '../i18n';
 import { openMenu } from '../overlays';
 import { allViews, equalSizes, findTab, findWorkspace, isPinnedTab, sessionIdOf, viewAt, visibleWorkspaces, pendingSplitShown, type ViewRef, type Zone } from '../state/actions';
@@ -287,9 +287,9 @@ function EmptySplit() {
         <div class="es-list">
           <For each={others()}>
             {(w) => (
-              <button type="button" class="es-row" title={pathOf(w.path)} onClick={() => focusWorkspace(w.path)}>
+              <button type="button" class="es-row" title={displayPath(w.path)} onClick={() => focusWorkspace(w.path)}>
                 <Icon name="folder" size={14} />
-                <span>{w.path.split('/').pop()}</span>
+                <span>{nameOf(w.path) || displayPath(w.path)}</span>
               </button>
             )}
           </For>

@@ -1,7 +1,7 @@
 // 작업 공간 구성 파일(`layout.json`, spec/03 6.3절)의 순수 규칙: 읽기 · 검사 · 경로 풀기 · 고쳐 쓰기. 파일은 사용자와 에이전트도
 // 고치므로 모르는 칸은 그대로 남긴다. 적힌 경로에는 기기가 없다. 화면이 쓰는 경로(core/ref.ts)로 풀 때 붙인다.
-import { deviceOf, pathOf, refOf } from '../../core/ref';
-import { isUnder } from './tree';
+import { path as paths } from '@ergane/ui/platform';
+import { containsPath, deviceOf, joinRef, pathOf, refOf, relativeTo, samePath } from '../../core/ref';
 
 export interface Section {
   name: string;
@@ -26,7 +26,7 @@ export function parseLayout(text: string): Raw {
   const raw: unknown = JSON.parse(text);
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('{ }');
   const { folders = [], sections = [] } = raw as Record<string, unknown>;
-  if (!texts(folders) || !folders.every((f) => f.startsWith('/'))) throw new Error('folders');
+  if (!texts(folders) || !folders.every(paths.isAbsolute)) throw new Error('folders');
   if (!Array.isArray(sections)) throw new Error('sections');
   sections.forEach((s: unknown, i) => {
     const { name, items = [] } = (s ?? {}) as Record<string, unknown>;
@@ -36,19 +36,13 @@ export function parseLayout(text: string): Raw {
   return raw as Raw;
 }
 
-/** `.` · `..` · 겹친 `/` · 끝의 `/`를 푼다. */
-function normal(path: string): string {
-  const out: string[] = [];
-  for (const part of path.split('/')) {
-    if (part === '..') out.pop();
-    else if (part && part !== '.') out.push(part);
-  }
-  return `/${out.join('/')}`;
-}
-
 /** 적힌 경로를 화면 경로로. 상대 경로는 프로젝트 폴더 기준이다. */
-const resolve = (workspacePath: string, written: string) =>
-  refOf(deviceOf(workspacePath), normal(written.startsWith('/') ? written : `${pathOf(workspacePath)}/${written}`));
+function resolve(workspacePath: string, written: string): string {
+  const folder = pathOf(workspacePath);
+  const input = paths.isWindows(folder) ? written.replaceAll('\\', '/') : written;
+  const absolute = paths.isAbsolute(input) ? input : paths.join(folder, input);
+  return refOf(deviceOf(workspacePath), paths.normalize(absolute) ?? absolute);
+}
 
 export function resolveLayout(workspacePath: string, raw: Raw): Layout {
   const once = (seen: Set<string>) => (p: string) => !seen.has(p) && !!seen.add(p);
@@ -83,10 +77,13 @@ export function withMoved(workspacePath: string, raw: Raw, moves: readonly { fro
   const fix = (written: string) => {
     let at = resolve(workspacePath, written);
     const before = at;
-    for (const m of moves) if (isUnder(at, m.from)) at = m.to + at.slice(m.from.length);
+    for (const m of moves) {
+      if (samePath(at, m.from)) at = m.to;
+      else if (containsPath(m.from, at)) at = joinRef(m.to, relativeTo(m.from, at));
+    }
     if (at === before) return written;
     changed = true;
-    return !written.startsWith('/') && isUnder(at, workspacePath) ? at.slice(workspacePath.length + 1) : pathOf(at);
+    return !paths.isAbsolute(written) && containsPath(workspacePath, at) ? relativeTo(workspacePath, at) : pathOf(at);
   };
   const next: Raw = { ...raw };
   if (raw.folders) next.folders = raw.folders.map(fix);

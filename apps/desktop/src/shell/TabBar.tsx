@@ -10,7 +10,7 @@ import { dropWorkspace as dropWorkspaceAction, findWorkspace } from '../state/ac
 import { focusWorkspace, setCenter, setLeft, setRightPanel, state, closeSplit, moveWorkspace, dropWorkspace } from '../state/store';
 import { Icon } from '../ui/icons';
 import { copyText, pickWorkspaceFolder, requestCloseWorkspaces, revealInFinder } from './actions';
-import { deviceOf, LOCAL, pathOf } from '../core/ref';
+import { displayPath, deviceOf, LOCAL } from '../core/ref';
 import { HostMark } from '../ui/HostMark';
 import { workspaceName } from './scratchpad';
 
@@ -141,7 +141,7 @@ async function workspaceMenu(path: string, anchor: DOMRect): Promise<void> {
     case 'reveal':
       return void revealInFinder(path);
     case 'copy':
-      return void copyText(pathOf(path));
+      return void copyText(displayPath(path));
   }
 }
 
@@ -312,7 +312,7 @@ function WorkspaceTab(props: { path: string; inPair?: boolean }) {
       role="tab"
       tabindex={tabbable() ? 0 : -1}
       aria-selected={focused()}
-      title={pathOf(props.path)}
+      title={displayPath(props.path)}
       data-probe="shell.tabbar.tab"
       data-path={props.path}
       onClick={() => {

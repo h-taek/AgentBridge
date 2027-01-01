@@ -9,7 +9,7 @@ import { AppError } from '../../invoke';
 import { toast } from '../../overlays';
 import { state } from '../../state/store';
 import { onHostReady } from '../../core/devices';
-import { deviceOf, splitRef } from '../../core/ref';
+import { joinRef, deviceOf, splitRef } from '../../core/ref';
 import { scratchpadPath } from '../../shell/scratchpad';
 import {
   fsCreate,
@@ -57,7 +57,7 @@ export function outsideItems(workspacePath: string): string[] {
 export function layoutPath(workspacePath: string): string | null {
   const id = state.workspaces.find((w) => w.path === workspacePath)?.workspaceId;
   const pad = scratchpadPath(deviceOf(workspacePath));
-  return id && pad ? `${parentOf(pad)}/workspaces/${splitRef(id).path}/layout.json` : null;
+  return id && pad ? joinRef(parentOf(pad), 'workspaces', splitRef(id).path, 'layout.json') : null;
 }
 
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
