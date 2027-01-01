@@ -1,5 +1,6 @@
 # 운영체제에 묶인 기본 동작(spec/03 15.2절). core와 데스크톱 백엔드가 같이 쓴다. 다른 크레이트를 모른다.
 # 버전은 0.0.0으로 둔다: 데스크톱은 따로 둔 Cargo.lock에 이 크레이트를 적으므로, core 버전을 따라가면 올릴 때마다 그 잠금 파일이 어긋난다.
+# `serde_json`은 워크스페이스 설정을 물려받지 않는다: 그 `preserve_order`가 데스크톱의 JSON까지 바꾼다.
 [package]
 name = "ergane-platform"
 version = "0.0.0"
@@ -17,7 +18,12 @@ getrandom.workspace = true
 libc.workspace = true
 unicode-normalization.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+serde_json = "1.0.157"
+windows-sys.workspace = true
+
 [dev-dependencies]
+serde_json = "1.0.157"
 tempfile.workspace = true
 
 [lints]

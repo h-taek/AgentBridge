@@ -14,6 +14,8 @@ use tokio::sync::Mutex;
 #[cfg_attr(windows, path = "win.rs")]
 #[cfg_attr(not(windows), path = "mac.rs")]
 mod imp;
+#[cfg(any(windows, test))]
+mod shim;
 
 /// 환경 변수. Windows는 이름의 대소문자를 가리지 않으므로 모두 대문자로 담는다(`PATH`).
 pub type Env = BTreeMap<String, String>;

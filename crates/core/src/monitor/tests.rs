@@ -547,14 +547,9 @@ fn colors_take_only_hex() {
     assert_eq!(series[0].color.as_deref(), Some("#123456"));
 }
 
-fn alive(pid: i32) -> bool {
-    // SAFETY: 신호 0은 존재만 본다.
-    unsafe { libc::kill(pid, 0) == 0 }
-}
-
-async fn gone(pid: i32) -> bool {
+async fn gone(pid: u32) -> bool {
     for _ in 0..40 {
-        if !alive(pid) {
+        if !ergane_platform::process::alive(pid) {
             return true;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -566,43 +561,43 @@ async fn gone(pid: i32) -> bool {
 #[tokio::test]
 async fn run_once_reads_the_item_and_leaves_no_process_behind() {
     use std::time::Duration;
+    // 차례로: 자식을 남기고 항목을 내는 명령, 자식과 함께 끝나지 않는 명령, 오류 글을 내고 3으로 끝나는 명령, 그것들의 시한(초).
+    let (leaves, hangs, fails, secs) = if cfg!(windows) {
+        (
+            r#"$p = Start-Process ping '-n 30 127.0.0.1' -PassThru -WindowStyle Hidden; Set-Content bg $p.Id; '{"kind":"text","title":"t","text":"ok"}'"#,
+            "$p = Start-Process ping '-n 30 127.0.0.1' -PassThru -WindowStyle Hidden; Set-Content slow $p.Id; Start-Sleep 30",
+            "[Console]::Error.WriteLine('nope'); exit 3",
+            5,
+        )
+    } else {
+        (
+            r#"sleep 30 >/dev/null 2>&1 & echo $! > bg; echo '{"kind":"text","title":"t","text":"ok"}'"#,
+            "sleep 30 & echo $! > slow; wait",
+            "echo nope >&2; exit 3",
+            1,
+        )
+    };
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path();
-    let item = watch::run_once(
-        r#"sleep 30 >/dev/null 2>&1 & echo $! > bg; echo '{"kind":"text","title":"t","text":"ok"}'"#,
-        cwd,
-        "k",
-        Duration::from_secs(5),
-    )
-    .await
-    .unwrap();
-    assert!(matches!(item.body, MonitorBody::Text { ref text } if text == "ok"));
-    let bg: i32 = std::fs::read_to_string(cwd.join("bg"))
-        .unwrap()
-        .trim()
-        .parse()
+    let left = |file: &str| -> u32 {
+        let pid = std::fs::read_to_string(cwd.join(file)).unwrap();
+        pid.trim().parse().unwrap()
+    };
+    let item = watch::run_once(leaves, cwd, "k", Duration::from_secs(5))
+        .await
         .unwrap();
-    assert!(gone(bg).await, "명령이 끝난 뒤 남은 자식");
+    assert!(matches!(item.body, MonitorBody::Text { ref text } if text == "ok"));
+    assert!(gone(left("bg")).await, "명령이 끝난 뒤 남은 자식");
 
     let started = std::time::Instant::now();
-    let e = watch::run_once(
-        "sleep 30 & echo $! > slow; wait",
-        cwd,
-        "k",
-        Duration::from_secs(1),
-    )
-    .await
-    .unwrap_err();
-    assert!(e.contains("1초 안에 끝나지 않았다"), "{e}");
-    assert!(started.elapsed() < Duration::from_secs(5));
-    let slow: i32 = std::fs::read_to_string(cwd.join("slow"))
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    assert!(gone(slow).await, "시간을 넘긴 명령의 자식");
+    let e = watch::run_once(hangs, cwd, "k", Duration::from_secs(secs))
+        .await
+        .unwrap_err();
+    assert!(e.contains(&format!("{secs}초 안에 끝나지 않았다")), "{e}");
+    assert!(started.elapsed() < Duration::from_secs(secs + 4));
+    assert!(gone(left("slow")).await, "시간을 넘긴 명령의 자식");
 
-    let e = watch::run_once("echo nope >&2; exit 3", cwd, "k", Duration::from_secs(5))
+    let e = watch::run_once(fails, cwd, "k", Duration::from_secs(5))
         .await
         .unwrap_err();
     assert_eq!(e, "명령이 3로 끝났다: nope");

@@ -147,7 +147,7 @@ write!(Stream);
 write!(WriteHalf);
 
 /// 이어진 두 끝(시험용).
-pub fn pair() -> io::Result<(Stream, Stream)> {
-    let (a, b) = imp::pair()?;
+pub async fn pair() -> io::Result<(Stream, Stream)> {
+    let (a, b) = imp::pair().await?;
     Ok((Stream(a), Stream(b)))
 }

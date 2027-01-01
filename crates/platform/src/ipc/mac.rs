@@ -56,6 +56,6 @@ pub fn closed_is_end(read: io::Result<()>) -> io::Result<()> {
     read
 }
 
-pub fn pair() -> io::Result<(Stream, Stream)> {
+pub async fn pair() -> io::Result<(Stream, Stream)> {
     UnixStream::pair()
 }

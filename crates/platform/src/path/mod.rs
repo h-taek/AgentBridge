@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 #[cfg_attr(windows, path = "win.rs")]
 #[cfg_attr(not(windows), path = "mac.rs")]
 mod imp;
+#[cfg(any(windows, test))]
+mod text;
 
 /// 링크를 풀고 디스크에 적힌 대소문자로 맞춘 절대 경로. 없는 경로면 실패다. 이름의 글자(NFC · NFD)는 바꾸지 않는다.
 pub fn real(path: &Path) -> io::Result<PathBuf> {
