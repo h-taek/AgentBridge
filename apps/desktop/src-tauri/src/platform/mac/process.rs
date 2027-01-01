@@ -9,12 +9,6 @@ pub fn terminate(pid: u32) {
     unsafe { libc::kill(pid as i32, libc::SIGTERM) };
 }
 
-/// 도는 셀을 멈추라고 알린다(Ctrl+C).
-pub fn interrupt(pid: u32) {
-    // SAFETY: 우리가 띄운 자식의 번호다.
-    unsafe { libc::kill(pid as i32, libc::SIGINT) };
-}
-
 /// 짧은 임시 폴더. Unix 소켓 경로는 104바이트를 넘지 못한다.
 pub fn short_temp_dir() -> PathBuf {
     "/tmp".into()

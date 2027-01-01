@@ -2,6 +2,7 @@
 //! `android-avd-boot.ts`와 같은 방식이다. SDK가 없으면 대신 설치하지 않고 '설치 필요' 안내만 한다.
 
 use std::collections::HashMap;
+use std::env::consts::EXE_SUFFIX;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -14,6 +15,7 @@ use tokio::process::{Child, Command};
 use super::process::{self, SHORT};
 use super::types::{DeviceInfo, DeviceState};
 use crate::error::{AppError, AppResult, IO, NOT_FOUND, UNAVAILABLE};
+use crate::platform::mobile as platform;
 
 /// 찾은 Android SDK 도구. `emulator`가 없으면 실제 기기만 쓸 수 있다.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,7 +24,7 @@ pub struct Sdk {
     pub emulator: Option<PathBuf>,
 }
 
-/// SDK 뿌리 후보: `ANDROID_HOME`, `ANDROID_SDK_ROOT`, macOS 기본 위치, Homebrew `android-commandlinetools`.
+/// SDK 뿌리 후보: `ANDROID_HOME`, `ANDROID_SDK_ROOT`, 운영체제의 기본 자리.
 pub fn sdk_roots(env: &dyn Fn(&str) -> Option<String>, home: &Path) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     for key in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
@@ -30,10 +32,7 @@ pub fn sdk_roots(env: &dyn Fn(&str) -> Option<String>, home: &Path) -> Vec<PathB
             roots.push(PathBuf::from(value));
         }
     }
-    roots.push(home.join("Library/Android/sdk"));
-    roots.push(PathBuf::from(
-        "/opt/homebrew/share/android-commandlinetools",
-    ));
+    roots.extend(platform::sdk_roots(home, env));
     roots
 }
 
@@ -47,8 +46,8 @@ pub fn discover(
     let with_adb: Vec<Sdk> = roots
         .iter()
         .map(|root| Sdk {
-            adb: root.join("platform-tools/adb"),
-            emulator: Some(root.join("emulator/emulator")),
+            adb: root.join(format!("platform-tools/adb{EXE_SUFFIX}")),
+            emulator: Some(root.join(format!("emulator/emulator{EXE_SUFFIX}"))),
         })
         .filter(|sdk| exists(&sdk.adb))
         .collect();
@@ -349,7 +348,13 @@ impl Instance {
 /// 다른 모듈의 시험이 쓰는 가짜 인스턴스(바로 끝나는 프로세스).
 #[cfg(test)]
 pub fn test_instance(avd: &str) -> Arc<Instance> {
-    let child = Command::new("true").prepare(Launch::Group).spawn().unwrap();
+    // 바로 끝나는 프로세스면 된다.
+    let child = Command::new(std::env::current_exe().unwrap())
+        .arg("--help")
+        .stdout(Stdio::null())
+        .prepare(Launch::Group)
+        .spawn()
+        .unwrap();
     Arc::new(Instance::new(avd, None, child).unwrap())
 }
 
@@ -838,13 +843,18 @@ exec sleep 30"#,
                 .await
             })
         };
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        let instance = loop {
+            if let Some(instance) = seen.lock().unwrap().clone() {
+                break instance;
+            }
+            assert!(
+                !handle.is_finished(),
+                "첫 대기 안에 인스턴스가 알려져야 한다"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(!handle.is_finished(), "첫 대기가 아직 끝나지 않았다");
-        let instance = seen
-            .lock()
-            .unwrap()
-            .clone()
-            .expect("첫 대기 안에 인스턴스가 알려져야 한다");
         assert!(instance.running().await);
         assert!(
             instance
@@ -852,8 +862,8 @@ exec sleep 30"#,
                 .as_deref()
                 .is_some_and(|s| s.starts_with("emulator-55"))
         );
-        assert!(std::fs::read_to_string(&argfile).unwrap().contains("-port"));
         handle.await.unwrap().unwrap();
+        assert!(std::fs::read_to_string(&argfile).unwrap().contains("-port"));
         instance.terminate().await;
         assert!(instance.ended_within(Duration::from_secs(2)).await);
 

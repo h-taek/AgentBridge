@@ -1,6 +1,6 @@
 //! 모바일 도구의 자리. iOS 시뮬레이터는 Windows에 없다(spec/03 15.6절).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tokio::sync::watch;
@@ -25,6 +25,12 @@ pub async fn run_ios(
 
 pub async fn press_ios_power(_udid: String) -> AppResult<()> {
     Err(mac_only())
+}
+
+/// 안드로이드 SDK의 기본 자리(Android Studio).
+pub fn sdk_roots(_home: &Path, env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
+    let local = env("LOCALAPPDATA").map(|dir| Path::new(&dir).join(r"Android\Sdk"));
+    local.into_iter().collect()
 }
 
 /// 시스템에 딸린 `curl`.

@@ -12,8 +12,6 @@ pub fn terminate(pid: u32) {
     Group::of(pid).kill();
 }
 
-pub fn interrupt(_pid: u32) {}
-
 pub fn short_temp_dir() -> PathBuf {
     std::env::temp_dir()
 }

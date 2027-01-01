@@ -1,12 +1,14 @@
 //! 커널 찾기(spec/02 6.3절 노트북 탭: 사용자 Python 환경의 Jupyter 커널). 두 곳에서 찾는다.
 //! - 설치된 커널 정의(kernelspec): Jupyter 데이터 폴더들의 `kernels/<이름>/kernel.json`.
-//! - Python 환경: 노트북 폴더 위의 `.venv`·`venv`와 로그인 셸 PATH의 `python3`. `ipykernel`이 들어 있으면
+//! - Python 환경: 노트북 폴더 위의 `.venv`·`venv`와 로그인 셸 PATH의 파이썬. `ipykernel`이 들어 있으면
 //!   `python -m ipykernel_launcher -f {connection_file}`로 띄운다(VS Code Jupyter가 환경을 커널로 보이는 것과 같다).
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::platform::kernel as platform;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -41,19 +43,14 @@ pub fn read_spec(dir: &Path) -> Option<KernelSpec> {
     })
 }
 
-/// Jupyter 데이터 폴더의 `kernels` 아래(macOS 기본 자리 + `JUPYTER_PATH`).
-pub fn spec_dirs(home: &Path, jupyter_path: Option<&str>) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = jupyter_path
-        .unwrap_or("")
-        .split(':')
-        .filter(|p| !p.is_empty())
-        .map(|p| Path::new(p).join("kernels"))
-        .collect();
-    dirs.push(home.join("Library/Jupyter/kernels"));
-    for base in ["/opt/homebrew/share", "/usr/local/share", "/usr/share"] {
-        dirs.push(Path::new(base).join("jupyter/kernels"));
-    }
-    dirs
+/// Jupyter 데이터 폴더의 `kernels` 아래(`JUPYTER_PATH` + 운영체제의 기본 자리).
+pub fn spec_dirs(home: &Path, env: impl Fn(&str) -> Option<String>) -> Vec<PathBuf> {
+    let listed = env("JUPYTER_PATH").unwrap_or_default();
+    std::env::split_paths(&listed)
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.join("kernels"))
+        .chain(platform::spec_dirs(home, env))
+        .collect()
 }
 
 pub fn installed(dirs: &[PathBuf]) -> Vec<KernelSpec> {
@@ -77,19 +74,19 @@ pub fn installed(dirs: &[PathBuf]) -> Vec<KernelSpec> {
     out
 }
 
-/// 노트북 폴더부터 위로 올라가며 `.venv`·`venv`의 python, 그 뒤 PATH의 python3.
+/// 노트북 폴더부터 위로 올라가며 `.venv`·`venv`의 python, 그 뒤 PATH의 python.
 pub fn python_candidates(start: &Path, path_var: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for dir in start.ancestors() {
         for venv in [".venv", "venv"] {
-            let py = dir.join(venv).join("bin/python");
+            let py = dir.join(venv).join(platform::VENV_PYTHON);
             if py.exists() {
                 out.push(py);
             }
         }
     }
-    for dir in path_var.split(':').filter(|d| !d.is_empty()) {
-        let py = Path::new(dir).join("python3");
+    for dir in std::env::split_paths(path_var).filter(|d| !d.as_os_str().is_empty()) {
+        let py = dir.join(platform::PYTHON);
         if py.exists() && !out.contains(&py) {
             out.push(py);
         }
@@ -99,7 +96,9 @@ pub fn python_candidates(start: &Path, path_var: &str) -> Vec<PathBuf> {
 
 /// ipykernel이 든 Python 환경을 커널로.
 pub fn from_python(python: &Path) -> KernelSpec {
-    let shown = python.to_string_lossy().into_owned();
+    let shown = ergane_platform::path::native(python)
+        .to_string_lossy()
+        .into_owned();
     KernelSpec {
         name: format!("python:{shown}"),
         display: format!("Python ({shown})"),
@@ -150,13 +149,13 @@ mod tests {
     #[test]
     fn finds_a_project_venv_above_the_notebook_before_path() {
         let d = tempfile::tempdir().unwrap();
-        let py = d.path().join(".venv/bin/python");
+        let py = d.path().join(".venv").join(platform::VENV_PYTHON);
         std::fs::create_dir_all(py.parent().unwrap()).unwrap();
         std::fs::write(&py, "").unwrap();
         let bin = d.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
-        std::fs::write(bin.join("python3"), "").unwrap();
+        std::fs::write(bin.join(platform::PYTHON), "").unwrap();
         let found = python_candidates(&d.path().join("notes/sub"), bin.to_str().unwrap());
-        assert_eq!(found, vec![py, bin.join("python3")]);
+        assert_eq!(found, vec![py, bin.join(platform::PYTHON)]);
     }
 }

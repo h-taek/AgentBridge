@@ -3,7 +3,7 @@
 mod ios_capture;
 mod ios_power;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -69,6 +69,14 @@ pub async fn press_ios_power(udid: String) -> AppResult<()> {
         .await
         .map_err(|e| AppError::external(IO, e.to_string()))?
         .map_err(|e| AppError::external(IO, e))
+}
+
+/// 안드로이드 SDK의 기본 자리: Android Studio, Homebrew `android-commandlinetools`.
+pub fn sdk_roots(home: &Path, _env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
+    vec![
+        home.join("Library/Android/sdk"),
+        "/opt/homebrew/share/android-commandlinetools".into(),
+    ]
 }
 
 /// 시스템에 딸린 `curl`.

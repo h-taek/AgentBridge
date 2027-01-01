@@ -96,7 +96,7 @@ pub fn ensure_jar_with(
                     .with_text("mobile.bad-download", []),
             );
         }
-        std::fs::rename(&partial, &path)?;
+        ergane_platform::fs::replace(&partial, &path)?;
         Ok(())
     });
     let _ = std::fs::remove_file(&partial);
