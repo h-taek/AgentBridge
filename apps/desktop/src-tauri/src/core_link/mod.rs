@@ -27,7 +27,6 @@ use tauri::{AppHandle, Manager, Runtime, State, WindowEvent};
 use crate::env::{ShellEnv, shell_env};
 use crate::error::{AppError, AppResult};
 use crate::remote::Remotes;
-pub use install::compare_versions;
 use install::{InstallOutcome, Location, ServeHandle};
 use link::{BoxFuture, Link, LinkHost, Timing};
 

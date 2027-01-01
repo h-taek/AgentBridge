@@ -783,6 +783,7 @@ dependencies = [
  "block2",
  "bytes",
  "ergane-platform",
+ "ergane-shared",
  "ignore",
  "imara-diff",
  "infer",
@@ -819,6 +820,10 @@ dependencies = [
  "tracing",
  "unicode-normalization",
 ]
+
+[[package]]
+name = "ergane-shared"
+version = "0.0.0"
 
 [[package]]
 name = "errno"

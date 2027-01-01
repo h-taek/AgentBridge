@@ -28,7 +28,7 @@ use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
-use super::install::{InstallOutcome, ServeHandle, compare_versions};
+use super::install::{InstallOutcome, ServeHandle};
 use crate::error::{self, AppError, AppResult};
 
 /// hello에 싣는 메시지 규약 번호(`packages/ui/src/protocol/methods.ts`의 `PROTOCOL`).
@@ -1903,7 +1903,7 @@ impl Link {
         let mine = self.lock().version.clone().unwrap_or_default();
         let older = core_version
             .as_ref()
-            .is_some_and(|cv| compare_versions(&mine, cv).is_lt());
+            .is_some_and(|cv| ergane_shared::version::compare_versions(&mine, cv).is_lt());
         let mut running = field("runningSessions")
             .and_then(Value::as_u64)
             .unwrap_or(0);

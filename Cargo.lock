@@ -348,6 +348,7 @@ dependencies = [
  "axum",
  "base64",
  "ergane-platform",
+ "ergane-shared",
  "futures-util",
  "globset",
  "ignore",
@@ -406,6 +407,14 @@ dependencies = [
  "tokio",
  "tracing",
  "unicode-normalization",
+]
+
+[[package]]
+name = "ergane-shared"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

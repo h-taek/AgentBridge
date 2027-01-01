@@ -44,7 +44,7 @@ pub use state::{
     CODEX_HOOKS_TRUST_MESSAGE, clear_all_hook_issues_for_harness, clear_hook_issue,
     emit_codex_hooks_trust_once, hook_issues, record_hook_issue,
 };
-pub use version::{compare_versions, read_binary_version};
+pub use version::read_binary_version;
 
 /// `ergane uninstall`의 결과. 실행 파일이 `lines`를 한 줄씩 표준 출력에 낸다.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -196,7 +196,7 @@ pub fn self_install(home: &HomeEnv, exe: &Path) -> Result<SelfInstallOutcome, Co
     if std::fs::symlink_metadata(&installed).is_ok()
         && let Ok(installed_ver) = read_binary_version(&installed)
     {
-        match compare_versions(&self_ver, &installed_ver) {
+        match ergane_shared::version::compare_versions(&self_ver, &installed_ver) {
             Ordering::Equal => {
                 lock.release();
                 return Ok(SelfInstallOutcome::Unchanged);

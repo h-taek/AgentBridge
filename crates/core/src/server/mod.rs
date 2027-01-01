@@ -384,7 +384,8 @@ impl Conn {
             ClientKind::Host => {
                 // 화면이 실은 core가 더 새것이면 화면이 바꾸고, 세대(`protocol`)가 다르면 옛 화면이 업데이트를 안내한다.
                 // 같거나 옛것이고 세대가 같으면 붙인다(spec/03 2.2 · 5.2절).
-                let newer = crate::install::compare_versions(&p.version, core.version()).is_gt();
+                let newer =
+                    ergane_shared::version::compare_versions(&p.version, core.version()).is_gt();
                 if newer || p.protocol != PROTOCOL {
                     self.state = State::Mismatched;
                     return Err(CoreError::new(

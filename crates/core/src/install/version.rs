@@ -1,112 +1,14 @@
-//! 실행 파일 버전 조회와 새것·옛것 비교(spec/03 2.2·12.1절).
-//!
-//! 형식:
-//! - 배포 빌드: `<major>.<minor>.<patch>`
-//! - 발행 전 미리 빌드: `<major>.<minor>.<patch>-dev.<번호>`
-//! - 빌드 스크립트 개발 빌드: `<major>.<minor>.<patch>+dev.<빌드 시각>.<난수>`
-//! - 로컬 개발 빌드: `<major>.<minor>.<patch>+dev.local`
-//!
-//! 동등 판정은 문자열 일치이고, 새것·옛것 판정은 semver 부분으로 먼저 가리고
-//! 같은 semver 안에서는 미리 빌드(번호 오름차순) < 배포 < `+dev.local` < `+dev.<빌드 시각>`(시각 오름차순) 순으로 가린다.
+//! 실행 파일의 버전 조회(spec/03 12.1절).
 
-use std::cmp::Ordering;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use ergane_shared::version::is_version;
+
 use crate::error::CoreError;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ParsedVersion {
-    semver: (u64, u64, u64),
-    dev: DevRank,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum DevRank {
-    Pre(u64),
-    Release,
-    DevLocal,
-    DevStamped(u128),
-}
-
-fn parse_version(raw: &str) -> Option<ParsedVersion> {
-    let trimmed = raw.trim();
-    let (core_part, build_meta) = match trimmed.split_once('+') {
-        Some((c, m)) => (c, Some(m)),
-        None => (trimmed, None),
-    };
-    let (semver_str, pre) = match core_part.split_once('-') {
-        Some((s, p)) => (s, Some(p)),
-        None => (core_part, None),
-    };
-    let mut nums = semver_str.split('.');
-    let major = nums.next()?.parse::<u64>().ok()?;
-    let minor = nums.next()?.parse::<u64>().ok()?;
-    let patch = nums.next()?.parse::<u64>().ok()?;
-    if nums.next().is_some() {
-        return None;
-    }
-
-    let dev = match build_meta {
-        // `-dev.<번호>`가 아닌 pre-release는 번호 0으로 본다.
-        None => match pre {
-            Some(p) => DevRank::Pre(
-                p.strip_prefix("dev.")
-                    .and_then(|n| n.parse().ok())
-                    .unwrap_or(0),
-            ),
-            None => DevRank::Release,
-        },
-        Some(meta) => {
-            if let Some(rest) = meta.strip_prefix("dev.") {
-                let first_seg = rest.split('.').next().unwrap_or("");
-                if !first_seg.is_empty() && first_seg.bytes().all(|b| b.is_ascii_digit()) {
-                    if let Ok(ts) = first_seg.parse::<u128>() {
-                        DevRank::DevStamped(ts)
-                    } else {
-                        DevRank::DevLocal
-                    }
-                } else {
-                    DevRank::DevLocal
-                }
-            } else {
-                DevRank::DevLocal
-            }
-        }
-    };
-
-    Some(ParsedVersion {
-        semver: (major, minor, patch),
-        dev,
-    })
-}
-
-/// 두 버전 문자열의 선후를 가린다(spec/03 2.2절).
-/// 글자가 완전히 같을 때만 `Ordering::Equal`을 돌려준다.
-/// 같은 semver·같은 밀리초 시각에 난수만 다른 두 개발 빌드는 후보(`a`)를 새것(`Greater`)으로 본다.
-pub fn compare_versions(a: &str, b: &str) -> Ordering {
-    let a = a.trim();
-    let b = b.trim();
-    if a == b {
-        return Ordering::Equal;
-    }
-    match (parse_version(a), parse_version(b)) {
-        (Some(pa), Some(pb)) => match pa.semver.cmp(&pb.semver) {
-            Ordering::Equal => match pa.dev.cmp(&pb.dev) {
-                Ordering::Equal => Ordering::Greater,
-                other => other,
-            },
-            other => other,
-        },
-        // 한쪽이 파싱되지 않으면 파싱되는 쪽을 새것으로 본다.
-        (Some(_), None) => Ordering::Greater,
-        (None, Some(_)) => Ordering::Less,
-        (None, None) => Ordering::Greater,
-    }
-}
 
 /// `--version` 조회 시한.
 const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -199,7 +101,7 @@ fn read_binary_version_with(
         )));
     }
     let ver = String::from_utf8_lossy(&out).trim().to_owned();
-    if ver.is_empty() || parse_version(&ver).is_none() {
+    if ver.is_empty() || !is_version(&ver) {
         return Err(fail(format!(
             "실행 파일 --version 출력이 올바르지 않다: {ver:?}"
         )));
@@ -210,25 +112,6 @@ fn read_binary_version_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // 견본 표는 core·익스텐션(coreInstall.ts)·데스크톱(core_link) 세 구현이 함께 읽는다. 셋이 갈라지면 같은 두 버전을 두고
-    // 한쪽은 core를 바꾸고 한쪽은 화면 업데이트를 안내한다.
-    #[test]
-    fn compares_versions_as_the_shared_case_table() {
-        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
-            "../../../../packages/ui/test/fixtures/version-cases.json"
-        ))
-        .unwrap();
-        for c in cases {
-            let (a, b) = (c["a"].as_str().unwrap(), c["b"].as_str().unwrap());
-            let want = match c["expected"].as_i64().unwrap() {
-                -1 => Ordering::Less,
-                0 => Ordering::Equal,
-                _ => Ordering::Greater,
-            };
-            assert_eq!(compare_versions(a, b), want, "{a:?} vs {b:?}");
-        }
-    }
 
     #[test]
     fn hanging_version_probe_times_out_and_oversized_output_is_rejected() {

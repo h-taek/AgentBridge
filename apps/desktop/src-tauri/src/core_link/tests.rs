@@ -15,8 +15,9 @@ use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 
-use super::install::{InstallOutcome, ServeHandle, compare_versions};
+use super::install::{InstallOutcome, ServeHandle};
 use super::link::{BoxFuture, Link, LinkHost, MAX_LINE_BYTES, Sink, Timing};
+use ergane_shared::version::compare_versions;
 
 const OLD: &str = "0.12.2";
 const NEW: &str = "0.13.0";

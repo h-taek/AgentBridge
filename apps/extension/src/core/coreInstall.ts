@@ -32,7 +32,7 @@ export function coreLocation(opts: { home: string; dev: boolean; extensionPath: 
   };
 }
 
-// ─── 버전 비교 — crates/core/src/install/version.rs의 compare_versions와 같은 규칙 ───
+// ─── 버전 비교 — crates/shared/src/version.rs의 compare_versions와 같은 규칙 ───
 // 글자가 같을 때만 0. semver로 먼저 가리고, 같은 semver 안에서는 미리 빌드 `-dev.<번호>`(번호 오름차순) < 배포 < `+dev.local`
 // < `+dev.<빌드 시각>`(시각 오름차순).
 // 같은 semver·같은 시각에 난수만 다르면 a를 새것으로 본다. 한쪽이 읽히지 않으면 읽히는 쪽이 새것이다.

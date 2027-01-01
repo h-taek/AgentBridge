@@ -21,6 +21,7 @@ tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
 ergane-platform = { path = "../../../crates/platform" }
+ergane-shared = { path = "../../../crates/shared" }
 tauri = { version = "2.13", features = ["unstable", "macos-private-api"] }
 window-vibrancy = "0.8"
 tauri-plugin-dialog = "2"
