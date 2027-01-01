@@ -85,7 +85,7 @@ export function compareVersions(a: string, b: string): -1 | 0 | 1 {
 
 function run(exe: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    execFile(exe, args, { env, timeout: timeoutMs, encoding: 'utf8' }, (err, stdout, stderr) => {
+    execFile(exe, args, { env, timeout: timeoutMs, encoding: 'utf8', windowsHide: true }, (err, stdout, stderr) => {
       if (err && typeof err.code !== 'number') {
         reject(new Error(`${exe} ${args.join(' ')} 실행 실패: ${err.message}`));
         return;
@@ -130,7 +130,7 @@ export interface ServeHandle {
 
 /** core 서버를 떼어 띄운다. 창이 닫혀도 core는 붙은 화면이 모두 떠난 뒤 스스로 내려간다(spec/03 2.1절). */
 export function spawnServe(exe: string, dev: boolean, env: NodeJS.ProcessEnv = process.env): ServeHandle {
-  const child = spawn(exe, dev ? ['serve', '--dev'] : ['serve'], { env, detached: true, stdio: 'ignore' });
+  const child = spawn(exe, dev ? ['serve', '--dev'] : ['serve'], { env, detached: true, stdio: 'ignore', windowsHide: true });
   const exited = new Promise<void>((resolve) => {
     child.once('exit', () => resolve());
     child.once('error', () => resolve());

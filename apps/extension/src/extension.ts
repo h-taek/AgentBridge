@@ -16,7 +16,7 @@ export function activate(context: vscode.ExtensionContext): void {
   setErrorSentence(errorSentence);
   // 개발 창(F5)은 개발 core(~/ergane/dev)에 붙는다(spec/03 4절). ERGANE_DEV_HOME이 있으면 그 HOME에서 띄운다
   // (.vscode/launch.json — 실제 하니스 설정과 떨어진 격리 HOME).
-  const dev = context.extensionMode === vscode.ExtensionMode.Development;
+  const dev = context.extensionMode !== vscode.ExtensionMode.Production;
   const home = (dev && process.env.ERGANE_DEV_HOME) || homedir();
   const env = home === homedir() ? process.env : isolatedEnvironment(home, process.env);
   const loc = coreLocation({ home, dev, extensionPath: context.extensionPath });
