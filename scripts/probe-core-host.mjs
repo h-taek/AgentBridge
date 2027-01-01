@@ -1,10 +1,15 @@
 // 가짜 화면으로 core 하나를 끝까지 돌려 본다 — 실제 하니스 세션 하나로 한 턴 → 턴 기록 → 수동 요약 →
 // CLI context·turns → 세션 삭제.
 // 사용: node scripts/probe-core-host.mjs <core.sock> <core 버전> <워크스페이스 폴더> [하니스] [프롬프트]
+//   윈도우에서는 소켓 자리에 core.json의 endpoint를 준다.
+//   하니스 자리에 shell을 주면 셸 세션에 명령 하나를 친다. PROBE_SHELL=<셸 경로>로 셸을 고른다.
 //   CLI 단계는 PROBE_CLI=<ergane 실행 파일>과 PROBE_HOME=<core를 띄운 HOME>이 있을 때만 돈다.
+//   PROBE_NO_REFINE=1이면 요약하지 않는다(가짜 모델로 볼 때).
 //   PROBE_KEEP=1이면 세션을 지우지 않는다. PROBE_HOLD=<초>면 끝내기 전에 세션을 그만큼 띄워 둔다.
 import net from 'node:net';
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 
 const [sock, version, wsPath, harness = 'claude', prompt = 'Reply with exactly one word: PONG'] =
   process.argv.slice(2);
@@ -104,11 +109,12 @@ async function main() {
   const ws = workspaces[0].workspaceId;
   step('workspace', ws);
 
-  const created = await call('session.create', {
-    workspacePath: wsPath, kind: 'cli', harness, prompt, cols: 120, rows: 32,
-  });
+  const isShell = harness === 'shell';
+  const what = isShell ? { kind: 'shell', shell: process.env.PROBE_SHELL } : { kind: 'cli', harness, prompt };
+  const created = await call('session.create', { workspacePath: wsPath, ...what, cols: 120, rows: 32 });
   sessionId = created.sessionId;
   step('session.create', sessionId);
+  if (isShell) return shellSession();
 
   const t0 = Date.now();
   let turn = null;
@@ -126,14 +132,19 @@ async function main() {
   }
   step('턴 기록', `${Math.round((Date.now() - t0) / 1000)}초 — user=${JSON.stringify(turn.user.slice(0, 60))} answer=${JSON.stringify((turn.assistantBody || '').slice(0, 60))}`);
 
-  const refined = await call('context.refine', { workspaceId: ws }, 180000);
-  step('context.refine', JSON.stringify(refined));
+  if (!process.env.PROBE_NO_REFINE) {
+    const refined = await call('context.refine', { workspaceId: ws }, 180000);
+    step('context.refine', JSON.stringify(refined));
+  }
 
   if (process.env.PROBE_CLI && process.env.PROBE_HOME) {
+    const home = process.env.PROBE_HOME;
+    const roots = ['ergane/dev', 'ergane'].map((root) => join(home, root, 'workspaces', ws));
     const env = {
-      HOME: process.env.PROBE_HOME,
-      PATH: '/usr/bin:/bin',
-      ERGANE_WS_DIR: `${process.env.PROBE_HOME}/ergane/dev/workspaces/${ws}`,
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      ERGANE_WS_DIR: roots.find((dir) => existsSync(dir)),
       ERGANE_WS_SESSION: sessionId,
     };
     for (const args of [['context'], ['turns', '--last', '2']]) {
@@ -142,6 +153,22 @@ async function main() {
     }
   }
 
+  return leave();
+}
+
+/** 명령 하나를 치고 그 결과가 화면에 나오는지 본다. */
+async function shellSession() {
+  const type = (text) => call('session.input', { sessionId, dataBase64: Buffer.from(text).toString('base64') });
+  await sleep(3000);
+  await type('echo "PO""NG 한글"\r');
+  const until = Date.now() + 15000;
+  while (Date.now() < until && !/PO"*NG 한글/.test(plain(screen).replace('echo "PO""NG 한글"', ''))) await sleep(200);
+  step('셸 화면');
+  console.log(plain(screen).slice(-800));
+  return leave();
+}
+
+async function leave() {
   if (process.env.PROBE_HOLD) {
     step('붙든 채 기다림', `${process.env.PROBE_HOLD}초`);
     await sleep(Number(process.env.PROBE_HOLD) * 1000);
