@@ -1,4 +1,4 @@
-import { nameOf } from '../../core/ref';
+import { containsPath, nameOf } from '../../core/ref';
 // 편집기 탭의 미디어 보기(spec/02 6.3절): 그림 · 영상 · 소리 · PDF는 웹 엔진이 그대로 보인다(고치지 않는다). VS Code가 확장 없이
 // 기본으로 보이는 형식과 같다(research/15). 내용은 미디어 프로토콜(src-tauri/src/media.rs)로 읽는다 — 영상 · 소리는
 // 범위 요청으로 필요한 부분만 받는다(spec/03 14절 '파일 내용이 가는 길'). 파일이 바뀌면(감시) 새 주소로 다시 받는다(mediaSrc).
@@ -44,7 +44,7 @@ export function mediaKind(path: string): MediaKind | null {
 }
 
 /** 바뀐 경로가 이 파일이거나 그 위 폴더다. */
-const affects = (changed: string, path: string) => changed === path || path.startsWith(`${changed}/`);
+const affects = containsPath;
 
 export type Scale = number | 'fit';
 

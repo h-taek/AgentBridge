@@ -1,5 +1,5 @@
 import { path as paths } from '@ergane/ui/platform';
-import { displayPath } from '../../core/ref';
+import { pathOf, displayPath } from '../../core/ref';
 // 검색 창의 순수 규칙(spec/02 6.4절): 입력 해석, 묶음별 결과 줄 만들기, 찾은 글자 나누기, 경로로 열기의 경로 읽기. 화면(Search.tsx)과 core·파일 요청은 모른다.
 import type { Harness, SearchConversationHit, SessionActivity, SessionListItem } from '@ergane/ui/protocol';
 import type { ContextDoc } from '../../state/model';
@@ -191,14 +191,16 @@ export function fileRows(found: readonly FsFound[]): Row[] {
 export function pathRows(entries: readonly FsEntry[], name: string, at: string, shown: string): Row[] {
   const exact = foldName(name);
   const same = (e: FsEntry) => Number(foldName(e.name) === exact);
-  const sub = displayPath(at, shown.replace(/(.)\/$/, '$1').normalize('NFC'));
+  const windows = paths.isWindows(pathOf(at));
+  const folder = shown.replace(/(.)\/$/, '$1');
+  const sub = displayPath(at, windows ? folder : folder.normalize('NFC'));
   return entriesShown(entries, name)
     .sort((a, b) => same(b) - same(a) || Number(b.isDir) - Number(a.isDir) || collator.compare(a.name, b.name))
     .map((e) => ({
       key: `path:${e.path}`,
       group: 'path' as const,
       // 화면 글은 NFC다. 친 글만큼 강조하는 길이가 맞는다.
-      title: e.name.normalize('NFC'),
+      title: windows ? e.name : e.name.normalize('NFC'),
       sub,
       icon: e.isDir ? ('folder' as const) : ('file' as const),
       target: e.isDir ? { kind: 'folder' as const, input: `$${shown}${e.name}/` } : { kind: 'file' as const, path: e.path },

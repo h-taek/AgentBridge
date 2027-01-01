@@ -4,7 +4,7 @@
 // - 닫힐 때(onCleanup)와 앱이 끝나기 전(beforeQuit) 걸린 저장을 바로 한다. 끝나기 전에는 입력을 잠근다.
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { homeOf } from '../../core/home';
-import { deviceOf, pathOf } from '../../core/ref';
+import { containsPath, deviceOf, pathOf } from '../../core/ref';
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
 import { fsReadText, fsWriteText, onFsChanges } from '../../panels/files/api';
@@ -39,7 +39,7 @@ export { docs };
 
 
 /** 바뀐 경로가 이 파일이거나 그 위 폴더다. */
-const affects = (changed: string, path: string) => changed === path || path.startsWith(`${changed}/`);
+const affects = containsPath;
 
 export type BodyProps = { tab: Tab & { data: EditorTabData }; visible: boolean; focused: boolean };
 

@@ -1,4 +1,4 @@
-import { containsPath, joinRef, parentRef, samePath } from '../../core/ref';
+import { containsPath, joinRef, parentRef, pathKey, samePath } from '../../core/ref';
 // 파일 패널 줄의 git 표시(목업 01·04, VS Code 파일 탐색기와 같은 규칙). 고친 파일은 연노랑 M, 새 파일은 초록 U·A, 지운 파일은
 // 빨강 D(이름 취소선), 충돌은 붉은 !. 폴더는 안의 변경 가운데 가장 눈에 띄는 색으로 이름만 칠한다(글자는 없다, 지운 것은
 // 폴더로 올리지 않는다). 뿌리의 브랜치 이름도 여기서 준다. 상태는 Git 패널과 같은 폴더별 상태(model.ts)를 읽는다.
@@ -43,8 +43,9 @@ export function absOf(root: string, prefix: string, rel: string): string | null 
 export function buildMarks(root: string, status: GitStatus): Map<string, GitMark> {
   const out = new Map<string, GitMark>();
   const put = (path: string, cls: MarkClass, letter: string | null) => {
-    const cur = out.get(path);
-    if (!cur || PRIORITY[cls] > PRIORITY[cur.cls]) out.set(path, { cls, letter });
+    const key = pathKey(path);
+    const cur = out.get(key);
+    if (!cur || PRIORITY[cls] > PRIORITY[cur.cls]) out.set(key, { cls, letter });
   };
   for (const c of [...status.staged, ...status.changes]) {
     const abs = absOf(root, status.prefix, c.path);
@@ -73,13 +74,13 @@ export function buildIgnored(root: string, status: GitStatus): Ignored {
     const abs = absOf(root, status.prefix, p.replace(/\/+$/, ''));
     if (!abs) continue;
     if (p.endsWith('/')) dirs.push(abs.replace(/\/+$/, ''));
-    else files.add(abs);
+    else files.add(pathKey(abs));
   }
   return { files, dirs };
 }
 
 export function ignoredIn(ig: Ignored, path: string): boolean {
-  return ig.files.has(path) || ig.dirs.some((d) => containsPath(d, path));
+  return ig.files.has(pathKey(path)) || ig.dirs.some((d) => containsPath(d, path));
 }
 
 const [tracked, setTracked] = createSignal<GitHandle[]>([]);
@@ -126,8 +127,9 @@ export function trackRoots(workspacePath: string, roots: readonly string[]): () 
 
 /** 이 경로의 표시. 없으면 null. */
 export function gitMark(path: string): GitMark | null {
+  const key = pathKey(path);
   for (const h of tracked()) {
-    const hit = marksOf(h)().get(path);
+    const hit = marksOf(h)().get(key);
     if (hit) return hit;
   }
   return null;
@@ -140,7 +142,7 @@ export function gitIgnored(path: string): boolean {
 
 /** 이 뿌리의 브랜치 이름(분리된 HEAD면 짧은 해시). 저장소가 아니거나 아직 못 읽었으면 null. */
 export function branchOf(root: string): string | null {
-  const s = tracked().find((h) => h.cwd === root)?.view.status;
+  const s = tracked().find((h) => samePath(h.cwd, root))?.view.status;
   if (!s) return null;
   return s.branch.head ?? s.branch.oid?.slice(0, 7) ?? null;
 }

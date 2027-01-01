@@ -70,18 +70,18 @@ export function normalize(path: string, rejectAboveRoot = false): string | null 
 }
 
 /** 경로를 견줄 때만 글자 모양을 맞춘다. 디스크에 있는 이름은 그대로 쓴다. */
-const comparable = (path: string): string => {
+export const comparisonKey = (path: string): string => {
   const text = path.replace(/\/+$/, '').normalize('NFC');
   return isWindows(path) ? text.toLowerCase() : text;
 };
 
-export const equal = (a: string, b: string): boolean => comparable(a) === comparable(b);
+export const equal = (a: string, b: string): boolean => comparisonKey(a) === comparisonKey(b);
 
 /** `folder` 아래의 마디들. 아래가 아니면 null이다. */
 function below(folder: string, path: string): string[] | null {
   if (isWindows(folder) !== isWindows(path)) return null;
-  const base = comparable(folder);
-  const target = comparable(path);
+  const base = comparisonKey(folder);
+  const target = comparisonKey(path);
   if (!target.startsWith(`${base}/`) || target === base) return null;
   const parts = path.replace(/\/+$/, '').split('/');
   return parts.slice(base.split('/').length);

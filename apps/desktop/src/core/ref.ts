@@ -48,7 +48,13 @@ export function parentRef(ref: string): string | null {
   return parent === null ? null : refOf(device, parent);
 }
 
-export const samePath = (a: string, b: string): boolean => deviceOf(a) === deviceOf(b) && paths.equal(paths.read(pathOf(a)), paths.read(pathOf(b)));
+export function pathKey(ref: string): string {
+  const { device, path } = splitRef(ref);
+  const key = paths.comparisonKey(paths.read(path));
+  return device === LOCAL ? key : `ssh://${encodeURIComponent(device)}${key.startsWith('/') ? key : `/${key}`}`;
+}
+
+export const samePath = (a: string, b: string): boolean => pathKey(a) === pathKey(b);
 
 /** 폴더 자신도 포함한다. */
 export const containsPath = (dir: string, file: string): boolean =>
