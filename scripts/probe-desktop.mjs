@@ -38,7 +38,17 @@ if (flag === '-e') {
 }
 
 // 개발 앱과 같은 위치: 개발 core 루트(<개발 HOME>/ergane/dev). 개발 HOME 규칙은 scripts/dev-home.mjs다.
-const sock = join(devHome(), 'ergane/dev/desktop-probe.sock');
+// 여는 이름이 켤 때마다 바뀌는 운영체제에서는 앱이 정보 파일의 `endpoint`에 적는다(spec/03 15.3절).
+const root = join(devHome(), 'ergane/dev');
+const sock = endpoint() ?? join(root, 'desktop-probe.sock');
+
+function endpoint() {
+  try {
+    return JSON.parse(readFileSync(join(root, 'desktop-probe.json'), 'utf8')).endpoint;
+  } catch {
+    return undefined;
+  }
+}
 
 const conn = createConnection(sock);
 conn.setEncoding('utf8'); // 글자 하나가 두 조각에 걸쳐 와도 깨지지 않게 스트림 디코더로 읽는다
