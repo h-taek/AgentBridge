@@ -412,10 +412,8 @@ fn scan(root: &Path) -> (Vec<Found>, Vec<(String, String)>) {
 
 /// git에 이미 올린 파일. `.gitignore`에 걸려도 git은 무시하지 않는다. git이 없거나 저장소가 아니면 비어 있다.
 fn tracked(root: &Path) -> Vec<String> {
-    let out = std::process::Command::new("git")
+    let out = crate::git::command(root)
         .args(["-c", "core.fsmonitor=false", "ls-files", "-z"])
-        .current_dir(root)
-        .stdin(std::process::Stdio::null())
         .output();
     let Some(out) = out.ok().filter(|o| o.status.success()) else {
         return Vec::new();

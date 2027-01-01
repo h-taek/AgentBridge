@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use ergane_platform::process::{GIT_ARGS, Launch, Prepare as _};
+
 use crate::error::CoreError;
 use crate::registry::Registry;
 
@@ -34,6 +36,17 @@ pub fn register(_r: &mut Registry) {}
 
 // ─── 실행 ───
 
+/// `cwd`에서 돌릴 git. core가 git을 부르는 곳은 모두 이것으로 시작하고, 인자 · 시한 · 결과를 읽는 방법만 저마다 정한다.
+pub fn command(cwd: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new("git");
+    command
+        .args(GIT_ARGS)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .prepare(Launch::Child);
+    command
+}
+
 /// git 하나를 돌려 끝난 결과를 받는다. 띄우지 못했거나 시한을 넘기면 `git <인자> 실패 — …`.
 async fn run_raw(
     cwd: &Path,
@@ -41,11 +54,9 @@ async fn run_raw(
     env: &[(&str, OsString)],
     limit: Duration,
 ) -> Result<std::process::Output, CoreError> {
-    let mut cmd = tokio::process::Command::new("git");
+    let mut cmd = tokio::process::Command::from(command(cwd));
     cmd.args(["-c", "core.quotepath=false"])
         .args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);

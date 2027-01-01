@@ -136,11 +136,9 @@ impl TakeoverDeps for SystemDeps {
     ) -> BoxFuture<'_, Result<(), String>> {
         let repo = repo.to_path_buf();
         Box::pin(async move {
-            let mut cmd = tokio::process::Command::new("git");
+            let mut cmd = tokio::process::Command::from(crate::git::command(&repo));
             cmd.args(["worktree", "repair"])
                 .args(&trees)
-                .current_dir(&repo)
-                .stdin(std::process::Stdio::null())
                 .kill_on_drop(true);
             let out = tokio::time::timeout(GIT_WRITE_TIMEOUT, cmd.output())
                 .await

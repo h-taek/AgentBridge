@@ -4,7 +4,6 @@
 //! 보고 처음 단계부터 다시 한다.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use super::names;
 use crate::error::CoreError;
@@ -174,10 +173,8 @@ fn relink_worktrees(ws: &Path) -> Result<(), String> {
 }
 
 fn git(repo: &Path, args: &[String]) -> Result<String, String> {
-    let out = Command::new("git")
+    let out = crate::git::command(repo)
         .args(args)
-        .current_dir(repo)
-        .stdin(Stdio::null())
         .output()
         .map_err(|e| e.to_string())?;
     if out.status.success() {
