@@ -184,10 +184,8 @@ pub fn add(
     if let Some(k) = key {
         block.push_str(&format!("  IdentityFile \"{k}\"\n"));
     }
-    if let Some(dir) = config.parent() {
-        if !dir.is_dir() {
-            private_dir(dir)?;
-        }
+    if let Some(dir) = config.parent().filter(|dir| !dir.is_dir()) {
+        private_dir(dir)?;
     }
     private(std::fs::OpenOptions::new().append(true).create(true))
         .open(config)?

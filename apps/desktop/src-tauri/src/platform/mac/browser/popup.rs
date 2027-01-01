@@ -10,6 +10,7 @@ use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::OnceLock;
 
+use crate::error::AppResult;
 use objc2::ffi::class_addMethod;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
@@ -117,8 +118,8 @@ fn own_scripts(configuration: *mut c_void) {
 pub fn joined<R: Runtime>(
     builder: WebviewBuilder<R>,
     features: &NewWindowFeatures,
-) -> WebviewBuilder<R> {
+) -> AppResult<WebviewBuilder<R>> {
     let configuration = features.opener().target_configuration.clone();
     own_scripts(Retained::as_ptr(&configuration) as *mut _);
-    builder.with_webview_configuration(configuration)
+    Ok(builder.with_webview_configuration(configuration))
 }

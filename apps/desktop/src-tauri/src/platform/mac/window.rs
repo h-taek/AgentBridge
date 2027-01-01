@@ -24,7 +24,11 @@ use tauri::{
 /// 제목 줄(28px) 가운데에 신호등을 놓는 자리.
 const LIGHTS: (f64, f64) = (14.0, 11.0);
 
-/// 제목 줄을 화면이 그리게 한다. 신호등은 시스템이 그린다.
+/// 배포한 앱의 화면 주소.
+#[cfg(test)]
+pub const APP_URL: &str = "tauri://localhost";
+
+/// 제목 줄과 창 바탕을 화면이 그리게 한다. 신호등은 시스템이 그린다.
 pub fn bare_title<'a, R: Runtime, M: Manager<R>>(
     builder: WebviewWindowBuilder<'a, R, M>,
 ) -> WebviewWindowBuilder<'a, R, M> {
@@ -32,6 +36,7 @@ pub fn bare_title<'a, R: Runtime, M: Manager<R>>(
         .title_bar_style(TitleBarStyle::Overlay)
         .hidden_title(true)
         .traffic_light_position(LogicalPosition::new(LIGHTS.0, LIGHTS.1))
+        .transparent(true)
 }
 
 /// 새 창 웹뷰가 메인 웹뷰의 스크립트와 명령 통로를 나눠 쓰지 않게 새 것을 쥐여 준다.

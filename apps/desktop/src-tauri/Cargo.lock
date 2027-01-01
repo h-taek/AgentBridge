@@ -805,7 +805,9 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "webview2-com",
  "window-vibrancy",
+ "windows",
  "zeromq",
 ]
 

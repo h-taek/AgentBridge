@@ -456,7 +456,7 @@ fn attach<R: Runtime>(
                     let _ = dialog_app.emit_to("main", name, payload);
                 }),
             );
-            web::allow_magnification(view(&platform));
+            web::prepare_tab(view(&platform));
             native_browser
                 .0
                 .natives
@@ -501,7 +501,7 @@ fn open_popup<R: Runtime>(
     let builder = popup::joined(
         WebviewBuilder::new(label_of(&id)?, WebviewUrl::External(blank())),
         features,
-    );
+    )?;
     let (webview, _) = attach(
         app,
         &browser,
@@ -1066,7 +1066,7 @@ mod tests {
                 cmd: cmd.into(),
                 callback: CallbackFn(0),
                 error: CallbackFn(1),
-                url: "tauri://localhost".parse().unwrap(),
+                url: crate::platform::window::APP_URL.parse().unwrap(),
                 body: InvokeBody::Json(body),
                 headers: Default::default(),
                 invoke_key: INVOKE_KEY.to_string(),

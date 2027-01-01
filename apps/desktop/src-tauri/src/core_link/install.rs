@@ -209,7 +209,7 @@ mod tests {
         );
         assert_eq!(
             loc.installed_exe,
-            Path::new("/Users/x/ergane-devhome/ergane/bin/ergane")
+            Path::new("/Users/x/ergane-devhome/ergane/bin").join(EXE)
         );
         let release = location("/Users/x".into(), false, "/app/bin/ergane".into());
         assert_eq!(release.sock, Path::new("/Users/x/ergane/core.sock"));
@@ -237,11 +237,11 @@ mod tests {
     #[test]
     fn child_processes_get_the_core_home_and_the_shell_path() {
         let shell = ShellEnv::from([
-            ("HOME".into(), "/from/shell".into()),
+            (HOME_VAR.into(), "/from/shell".into()),
             ("PATH".into(), "/opt/homebrew/bin:/usr/bin".into()),
         ]);
         let env = child_env(&shell, Path::new("/Users/x"), false);
-        assert_eq!(env["HOME"], "/Users/x");
+        assert_eq!(env[HOME_VAR], "/Users/x");
         assert_eq!(env["PATH"], "/opt/homebrew/bin:/usr/bin");
     }
 }

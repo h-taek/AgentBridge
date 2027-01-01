@@ -228,8 +228,8 @@ fn core_link_generation<R: Runtime>(app: AppHandle<R>, device: Option<String>) -
 
 /// core 저장 루트. 화면이 그 아래 `settings.json`을 연다(`settings-invalid` 알림의 '파일 열기').
 #[tauri::command]
-fn core_link_root(link: State<'_, CoreLink>) -> PathBuf {
-    link.root.clone()
+fn core_link_root(link: State<'_, CoreLink>) -> String {
+    ergane_platform::path::stored(&link.root)
 }
 
 #[tauri::command]

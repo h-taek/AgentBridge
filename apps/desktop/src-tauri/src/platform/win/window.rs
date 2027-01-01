@@ -1,0 +1,182 @@
+//! 앱 창: 앞으로 꺼내기, 새 창 웹뷰에 거는 것, 창 사진.
+
+use std::ffi::c_void;
+use std::path::Path;
+
+use tauri::webview::NewWindowFeatures;
+use tauri::{AppHandle, Manager, Runtime, Webview, WebviewWindowBuilder, Window};
+use tokio::sync::oneshot;
+use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
+use webview2_com::NavigationStartingEventHandler;
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Globalization::GetUserDefaultUILanguage;
+use windows::Win32::Graphics::Gdi::{
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
+    DeleteDC, DeleteObject, GdiFlush, SelectObject,
+};
+use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PW_CLIENTONLY, PrintWindow};
+use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetForegroundWindow, GetWindowThreadProcessId, PW_RENDERFULLCONTENT,
+    SetForegroundWindow,
+};
+
+use super::{View, taken};
+
+/// 배포한 앱의 화면 주소.
+#[cfg(test)]
+pub const APP_URL: &str = "http://tauri.localhost";
+
+pub fn bare_title<'a, R: Runtime, M: Manager<R>>(
+    builder: WebviewWindowBuilder<'a, R, M>,
+) -> WebviewWindowBuilder<'a, R, M> {
+    builder
+}
+
+/// 새 창 웹뷰는 처음부터 자기 스크립트와 통로를 쓴다.
+pub fn own_controller(_features: &NewWindowFeatures) {}
+
+/// 이 웹뷰의 최상위 문서가 빈 문서에서 다른 주소로 가지 못하게 한다.
+pub fn stay_blank(view: View) {
+    let handler = NavigationStartingEventHandler::create(Box::new(|_, args| {
+        if let Some(args) = args {
+            // SAFETY: 이 알림이 넘긴 살아 있는 값이다.
+            unsafe {
+                if !taken(|uri| args.Uri(uri)).starts_with("about:") {
+                    args.SetCancel(true)?;
+                }
+            }
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    // SAFETY: 살아 있는 웹뷰다. 알림은 웹뷰와 함께 사라진다.
+    if let Err(e) = unsafe { view.core.add_NavigationStarting(&handler, &mut token) } {
+        tracing::warn!("새 창의 이동을 막지 못한다: {e}");
+    }
+}
+
+/// 창 안에서 앱 화면이 키 입력을 받게 한다. 창의 순서와 앞에 있는 앱은 바꾸지 않는다.
+pub fn take_keyboard(view: View) {
+    // SAFETY: 살아 있는 웹뷰다.
+    let _ = unsafe {
+        view.controller
+            .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
+    };
+}
+
+/// 메인 스레드에서만 부른다.
+pub fn bring_forward<R: Runtime>(window: &Window<R>) {
+    let Ok(hwnd) = window.hwnd() else { return };
+    let mut front = 0;
+    // SAFETY: 앞 창이 없으면 번호는 0으로 남는다.
+    unsafe {
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut front));
+        if front == GetCurrentProcessId() {
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
+}
+
+pub fn keep_timers<R: Runtime>(_app: &AppHandle<R>, _on: bool) {}
+
+/// 개발자 도구로 볼 수 있게 한다.
+pub fn set_inspectable(view: View, on: bool) {
+    // SAFETY: 살아 있는 웹뷰다.
+    let set = unsafe {
+        view.core
+            .Settings()
+            .and_then(|s| s.SetAreDevToolsEnabled(on))
+    };
+    if let Err(e) = set {
+        tracing::warn!("개발자 도구를 바꾸지 못했다: {e}");
+    }
+}
+
+/// 사용자가 보는 시스템 언어가 한국어인가.
+pub fn prefers_korean() -> bool {
+    const LANG_KOREAN: u16 = 0x12;
+    // SAFETY: 인자가 없다. 아래 10비트가 언어다.
+    unsafe { GetUserDefaultUILanguage() & 0x3FF == LANG_KOREAN }
+}
+
+/// 앱 메뉴를 두지 않는다(spec/03 15.6절).
+pub fn set_menu<R: Runtime>(_app: &AppHandle<R>) -> tauri::Result<()> {
+    Ok(())
+}
+
+pub fn on_web_process_gone<R: Runtime>(
+    builder: tauri::Builder<R>,
+    _gone: impl Fn(&Webview<R>) + Send + Sync + 'static,
+) -> tauri::Builder<R> {
+    builder
+}
+
+/// 지금 Shift가 눌려 있는가.
+pub fn shift_down() -> bool {
+    // SAFETY: 포인터 인자가 없다. 맨 위 비트가 지금 눌려 있다는 뜻이다.
+    unsafe { GetAsyncKeyState(i32::from(VK_SHIFT.0)) < 0 }
+}
+
+/// 창 안쪽을 PNG로 찍는다(검사 통로). 다른 창에 가려져 있어도 된다.
+pub async fn shot<R: Runtime>(window: &Window<R>, path: &Path) -> Result<(), String> {
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
+    let (tx, rx) = oneshot::channel();
+    window
+        .run_on_main_thread(move || {
+            let _ = tx.send(pixels(HWND(hwnd as *mut c_void)));
+        })
+        .map_err(|e| e.to_string())?;
+    let (width, height, rgba) = rx
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    let mut png = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+    png.set_color(png::ColorType::Rgba);
+    png.write_header()
+        .and_then(|mut w| w.write_image_data(&rgba))
+        .map_err(|e| e.to_string())
+}
+
+fn pixels(hwnd: HWND) -> windows::core::Result<(u32, u32, Vec<u8>)> {
+    // SAFETY: 살아 있는 우리 창이고, 만든 그리기 자리와 비트맵은 여기서 모두 놓는다.
+    unsafe {
+        let mut rect = RECT::default();
+        GetClientRect(hwnd, &mut rect)?;
+        let (width, height) = (rect.right, rect.bottom);
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                // 음수면 위에서 아래로 담는다.
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let dc = CreateCompatibleDC(None);
+        let mut bits = std::ptr::null_mut();
+        let bitmap = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0);
+        let drawn = bitmap.and_then(|bitmap| {
+            let before = SelectObject(dc, bitmap.into());
+            let flags = PRINT_WINDOW_FLAGS(PW_CLIENTONLY.0 | PW_RENDERFULLCONTENT);
+            let drawn = PrintWindow(hwnd, dc, flags).ok();
+            let _ = GdiFlush();
+            let bgra = std::slice::from_raw_parts(bits.cast::<u8>(), (width * height * 4) as usize);
+            let rgba = bgra
+                .chunks_exact(4)
+                .flat_map(|p| [p[2], p[1], p[0], 255])
+                .collect();
+            SelectObject(dc, before);
+            let _ = DeleteObject(bitmap.into());
+            drawn.map(|()| rgba)
+        });
+        let _ = DeleteDC(dc);
+        Ok((width as u32, height as u32, drawn?))
+    }
+}

@@ -89,10 +89,7 @@ pub fn copy_metadata(src: &Path, meta: &Metadata, dst: &File) -> io::Result<bool
             libc::COPYFILE_ACL | libc::COPYFILE_XATTR,
         )
     };
-    if rc != 0 {
-        return Ok(false);
-    }
-    Ok(true)
+    Ok(rc == 0)
 }
 
 /// 덮어쓰지 않고 바꿔 넣는다. 받을 이름이 있으면 `AlreadyExists`.

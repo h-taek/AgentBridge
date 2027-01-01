@@ -238,7 +238,6 @@ fn open<R: Runtime>(
     .position(at.x, at.y)
     .inner_size(at.width, at.height)
     .min_inner_size(MIN_SIZE.0, MIN_SIZE.1)
-    .transparent(true)
     // 앱을 앞으로 꺼내지 않는다. 사용자가 연 창은 화면이 `window_focus`로 앞에 둔다.
     .focused(false)
     .on_navigation(may_load)

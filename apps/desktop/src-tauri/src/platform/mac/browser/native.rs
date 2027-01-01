@@ -64,8 +64,8 @@ pub fn round_bottom_corners(ptr: *mut c_void, radius: f64) {
     }
 }
 
-/// 트랙패드 핀치로 확대할 수 있게 한다(WKWebView `allowsMagnification`).
-pub fn allow_magnification(ptr: *mut c_void) {
+/// 새로 만든 탭 웹뷰를 준비한다: 트랙패드 핀치로 확대할 수 있게 한다(WKWebView `allowsMagnification`).
+pub fn prepare_tab(ptr: *mut c_void) {
     unsafe {
         let _: () = msg_send![view(ptr), setAllowsMagnification: true];
     }
