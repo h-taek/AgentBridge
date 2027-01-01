@@ -4,6 +4,8 @@
 use std::fs::{File, OpenOptions};
 use std::path::Path;
 
+use ergane_platform::ipc::Endpoint;
+
 use crate::fsutil::{atomic_write, now_iso};
 use crate::paths::Paths;
 use crate::protocol::{CoreInfo, PROTOCOL};
@@ -46,12 +48,17 @@ pub fn remove_stale_socket(paths: &Paths) -> std::io::Result<()> {
     }
 }
 
-pub fn write_core_json(paths: &Paths, version: &str) -> std::io::Result<CoreInfo> {
+pub fn write_core_json(
+    paths: &Paths,
+    version: &str,
+    endpoint: &Endpoint,
+) -> std::io::Result<CoreInfo> {
     let info = CoreInfo {
         pid: std::process::id(),
         version: version.to_owned(),
         protocol: PROTOCOL,
         started_at: now_iso(),
+        endpoint: endpoint.published(),
     };
     let mut bytes = serde_json::to_vec_pretty(&info).map_err(std::io::Error::other)?;
     bytes.push(b'\n');

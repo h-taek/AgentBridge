@@ -22,7 +22,7 @@ use crate::protocol::codec::{LineSplitter, encode_reply, parse_request};
 use crate::protocol::methods;
 use crate::protocol::{
     CliRunParams, ClientKind, CloseReason, Empty, Event, HelloParams, HelloResult, Method,
-    PROTOCOL, RpcError,
+    PROTOCOL, Platform, RpcError,
 };
 use crate::registry::{
     ConnInfo, Ctx, NoticeActionCtx, Registry, ReplySlot, RequestFn, SessionIdentity,
@@ -373,12 +373,13 @@ impl Conn {
             return Err(CoreError::closing().with_close_reason(reason));
         }
         let running = core.session_count();
-        let result = |host_id: Option<String>, scratchpad_path: Option<String>| HelloResult {
+        let result = HelloResult {
             core_version: core.version().to_owned(),
             protocol: PROTOCOL,
-            host_id,
-            scratchpad_path,
+            host_id: None,
+            scratchpad_path: None,
             running_sessions: running,
+            platform: None,
         };
         match p.client {
             ClientKind::Host => {
@@ -427,10 +428,12 @@ impl Conn {
                         None
                     }
                 };
-                Ok(serde_json::to_value(result(
-                    Some(host_id),
+                Ok(serde_json::to_value(HelloResult {
+                    host_id: Some(host_id),
                     scratchpad_path,
-                ))?)
+                    platform: Some(Platform::here()),
+                    ..result
+                })?)
             }
             ClientKind::Cli | ClientKind::Hook => {
                 if p.protocol != PROTOCOL {
@@ -477,7 +480,7 @@ impl Conn {
                 } else {
                     State::Hook(ident)
                 };
-                Ok(serde_json::to_value(result(None, None))?)
+                Ok(serde_json::to_value(result)?)
             }
         }
     }

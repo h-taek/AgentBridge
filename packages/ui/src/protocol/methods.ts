@@ -60,6 +60,7 @@ import type { SettingsGetResult } from "./SettingsGetResult";
 import type { SettingsMigrateParams } from "./SettingsMigrateParams";
 import type { SettingsMigrateResult } from "./SettingsMigrateResult";
 import type { SettingsSetParams } from "./SettingsSetParams";
+import type { TerminalShellsResult } from "./TerminalShellsResult";
 import type { UsageResult } from "./UsageResult";
 import type { ViewerOpenParams } from "./ViewerOpenParams";
 import type { ViewerOpenResult } from "./ViewerOpenResult";
@@ -92,6 +93,7 @@ export type RequestMap = {
   "session.setPinned": { params: SessionSetPinnedParams; result: Empty };
   "session.delete": { params: SessionRef; result: SessionDeleteResult };
   "session.list": { params: WorkspaceRef; result: Array<SessionListItem> };
+  "terminal.shells": { params: Empty; result: TerminalShellsResult };
   "attachment.save": { params: AttachmentSaveParams; result: PathResult };
   "attachment.import": { params: AttachmentImportParams; result: PathResult };
   "attachment.list": { params: Empty; result: AttachmentListResult };
@@ -164,6 +166,7 @@ export const METHOD_NAMES: readonly MethodName[] = [
   "session.setPinned",
   "session.delete",
   "session.list",
+  "terminal.shells",
   "attachment.save",
   "attachment.import",
   "attachment.list",

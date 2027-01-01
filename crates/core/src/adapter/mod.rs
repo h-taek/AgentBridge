@@ -17,7 +17,7 @@ use crate::core::{Core, NewNotice, NoticeTarget};
 use crate::error::CoreError;
 use crate::harness::Harness;
 use crate::paths::HomeEnv;
-use crate::protocol::{NoticeKind, Text};
+use crate::protocol::{NoticeKind, TerminalShell, TerminalShellsResult, Text, methods};
 use crate::registry::{BoxFuture, Registry};
 use crate::types::{Seat, SessionKind};
 
@@ -603,7 +603,27 @@ pub fn writable_roots_args(storage_root: &Path, existing: &[String]) -> Vec<Stri
 }
 
 /// 처리기는 `sessions::register`가 공유 상태와 함께 건다.
-pub fn register(_r: &mut Registry) {}
+/// 이 기기에서 고를 수 있는 셸.
+async fn terminal_shells() -> TerminalShellsResult {
+    let env = ergane_platform::env::user_env().await;
+    let text = |path: &Path| ergane_platform::path::stored(path);
+    TerminalShellsResult {
+        shells: ergane_platform::shell::shells(&env)
+            .into_iter()
+            .map(|s| TerminalShell {
+                path: text(&s.path),
+                name: s.name,
+            })
+            .collect(),
+        default: text(&ergane_platform::shell::default_shell(&env)),
+    }
+}
+
+pub fn register(r: &mut Registry) {
+    r.handle::<methods::TerminalShells, _, _>(
+        |_ctx, _p| async move { Ok(terminal_shells().await) },
+    );
+}
 
 #[cfg(test)]
 mod tests {

@@ -6,12 +6,14 @@
 //! - `hook --agent <하니스> --event <이벤트>`: 훅 헬퍼. 종료 코드는 늘 0.
 //! - `--version`, `uninstall`, `self-install`, `settings-schema`: core에 붙지 않고 직접 처리한다.
 //! - `graph-index`: 코드 색인 프로세스. core가 띄운다(spec/03 3.11절).
+//! - `relay`: SSH 원격의 중계. 다른 기기의 데스크톱 앱이 `ssh`로 띄운다(spec/03 14.1절).
 //! - 나머지: `cli.run`으로 core에 넘긴다.
 
 mod cli;
 mod client;
 mod hook;
 mod limits;
+mod relay;
 
 use std::process::ExitCode;
 
@@ -38,6 +40,7 @@ fn main() -> ExitCode {
             );
             0
         }
+        Some("relay") => relay::run(&args[1..]),
         Some("graph-index") => ergane_core::graph::index::main(&args[1..]),
         _ => cli::run(&args),
     };

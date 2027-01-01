@@ -263,7 +263,9 @@ pub async fn start_with(
     run_startup_steps(&core, recoveries).await;
 
     let listener = server::bind(core.paths())?;
-    if let Err(e) = single_instance::write_core_json(core.paths(), core.version()) {
+    let written =
+        single_instance::write_core_json(core.paths(), core.version(), listener.endpoint());
+    if let Err(e) = written {
         drop(listener);
         let _ = std::fs::remove_file(core.paths().core_sock());
         let _ = std::fs::remove_file(core.paths().core_json());

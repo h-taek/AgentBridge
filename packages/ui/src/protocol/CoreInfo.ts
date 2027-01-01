@@ -3,4 +3,8 @@
 /**
  * `core.json`(spec/03 6.3절).
  */
-export type CoreInfo = { pid: number, version: string, protocol: number, startedAt: string, };
+export type CoreInfo = { pid: number, version: string, protocol: number, startedAt: string,
+/**
+ * 붙을 pipe 이름(spec/03 15.3절). macOS는 소켓 경로가 정해져 있어 없다.
+ */
+endpoint?: string, };
