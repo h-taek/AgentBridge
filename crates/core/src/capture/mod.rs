@@ -1,4 +1,4 @@
-//! 훅 이벤트 처리(`hook.event`, spec/03 10.3절): 세션 id 확정, 턴 시작·종료 표시와 턴 기록 호출, 훅 오류 기록.
+//! 훅 이벤트 처리(`hook.event`, spec/03 10.3절): 하니스 대화 id, 턴 시작·종료 표시와 턴 기록 호출, 훅 오류 기록.
 //!
 //! 주인: B3-2. 처리기는 `sessions::register`가 공유 상태와 함께 건다.
 //!
@@ -8,15 +8,15 @@
 //!   줄도 쥐지 않은 채 부른다.
 //! - 종료 신호에는 받은 순간의 턴 세대(원본은 턴 기록, `TurnEvents::current_generation`)를 싣는다
 //!   (`TurnSignal::start_generation`). 처리가 다음 턴 시작보다 늦어도 앞 턴의 신호로 다음 턴을 닫지 않는다.
-//! - claude 기록 전환(`/clear`): 서브에이전트 아닌 신호의 stdin `session_id`가 지금 하니스 세션 id와 다르면
-//!   `transcript::switch_claude_record`로 넘어간 뒤 그 신호를 처리한다. 넘어가기 전 id로 온 턴 시작(`UserPromptSubmit`)은
-//!   `/resume`으로 그 기록에 돌아간 것으로 받아 넘어가고, 그 밖의 신호(늦게 처리된 종료 신호 따위, `Stale`)는 버린다(지금
-//!   id·턴 시작·종료 표시·턴 기록을 건드리지 않는다).
+//! - 하니스 대화 id(`modelSessionId`)는 턴 시작에서만 바꾼다(codex·agy의 첫 확정은 `SessionStart` 말고 모든 이벤트). 신호의
+//!   대화가 지금 것과 다르고 다른 Ergane 세션의 것도 아니면 새 대화(`/clear`·`/new`)라 덮어쓴다. 앞 id는 적지 않는다. 다섯
+//!   하니스가 같은 길을 쓴다.
+//! - 턴 기록은 신호가 온 세션에서, 신호가 가리키는 대화로 한다. 도는 턴(`turn-start.json`)과 다른 대화의 종료 신호는 버린다.
 //! - 삭제와의 경계(`hold_for_delete`): 처리 중인 훅을 세션마다 센다. 삭제는 세션을 끝낸 뒤 지울 목록을 확정하기 전에 새 훅을
-//!   막고 처리 중인 훅이 다 끝나기를 기다린다. 그래서 이미 받은 훅의 하니스 세션 id(claude `/clear`의 새 id, codex·agy
-//!   캡처)가 목록에 들고, 그 뒤 온 훅은 삭제 중인 세션을 고치지 않는다. 훅 처리는 세션 줄을 잡지 않으므로 삭제가 세션 줄을
-//!   쥔 채 기다려도 막히지 않는다. 기다림에는 시한(`DELETE_HOOK_WAIT`)이 있다.
-//! - claude 훅의 지금 id 비교와 턴 시작·종료 표시 쓰기는 같은 워크스페이스 쓰기 줄 안에서 한다(`switch_claude_record`).
+//!   막고 처리 중인 훅이 다 끝나기를 기다린다. 그래서 이미 받은 훅의 하니스 대화 id가 목록에 들고, 그 뒤 온 훅은 삭제 중인
+//!   세션을 고치지 않는다. 훅 처리는 세션 줄을 잡지 않으므로 삭제가 세션 줄을 쥔 채 기다려도 막히지 않는다. 기다림에는
+//!   시한(`DELETE_HOOK_WAIT`)이 있다.
+//! - 종료 신호의 대화 비교와 표시 쓰기는 같은 워크스페이스 쓰기 줄 안에서 한다(늦은 옛 신호가 새 턴의 표시를 덮지 않게).
 //! - 훅이 알려 준 하니스 세션 id는 `cli_dispatch::valid_session_id` 형식일 때만 받는다(하니스 폴더의 경로 조각으로 쓰인다).
 //! - 쓸 수 없는 신호(transcript 경로 없음)와 표시 쓰기 실패는 추측하지 않고 `hook-error.json`과 훅 상태(`Runtime`)에 사유를
 //!   남긴다(spec/03 8.1·10.3절).
@@ -34,14 +34,13 @@ use crate::error::CoreError;
 use crate::fsutil::atomic_write;
 use crate::harness::Harness;
 use crate::hermes_gateway::Gateway;
-use crate::protocol::{HookEventParams, HookOutput, methods};
+use crate::protocol::{HookEnv, HookEventParams, HookOutput, methods};
 use crate::registry::{Registry, SessionIdentity};
 use crate::sessions::list::{now_ms, read_at};
 use crate::sessions::live::Live;
 use crate::sessions::{Hub, send_command_live, session_cwd};
-use crate::transcript::ClaudeRecord;
-use crate::types::{HookIssueKind, SessionKind};
-use crate::workspace_store::{self, SessionPatch};
+use crate::types::{HookIssueKind, SessionKind, SessionMeta};
+use crate::workspace_store;
 
 const START_EVENTS: [&str; 4] = [
     "UserPromptSubmit",
@@ -72,16 +71,27 @@ fn text(v: &Value, k: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// 훅 입력의 하니스 세션 id: codex `session_id`, agy `conversationId`·`conversation_id`. Ergane가 id를 발급하는
-/// claude, 띄우기 전에 id를 아는 opencode와 hermes는 대상이 아니다.
-pub fn stdin_session_id(agent: Harness, payload: &Value) -> Option<String> {
-    match agent {
-        Harness::Codex => text(payload, "session_id"),
-        Harness::Agy => {
-            text(payload, "conversationId").or_else(|| text(payload, "conversation_id"))
+/// 신호가 가리키는 하니스 대화 id: agy는 stdin `conversationId`·`conversation_id`, 그 밖은 `session_id`. codex·agy는 없으면
+/// 헬퍼가 함께 보낸 환경 변수다. 대화 id 모양이 아니면 받지 않는다(하니스 폴더의 경로 조각으로 쓰인다).
+fn conversation_id(agent: Harness, payload: &Value, env: &HookEnv) -> Option<String> {
+    let id = match agent {
+        Harness::Codex => text(payload, "session_id").or_else(|| env.codex_thread_id.clone()),
+        Harness::Agy => text(payload, "conversationId")
+            .or_else(|| text(payload, "conversation_id"))
+            .or_else(|| env.antigravity_conversation_id.clone()),
+        Harness::Claude | Harness::Opencode | Harness::Hermes => text(payload, "session_id"),
+    }?;
+    let ok = match agent {
+        Harness::Claude => workspace_store::is_uuid(&id),
+        Harness::Opencode => id.starts_with("ses_") && crate::cli_dispatch::valid_session_id(&id),
+        Harness::Codex | Harness::Agy | Harness::Hermes => {
+            crate::cli_dispatch::valid_session_id(&id)
         }
-        Harness::Claude | Harness::Opencode | Harness::Hermes => None,
+    };
+    if !ok {
+        tracing::warn!("하니스 대화 id 형식이 아니라 받지 않는다 ({agent}): {id:?}");
     }
+    ok.then_some(id)
 }
 
 /// 하니스가 준 오류 항목을 고치지 않고 담는다(spec/03 10.3절 '실패 종료'). 온 칸만 싣는다.
@@ -159,16 +169,24 @@ pub fn turn_signal_json(agent: Harness, event: &str, p: &Value, at: u64) -> Valu
     v
 }
 
-/// codex 턴 시작 표시에 rollout 감시 재료를 더한다: `turnId`·`transcriptPath`와 그때의 rollout 크기(`transcriptOffset`).
-fn codex_turn_start(mut body: Value, p: &Value) -> Value {
-    let path = text(p, "transcript_path");
-    let offset = path
-        .as_deref()
-        .and_then(|f| std::fs::metadata(f).ok())
-        .map_or(0, |m| m.len());
-    body["turnId"] = json!(text(p, "turn_id").unwrap_or_default());
-    body["transcriptPath"] = json!(path.unwrap_or_default());
-    body["transcriptOffset"] = json!(offset);
+/// `turn-start.json` 내용. 파일 하니스는 첫 종료 신호 전에 닫혀도 읽을 수 있게 기록 경로를 적는다. codex는 rollout 감시
+/// 재료(`turnId`와 그때의 rollout 크기 `transcriptOffset`)를 더한다.
+fn turn_start_json(agent: Harness, event: &str, conversation: Option<&str>, p: &Value) -> Value {
+    let mut body = json!({
+        "agent": agent,
+        "event": event,
+        "sessionId": conversation.unwrap_or_default(),
+        "at": now_ms(),
+    });
+    if !agent.uses_server() {
+        let path = text(p, "transcript_path").or_else(|| text(p, "transcriptPath"));
+        if agent == Harness::Codex {
+            let size = path.as_deref().and_then(|f| std::fs::metadata(f).ok());
+            body["turnId"] = json!(text(p, "turn_id").unwrap_or_default());
+            body["transcriptOffset"] = json!(size.map_or(0, |m| m.len()));
+        }
+        body["transcriptPath"] = json!(path.unwrap_or_default());
+    }
     body
 }
 
@@ -230,6 +248,7 @@ async fn end_failed_turn(
     l: &Live,
     harness: Harness,
     event: &str,
+    conversation: Option<String>,
     transcript: Option<PathBuf>,
     failure: Value,
 ) {
@@ -245,7 +264,7 @@ async fn end_failed_turn(
     let body = json!({
         "agent": harness,
         "event": event,
-        "sessionId": meta.model_session_id.clone().unwrap_or_default(),
+        "sessionId": conversation.clone().unwrap_or_default(),
         "transcriptPath": transcript.clone().unwrap_or_default(),
         "agentId": "",
         "error": error.unwrap_or_default(),
@@ -263,7 +282,7 @@ async fn end_failed_turn(
         workspace_id: l.ws.clone(),
         session_id: l.sid.clone(),
         harness,
-        model_session_id: meta.model_session_id.clone(),
+        model_session_id: conversation,
         parent_session_id: meta.parent_session_id.clone(),
         cwd: l.cwd.clone(),
     };
@@ -308,8 +327,8 @@ pub(crate) async fn watch_codex_failures(core: &Core, lives: &[Arc<Live>]) {
         };
         *l.codex_rollout_read.lock().expect("rollout read") = Some((turn_id, next));
         if let Some(error) = failure {
-            let path = Some(PathBuf::from(path));
-            end_failed_turn(core, l, Harness::Codex, "task_complete", path, error).await;
+            let (path, id) = (Some(PathBuf::from(path)), text(&start, "sessionId"));
+            end_failed_turn(core, l, Harness::Codex, "task_complete", id, path, error).await;
         }
     }
 }
@@ -340,7 +359,8 @@ pub(crate) async fn watch_hermes_failures(core: &Core, lives: &[Arc<Live>]) {
         };
         match tokio::time::timeout(HERMES_WATCH_LIMIT, look).await {
             Ok(Ok(Some(error))) => {
-                end_failed_turn(core, l, Harness::Hermes, "failed_turn", None, error).await;
+                let (harness, event) = (Harness::Hermes, "failed_turn");
+                end_failed_turn(core, l, harness, event, Some(id), None, error).await;
             }
             Ok(Ok(None)) => {}
             Ok(Err(e)) => tracing::warn!(session = l.sid, "Hermes 턴 상태를 보지 못했다: {e}"),
@@ -549,6 +569,53 @@ pub(crate) async fn hold_for_delete(core: &Core, sid: &str) -> Result<DeleteHold
     Ok(hold)
 }
 
+/// 신호의 대화가 지금 것(옛 claude 기록의 null은 세션 id)과 다르고 다른 Ergane 세션의 것도 아니면 `modelSessionId`를 그것으로
+/// 바꾼다. 턴 시작에서 넘어갈 때는 새 시작 표시를 쓰기 전에 떠나는 대화의 남은 꼬리를 읽는다. 바꿨으면 참.
+async fn take_conversation(
+    core: &Core,
+    hub: &Arc<Hub>,
+    meta: &SessionMeta,
+    target: &TurnTarget,
+    live: Option<&Arc<Live>>,
+    id: &str,
+    is_start: bool,
+) -> Result<bool, CoreError> {
+    let (ws, sid) = (&target.workspace_id, &target.session_id);
+    let current = meta
+        .model_session_id
+        .clone()
+        .or_else(|| (target.harness == Harness::Claude).then(|| sid.clone()));
+    if current.as_deref() == Some(id) {
+        return Ok(false);
+    }
+    // 워크스페이스 하나를 못 읽는다고 모든 세션의 대화 id가 멈추지 않게, 읽은 것만으로 정한다.
+    let taken = workspace_store::conversation_taken(core.paths(), id, sid).unwrap_or_else(|e| {
+        tracing::warn!(session = sid, "다른 세션의 대화인지 다 보지 못했다: {e}");
+        false
+    });
+    if taken {
+        return Ok(false);
+    }
+    if is_start && current.is_some() {
+        let mut leaving = target.clone();
+        leaving.model_session_id = current;
+        let last_chatted = crate::transcript::default_last_chatted();
+        crate::transcript::read_last_turn(core, &leaving, Some(id), &last_chatted).await;
+    }
+    crate::transcript::set_conversation(core, ws, sid, id).await?;
+    if let Some(l) = live {
+        *l.model_session_id.lock().expect("msid") = Some(id.to_owned());
+    }
+    core.session_meta_changed(ws);
+    // 하니스 대화가 생겼으니 넣지 못한 이름을 넣는다(spec/03 7.1절 4단계). 넣을 이름은 `flush`가 그때의 기록에서 읽는다(그 사이
+    // 들어온 이름 바꾸기를 놓치지 않는다).
+    let (core, hub, ws, sid) = (core.clone(), hub.clone(), ws.clone(), sid.clone());
+    tokio::spawn(async move {
+        crate::harness_name::flush(&core, &hub, &ws, &sid).await;
+    });
+    Ok(true)
+}
+
 /// 훅 이벤트 하나. 응답은 늘 맥락 없는 기본 응답이다(spec/03 10.3절).
 pub(crate) async fn process(
     core: &Core,
@@ -592,61 +659,12 @@ pub(crate) async fn process(
         .then(|| core.turn_events().current_generation(&sid))
         .flatten();
     let live = hub.get(&sid).filter(|l| l.ws == ws);
-
-    // 세션 id 확정(codex·agy, SessionStart 말고 모든 이벤트).
-    let mut model_session_id = meta.model_session_id.clone();
-    if matches!(agent, Harness::Codex | Harness::Agy) {
-        let id = stdin_session_id(agent, &payload).or_else(|| match agent {
-            Harness::Codex => p.env.codex_thread_id.clone(),
-            Harness::Agy => p.env.antigravity_conversation_id.clone(),
-            Harness::Claude | Harness::Opencode | Harness::Hermes => None,
-        });
-        let id = id.filter(|id| {
-            let ok = crate::cli_dispatch::valid_session_id(id);
-            if !ok {
-                tracing::warn!(
-                    session = sid,
-                    "하니스 세션 id 형식이 아니라 받지 않는다: {id:?}"
-                );
-            }
-            ok
-        });
-        if let Some(id) = id.filter(|id| model_session_id.as_ref() != Some(id)) {
-            let patch = SessionPatch {
-                model_session_id: Some(Some(id.clone())),
-                ..Default::default()
-            };
-            match workspace_store::update_session(core, &ws, &sid, patch).await {
-                Ok(()) => {
-                    if let Some(l) = &live {
-                        *l.model_session_id.lock().expect("msid") = Some(id.clone());
-                    }
-                    model_session_id = Some(id);
-                    core.session_meta_changed(&ws);
-                    // 하니스 세션이 생겼으니 넣지 못한 이름을 넣는다(spec/03 7.1절 4단계). 넣을 이름은 `flush`가 그때의
-                    // 기록에서 읽는다(그 사이 들어온 이름 바꾸기를 놓치지 않는다).
-                    let (core2, hub2, ws2, sid2) =
-                        (core.clone(), hub.clone(), ws.clone(), sid.clone());
-                    tokio::spawn(async move {
-                        crate::harness_name::flush(&core2, &hub2, &ws2, &sid2).await;
-                    });
-                }
-                Err(e) => fail(
-                    core,
-                    &ws,
-                    &sid,
-                    agent,
-                    event,
-                    &format!("세션 id 캡처 실패 — {}", e.message),
-                ),
-            }
-        }
-    }
+    let conversation = conversation_id(agent, &payload, &p.env);
     let mut target = TurnTarget {
         workspace_id: ws.clone(),
         session_id: sid.clone(),
         harness: agent,
-        model_session_id,
+        model_session_id: meta.model_session_id.clone(),
         parent_session_id: meta.parent_session_id.clone(),
         cwd: live
             .as_ref()
@@ -659,126 +677,75 @@ pub(crate) async fn process(
         pause.release.notified().await;
     }
 
+    // 하니스 내장 서브에이전트의 신호는 대화를 바꾸지 않는다(agy는 `agent_id`가 없다).
+    let own = conversation
+        .as_deref()
+        .filter(|_| text(&payload, "agent_id").is_none());
+    let first = matches!(agent, Harness::Codex | Harness::Agy) && meta.model_session_id.is_none();
+    let take = async || {
+        let Some(id) = own else { return };
+        let live = live.as_ref();
+        if let Err(e) = take_conversation(core, hub, &meta, &target, live, id, is_start).await {
+            let why = format!("대화 id를 바꾸지 못했다 — {}", e.message);
+            fail(core, &ws, &sid, agent, event, &why);
+        }
+    };
+    if is_start {
+        take().await;
+    }
+
     let paths = core.paths();
-    // 턴 시작·종료 표시. 하니스 내장 서브에이전트의 종료는 부모 턴이 아니다(agy는 `agent_id`가 없다).
+    // 턴 시작·종료 표시. 하니스 내장 서브에이전트의 종료는 부모 턴이 아니다.
     let sub_stop = is_stop && agent != Harness::Agy && text(&payload, "agent_id").is_some();
     let mark = if is_start {
-        let body = json!({
-            "agent": agent,
-            "event": event,
-            "sessionId": match agent {
-                Harness::Claude | Harness::Opencode | Harness::Hermes => {
-                    text(&payload, "session_id")
-                }
-                Harness::Codex | Harness::Agy => stdin_session_id(agent, &payload),
-            }
-            .unwrap_or_default(),
-            "at": now_ms(),
-        });
-        let body = if agent == Harness::Codex {
-            codex_turn_start(body, &payload)
-        } else {
-            body
-        };
+        let body = turn_start_json(agent, event, conversation.as_deref(), &payload);
         Some((paths.turn_start_json(&ws, &sid), body))
     } else if is_stop && !sub_stop {
-        Some((
-            paths.turn_signal_json(&ws, &sid),
-            turn_signal_json(agent, event, &payload, now_ms()),
-        ))
+        let mut body = turn_signal_json(agent, event, &payload, now_ms());
+        if let Some(id) = &conversation {
+            body["sessionId"] = json!(id);
+        }
+        Some((paths.turn_signal_json(&ws, &sid), body))
     } else {
         None
     };
-    let mark_failed = |e: CoreError| {
-        let what = if is_start {
-            "턴 시작 표시 쓰기 실패"
-        } else {
-            "턴 종료 신호 쓰기 실패"
-        };
-        fail(
-            core,
-            &ws,
-            &sid,
-            agent,
-            event,
-            &format!("{what} — {}", e.message),
-        );
-    };
-    let mut mark_written = false;
-
-    // claude 기록 전환(`/clear`)과 opencode · hermes 대화 전환(`/new`·`/sessions`·`/resume`). 하니스 내장 서브에이전트의 신호는
-    // 보지 않는다. 지금 id와의 비교와 턴 표시 쓰기는 같은 쓰기 줄 안에서 한다(줄 밖에서 읽은 메타로 견주면, 그 사이 다른 기록으로 넘어간 뒤의 늦은 옛 신호가 표시를 덮는다).
-    let is_record_id = |id: &String| match agent {
-        Harness::Claude => workspace_store::is_uuid(id),
-        Harness::Opencode => id.starts_with("ses_") && crate::cli_dispatch::valid_session_id(id),
-        Harness::Hermes => crate::cli_dispatch::valid_session_id(id),
-        Harness::Codex | Harness::Agy => false,
-    };
-    if text(&payload, "agent_id").is_none()
-        && let Some(id) = text(&payload, "session_id").filter(is_record_id)
-        && (mark.is_some()
-            || Some(id.as_str()) != Some(meta.model_session_id.as_deref().unwrap_or(&sid)))
-    {
-        let new_transcript = text(&payload, "transcript_path").map(PathBuf::from);
-        let mark_bytes = mark.as_ref().map(|(p, b)| (p.as_path(), b.to_string()));
-        let mark_ref = mark_bytes.as_ref().map(|(p, b)| (*p, b.as_bytes()));
-        let switched = if agent.uses_server() {
-            crate::transcript::switch_served_record(core, &target, &id, is_start, mark_ref).await
-        } else {
-            crate::transcript::switch_claude_record(
-                core,
-                &target,
-                &id,
-                new_transcript.as_deref(),
-                is_start,
-                mark_ref,
-            )
+    if let Some((path, body)) = &mark {
+        let written = core
+            .queues()
+            .workspace(&ws)
+            .run(|| async {
+                // 도는 턴과 다른 대화의 종료 신호는 버린다.
+                let other = is_stop
+                    && crate::transcript::turn_conversation(core, &ws, &sid)
+                        .is_some_and(|turn| conversation.as_ref().is_some_and(|c| *c != turn));
+                if other {
+                    return Ok(false);
+                }
+                write_json(path.clone(), body).map(|()| true)
+            })
             .await
-        };
-        match switched {
-            // 넘어가기 전 기록의 턴 시작이 아닌 늦은 신호: 지금 id·턴 표시·턴 기록을 그대로 둔다.
-            Ok(r) if r.state == ClaudeRecord::Stale => {
-                tracing::info!(
-                    session = sid,
-                    "넘어가기 전 {agent} 기록({id})의 늦은 신호라 버린다"
-                );
-                return out;
-            }
-            Ok(r) => {
-                if r.state == ClaudeRecord::Switched {
-                    core.session_meta_changed(&ws);
-                }
-                if let Some(l) = &live {
-                    *l.model_session_id.lock().expect("msid") = Some(id.clone());
-                }
-                target.model_session_id = Some(id);
-                mark_written = true;
-                if let Some(e) = r.mark_error {
-                    mark_failed(e);
-                }
-            }
-            // 넘어가지 못한 채 새 기록을 옛 읽기 위치로 읽지 않는다. 다음 신호가 전환을 다시 한다.
+            .and_then(|r| r);
+        match written {
+            Ok(true) => {}
+            Ok(false) => return out,
             Err(e) => {
-                fail(
-                    core,
-                    &ws,
-                    &sid,
-                    agent,
-                    event,
-                    &format!("{agent} 기록 전환 실패 — {}", e.message),
-                );
-                return out;
+                let what = if is_start {
+                    "턴 시작 표시 쓰기 실패"
+                } else {
+                    "턴 종료 신호 쓰기 실패"
+                };
+                let why = format!("{what} — {}", e.message);
+                fail(core, &ws, &sid, agent, event, &why);
             }
         }
     }
-    if !is_start && !is_stop {
-        return out;
+    // codex·agy의 첫 확정은 턴 시작이 아닌 이벤트에서도 한다.
+    if !is_start && first {
+        take().await;
     }
-    if !mark_written
-        && let Some((path, body)) = &mark
-        && let Err(e) = write_json(path.clone(), body)
-    {
-        mark_failed(e);
+    // 읽는 대화는 신호가 가리키는 것이다.
+    if conversation.is_some() {
+        target.model_session_id = conversation.clone();
     }
 
     if is_start {
@@ -786,9 +753,6 @@ pub(crate) async fn process(
             fail(core, &ws, &sid, agent, event, &e.message);
         }
     } else {
-        if sub_stop {
-            return out;
-        }
         let Some((_, body)) = &mark else {
             return out;
         };
@@ -841,6 +805,10 @@ pub fn register(_r: &mut Registry) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workspace_store::SessionPatch;
+    use axum::extract::{Path as UrlPath, Query, State};
+    use axum::{Json, Router, routing::get};
+    use std::time::Duration;
 
     // 잡는 결함: 오류로 끝난 hermes 턴이 계속 도는 것으로 보인다. 다시 시도하는 중이거나 사용자가 멈춘 턴을 실패로 닫는다.
     // 기대값 출처: spec/03 10.3절, 실제 Hermes 0.22.4의 응답(research/22 3-2절).
@@ -1010,5 +978,273 @@ mod tests {
         );
         append(tail);
         assert_eq!(scan_codex_rollout(&f, at2, "t1").unwrap().1, Some(err));
+    }
+
+    /// 대화 id → 서버가 내주는 줄.
+    type Chats = Arc<Mutex<HashMap<String, Vec<Value>>>>;
+
+    /// opencode 서버의 기록 API. 쪽 표지는 줄의 id다.
+    async fn opencode_messages(
+        State(chats): State<Chats>,
+        UrlPath(id): UrlPath<String>,
+        Query(q): Query<HashMap<String, String>>,
+    ) -> Json<Value> {
+        let all = chats.lock().unwrap().get(&id).cloned().unwrap_or_default();
+        let from = match q.get("cursor") {
+            None => Some(0),
+            Some(c) => all.iter().position(|r| r["id"] == **c).map(|i| i + 1),
+        };
+        let limit: usize = q["limit"].parse().unwrap();
+        let page: Vec<Value> = from
+            .map(|f| all[f..].iter().take(limit).cloned().collect())
+            .unwrap_or_default();
+        let next = page.last().map(|r| r["id"].clone());
+        Json(json!({ "data": page, "cursor": { "next": next } }))
+    }
+
+    /// 훅 처리를 바로 부르는 시험 틀. 가짜 opencode 서버와 Hermes gateway를 함께 띄운다.
+    struct Rig {
+        dir: tempfile::TempDir,
+        core: Core,
+        hub: Arc<Hub>,
+        chats: Chats,
+    }
+
+    impl Rig {
+        async fn start() -> Rig {
+            let dir = tempfile::Builder::new()
+                .prefix("ab")
+                .tempdir_in("/tmp")
+                .unwrap();
+            let chats = Chats::default();
+
+            let app = Router::new()
+                .route(
+                    "/api/session",
+                    get(|| async { Json(json!({ "data": [] })) }),
+                )
+                .route("/api/session/{id}/message", get(opencode_messages))
+                .with_state(chats.clone());
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+            let rows = chats.clone();
+            let answer = move |call: &Value| {
+                let id = call["params"]["session_id"].as_str().unwrap_or_default();
+                if call["method"] == "session.export" {
+                    let messages = rows.lock().unwrap().get(id).cloned().unwrap_or_default();
+                    let chat = json!({ "messages": messages, "runtime_generation": 1 });
+                    return json!({ "result": { "content": chat.to_string() } });
+                }
+                json!({ "result": { "running": false, "execution_generation": 1 } })
+            };
+            let socket = dir.path().join("gateway.sock");
+            crate::hermes_gateway::tests::serve(&socket, &[dir.path()], answer).await;
+
+            let core = Core::start_in_process(dir.path(), false).await.unwrap();
+            let state = core.home().opencode_state_dir();
+            std::fs::create_dir_all(&state).unwrap();
+            let service = json!({ "url": url, "password": "p", "version": "2.5.1" });
+            std::fs::write(state.join("service.json"), service.to_string()).unwrap();
+            let hub = crate::sessions::hub_of(&core).unwrap();
+            Rig {
+                dir,
+                core,
+                hub,
+                chats,
+            }
+        }
+
+        /// 워크스페이스 `ws`에 세션 하나를 더하고 세션 id를 준다. 턴이 6개가 되면 요약이 돌아 하니스마다 `ws`를 나눈다.
+        fn add(&self, ws: &str, harness: Harness, msid: Option<&str>) -> String {
+            let sid = uuid::Uuid::new_v4().to_string();
+            let now = crate::fsutil::now_iso();
+            let mut doc = workspace_store::new_doc(ws, "/proj", &now);
+            let init = workspace_store::SessionInit::new(&sid, harness, SessionKind::Cli);
+            doc.add_session(&init, &now).unwrap();
+            let patch = SessionPatch {
+                model_session_id: Some(msid.map(str::to_owned)),
+                hermes_home: (harness == Harness::Hermes)
+                    .then(|| self.dir.path().to_string_lossy().into_owned()),
+                ..Default::default()
+            };
+            doc.update_session(&sid, &patch, &now).unwrap();
+            workspace_store::write_workspace(self.core.paths(), ws, &doc).unwrap();
+            std::fs::create_dir_all(self.core.paths().session_dir(ws, &sid)).unwrap();
+            sid
+        }
+
+        async fn hook(&self, ws: &str, sid: &str, agent: Harness, event: &str, stdin: Value) {
+            let ident = SessionIdentity {
+                workspace_dir: self.core.paths().workspace_dir(ws),
+                workspace_id: ws.into(),
+                session_id: Some(sid.into()),
+            };
+            let params = HookEventParams {
+                agent,
+                event: event.into(),
+                stdin: stdin.to_string(),
+                env: Default::default(),
+            };
+            process(&self.core, &self.hub, Some(ident), params).await;
+        }
+
+        fn conversation(&self, ws: &str, sid: &str) -> Option<String> {
+            workspace_store::get_session(self.core.paths(), ws, sid)
+                .unwrap()
+                .model_session_id
+        }
+
+        async fn until_users(&self, ws: &str, want: &[&str]) {
+            let path = self.core.paths().turns_jsonl(ws);
+            let users = || -> Vec<String> {
+                let turns = crate::turns::read_all(&path).unwrap_or_default();
+                turns.into_iter().map(|t| t.user).collect()
+            };
+            for _ in 0..300 {
+                if users() == want {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(users(), want, "{ws}");
+        }
+    }
+
+    // 잡는 결함: `/clear`·`/new` 뒤 세션의 대화 id가 안 바뀌거나, 새 대화의 첫 턴이 떠난 대화의 읽기 위치부터 읽혀 빠지거나,
+    //   agy의 step 번호가 대화마다 0부터라 첫 턴이 중복으로 버려진다. 넘어가며 떠난 대화의 아직 읽지 않은 꼬리를 잃는다.
+    // 기대값 출처: spec/03 10.3절 '세션 안에서 대화가 바뀔 때', 6.3절 cursor, 8.1절.
+    // 경우: 다섯 하니스. 파일 하니스의 새 기록은 옛 위치보다 길다. claude · opencode는 떠난 대화에 끊긴 턴이 남아 있다.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_new_conversation_is_taken_and_recorded() {
+        let r = Rig::start().await;
+        let pad = json!({ "type": "x", "pad": "x".repeat(4000) }).to_string() + "\n";
+        let lines = |rows: &[Value]| -> String { rows.iter().map(|v| format!("{v}\n")).collect() };
+        let claude = |q: &str, end: Value| {
+            lines(&[
+                json!({ "type": "user", "promptSource": "typed", "uuid": q, "message": { "content": q } }),
+                json!({ "type": "assistant", "message": { "stop_reason": end,
+                        "content": [{ "type": "text", "text": "답" }] } }),
+            ])
+        };
+        let codex = |q: &str| {
+            let message = |role: &str, kind: &str, text: &str| {
+                json!({ "type": "response_item", "timestamp": q,
+                        "payload": { "type": "message", "role": role, "content": [{ "type": kind, "text": text }] } })
+            };
+            lines(&[
+                message("user", "input_text", q),
+                message("assistant", "output_text", "답"),
+                json!({ "type": "event_msg", "payload": { "type": "task_complete" } }),
+            ])
+        };
+        let agy = |q: &str| {
+            lines(&[
+                json!({ "step_index": 0, "type": "USER_INPUT", "source": "USER_EXPLICIT", "content": q }),
+                json!({ "step_index": 1, "type": "PLANNER_RESPONSE", "source": "MODEL", "content": "답" }),
+            ])
+        };
+        let end = json!("end_turn");
+
+        for (harness, start, stop, key) in [
+            (Harness::Claude, "UserPromptSubmit", "Stop", "session_id"),
+            (Harness::Codex, "UserPromptSubmit", "Stop", "session_id"),
+            (Harness::Agy, "PreInvocation", "Stop", "conversationId"),
+        ] {
+            let ws = &format!("w-{harness}");
+            let (a, b) = (
+                &*uuid::Uuid::new_v4().to_string(),
+                &*uuid::Uuid::new_v4().to_string(),
+            );
+            // codex·agy는 첫 훅이 id를 알려 준다.
+            let sid = r.add(ws, harness, (harness == Harness::Claude).then_some(a));
+            let turn = |q: &str| match harness {
+                Harness::Claude => claude(q, end.clone()),
+                Harness::Codex => codex(q),
+                _ => agy(q),
+            };
+            let file = |id: &str| r.dir.path().join(format!("{id}.jsonl"));
+            let ev = |id: &str| json!({ key: id, "transcript_path": file(id), "fullyIdle": true });
+            std::fs::write(file(a), turn("q1")).unwrap();
+            r.hook(ws, &sid, harness, start, ev(a)).await;
+            assert_eq!(r.conversation(ws, &sid).as_deref(), Some(a), "{harness}");
+            r.hook(ws, &sid, harness, stop, ev(a)).await;
+            r.until_users(ws, &["q1"]).await;
+
+            let mut want = vec!["q1"];
+            if harness == Harness::Claude {
+                // 종료 신호 없이 끊긴 턴.
+                let cut = turn("q1") + &claude("q2", Value::Null);
+                std::fs::write(file(a), cut).unwrap();
+                want.push("q2");
+            }
+            std::fs::write(file(b), turn("q3") + &pad).unwrap();
+            r.hook(ws, &sid, harness, start, ev(b)).await;
+            assert_eq!(r.conversation(ws, &sid).as_deref(), Some(b), "{harness}");
+            r.hook(ws, &sid, harness, stop, ev(b)).await;
+            want.push("q3");
+            r.until_users(ws, &want).await;
+        }
+
+        let row = |id: &str, kind: &str| match kind {
+            "user" => json!({ "id": id, "type": "user", "text": id }),
+            "idle" => json!({ "id": id, "type": "idle" }),
+            _ => {
+                json!({ "id": id, "type": "assistant", "content": [{ "type": "text", "text": "답" }] })
+            }
+        };
+        let hermes = |q: &str| {
+            let row = |uid: String, role: &str, text: &str| json!({ "message_uid": uid, "role": role, "content": text, "active": 1 });
+            [
+                row(q.into(), "user", q),
+                row(format!("a-{q}"), "assistant", "답"),
+            ]
+        };
+        for (harness, start, stop) in [
+            (
+                Harness::Opencode,
+                "session.execution.started",
+                "session.execution.succeeded",
+            ),
+            (Harness::Hermes, "pre_llm_call", "on_session_end"),
+        ] {
+            let ws = &format!("w-{harness}");
+            let (a, b) = (format!("ses_{harness}_a"), format!("ses_{harness}_b"));
+            let sid = r.add(ws, harness, Some(&a));
+            let put = |id: &str, rows: Vec<Value>| {
+                r.chats.lock().unwrap().insert(id.to_owned(), rows);
+            };
+            let ev = |id: &str| json!({ "session_id": id });
+            let turn = |q: &str| match harness {
+                Harness::Opencode => vec![
+                    row(q, "user"),
+                    row(&format!("a-{q}"), "assistant"),
+                    row(&format!("i-{q}"), "idle"),
+                ],
+                _ => hermes(q).to_vec(),
+            };
+            put(&a, turn("q1"));
+            r.hook(ws, &sid, harness, start, ev(&a)).await;
+            r.hook(ws, &sid, harness, stop, ev(&a)).await;
+            r.until_users(ws, &["q1"]).await;
+
+            let mut want = vec!["q1"];
+            if harness == Harness::Opencode {
+                let cut = [row("q2", "user"), row("a-q2", "assistant")];
+                put(&a, [turn("q1"), cut.to_vec()].concat());
+                want.push("q2");
+            }
+            put(&b, turn("q3"));
+            r.hook(ws, &sid, harness, start, ev(&b)).await;
+            assert_eq!(
+                r.conversation(ws, &sid).as_deref(),
+                Some(&b[..]),
+                "{harness}"
+            );
+            r.hook(ws, &sid, harness, stop, ev(&b)).await;
+            want.push("q3");
+            r.until_users(ws, &want).await;
+        }
     }
 }

@@ -441,8 +441,8 @@ pub(crate) async fn end_session(
         tracing::warn!(session = live.sid, "replay.log를 온전히 닫지 못했다: {e}");
     }
     let info = live.handle.terminate().await;
-    if live.server.is_some() {
-        unlink_chats(core, &live.ws, &live.sid);
+    if live.harness == Some(Harness::Opencode) {
+        unlink_opencode_chat(core, &live.ws, &live.sid);
     }
     {
         let mut map = hub.live.lock().expect("live");
@@ -466,11 +466,10 @@ pub(crate) async fn end_session(
     true
 }
 
-/// 이 세션이 어느 대화를 보는지 하니스 플러그인에 알려 둔 파일들을 지운다.
-fn unlink_chats(core: &Core, ws: &str, sid: &str) {
+/// 이 세션이 어느 대화를 보는지 opencode 플러그인에 알려 둔 파일을 지운다.
+fn unlink_opencode_chat(core: &Core, ws: &str, sid: &str) {
     if let Ok(meta) = workspace_store::get_session(core.paths(), ws, sid) {
-        let prior = meta.prior_model_session_ids.unwrap_or_default();
-        opencode::unlink(core, ws, sid, prior.iter().chain(&meta.model_session_id));
+        opencode::unlink(core, ws, sid, meta.model_session_id.iter());
     }
 }
 
@@ -1008,7 +1007,9 @@ pub async fn recover(core: &Core) -> Result<(), CoreError> {
             if let Some(id) = &m.model_session_id {
                 chat_server::interrupt(core, &key, id).await;
             }
-            unlink_chats(core, &ws, &m.session_id);
+            if key.harness == Harness::Opencode {
+                unlink_opencode_chat(core, &ws, &m.session_id);
+            }
         }
         let at = started.clone();
         let r = workspace_store::mutate(core, &ws, move |doc, now| {

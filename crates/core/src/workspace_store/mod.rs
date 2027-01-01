@@ -261,8 +261,6 @@ impl SessionInit {
 #[derive(Debug, Clone, Default)]
 pub struct SessionPatch {
     pub model_session_id: Option<Option<String>>,
-    /// 목록 전체를 이 값으로 바꾼다.
-    pub prior_model_session_ids: Option<Vec<String>>,
     pub hermes_home: Option<String>,
     pub closed_at: Option<Option<String>>,
     pub title: Option<Option<String>>,
@@ -301,9 +299,6 @@ fn set_or_remove(
 impl SessionPatch {
     fn apply(&self, m: &mut Map<String, Value>) {
         set_or_remove(m, "modelSessionId", &self.model_session_id, true);
-        if let Some(ids) = &self.prior_model_session_ids {
-            m.insert("priorModelSessionIds".into(), json!(ids));
-        }
         if let Some(x) = &self.hermes_home {
             m.insert("hermesHome".into(), json!(x));
         }
@@ -733,6 +728,45 @@ pub fn get_session(paths: &Paths, ws: &str, session_id: &str) -> Result<SessionM
             CoreError::not_found(format!("세션이 없다: {session_id}"))
                 .with_text("session.not-found", [])
         })
+}
+
+/// 하니스 대화 `id`를 `except`가 아닌 Ergane 세션(모든 워크스페이스)이 쓰는가. `modelSessionId`가 null인 옛 claude 기록은 세션
+/// id가 대화 id다. 못 읽은 워크스페이스는 건너뛰고 나머지에서 찾는다. 거기에도 없는데 못 읽은 곳이 있으면 오류다 — 부른 쪽이 못
+/// 읽은 것을 '아무도 안 쓴다'로 칠지 정한다.
+pub fn conversation_taken(paths: &Paths, id: &str, except: &str) -> Result<bool, CoreError> {
+    let entries = match std::fs::read_dir(paths.workspaces_dir()) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    let mut unread = None;
+    for entry in entries {
+        let ws = entry?.file_name().to_string_lossy().into_owned();
+        if ws.starts_with('.') || !exists(paths, &ws) {
+            continue;
+        }
+        let sessions = match list_sessions(paths, &ws) {
+            Ok(sessions) => sessions,
+            Err(e) => {
+                unread = Some(e);
+                continue;
+            }
+        };
+        let taken = sessions.iter().any(|m| {
+            let theirs = m
+                .model_session_id
+                .as_deref()
+                .or(
+                    (m.model == Some(Harness::Claude) && m.kind != Some(SessionKind::Shell))
+                        .then_some(m.session_id.as_str()),
+                );
+            m.session_id != except && theirs == Some(id)
+        });
+        if taken {
+            return Ok(true);
+        }
+    }
+    unread.map_or(Ok(false), Err)
 }
 
 // ─── 목록 ───

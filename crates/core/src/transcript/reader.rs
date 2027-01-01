@@ -20,6 +20,8 @@ use crate::types::{AssistantDetail, TurnRecord, TurnToolCall, turn_cap};
 pub struct ReaderCtx {
     pub workspace_id: String,
     pub session_id: String,
+    /// 읽는 하니스 대화 id.
+    pub conversation: String,
     pub detail: AssistantDetail,
     /// 종료 신호가 '이 턴은 온전히 끝났다'고 알려 온 읽기인가. agy만 이것으로 턴을 닫는다.
     pub turn_closed: bool,
@@ -567,13 +569,14 @@ fn agy(records: &[Value], carry: Carry, ctx: &ReaderCtx) -> ConsumeResult {
         let typ = js::get_str(raw, "type");
         let source = js::get_str(raw, "source");
         if typ == Some("USER_INPUT") && source == Some("USER_EXPLICIT") {
+            // step 번호는 대화마다 0부터라 턴 id의 세션 자리에 대화 id를 둔다(`/clear` 뒤 첫 턴이 중복으로 버려지지 않게).
             let step = js::present(js::get(raw, "step_index"))
                 .map_or_else(|| w.turn_index.to_string(), js::string);
             let content = js::get_str(raw, "content").unwrap_or_default();
             w.start(
                 i,
                 OpenTurn {
-                    source_key: format!("{}#{step}", ctx.session_id),
+                    source_key: format!("{}#{step}", ctx.conversation),
                     user: agy_user_request(content),
                     started_at: String::new(),
                     last_at: String::new(),
@@ -635,6 +638,7 @@ mod tests {
         ReaderCtx {
             workspace_id: "w1".into(),
             session_id: "s1".into(),
+            conversation: "s1".into(),
             detail,
             turn_closed: false,
         }

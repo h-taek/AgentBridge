@@ -141,7 +141,6 @@ mod tests {
             session_id: id.into(),
             model: Some(Harness::Claude),
             model_session_id: None,
-            prior_model_session_ids: None,
             hermes_home: None,
             launch_args: None,
             created_at: "2026-01-01T00:00:00.000Z".into(),

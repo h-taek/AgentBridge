@@ -1150,52 +1150,48 @@ async fn files_written_while_ending_are_deleted() {
     assert_deleted(&rig, &ws, &sid, &h);
 }
 
-/// claude 세션이 `/clear`로 `new`로 넘어간 상태(`priorModelSessionIds`에 세션 id).
-async fn set_cleared(rig: &Rig, ws: &str, sid: &str, new: &str) {
-    let patch = SessionPatch {
-        model_session_id: Some(Some(new.to_owned())),
-        prior_model_session_ids: Some(vec![sid.to_owned()]),
-        ..Default::default()
-    };
-    workspace_store::update_session(&rig.core, ws, sid, patch)
-        .await
-        .unwrap();
+// 잡는 결함: 0.13.0까지의 `/resume`으로 두 세션이 같은 대화를 가리키는데, 한 세션을 지우며 다른 세션의 대화 파일까지 지운다.
+// 기대값 출처: spec/03 7.6절(그 세션의 지금 대화만), 다른 세션이 쓰는 대화는 남긴다.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conversation_another_session_uses_is_kept() {
+    let rig = rig_in(None).await;
+    let (mut host, ws) = rig.host(true).await;
+    let (owner, _) = rig.create(&mut host, "claude", json!({})).await;
+    let (other, _) = rig.create(&mut host, "claude", json!({})).await;
+    set_msid(&rig, &ws, &other, Some(&owner)).await;
+    let h = Harn::claude(rig.home.path(), &owner);
+    delete(&mut host, &other).await.unwrap();
+    assert!(!has_session(&rig, &ws, &other));
+    assert!(h.all_present(), "다른 세션이 쓰는 대화를 지웠다");
+    delete(&mut host, &owner).await.unwrap();
+    assert_deleted(&rig, &ws, &owner, &h);
 }
 
-// 잡는 결함: `/clear`로 넘어간 claude 세션을 지울 때 넘어가기 전 기록(`priorModelSessionIds`의 id 파일)을 남기거나, 삭제
-// 도중 죽은 뒤 복구가 그 파일의 옮김을 '허용된 자리 밖'으로 거절해 core가 읽기 전용으로 뜨고 옮긴 파일을 되돌리지 못한다.
-// 기대값 출처: spec/03 7.6절 2단계(priorModelSessionIds의 id마다 파일도 모은다)·4단계 delete.json·'뜰 때' 규칙.
+// 잡는 결함: 0.13.0이 남긴 삭제 기록(앞 대화의 파일도 옮긴 `priorModelSessionIds`)을 '허용된 자리 밖'으로 거절해 core가 읽기
+// 전용으로 뜨고 옮긴 파일을 되돌리지 못한다.
+// 기대값 출처: spec/03 7.6절 '뜰 때' 규칙, 0.13.0의 delete.json 모양.
 #[tokio::test(flavor = "multi_thread")]
-async fn claude_prior_records_deleted_and_recovered() {
-    let mut rig = rig_in(None).await;
-    let cases = [
-        None,
-        Some((CrashPoint::AfterFirstMove, false)),
-        Some((CrashPoint::AfterCommit, true)),
-    ];
-    for (i, case) in cases.into_iter().enumerate() {
-        let (mut host, ws) = rig.host(true).await;
-        let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
-        let new = format!("00000000-0000-4000-8000-00000000000{i}");
-        set_cleared(&rig, &ws, &sid, &new).await;
-        let mut h = Harn::claude(rig.home.path(), &sid);
-        h.files.extend(Harn::claude(rig.home.path(), &new).files);
-        match case {
-            None => {
-                delete(&mut host, &sid).await.unwrap();
-                assert_deleted(&rig, &ws, &sid, &h);
-            }
-            Some((at, deleted)) => {
-                rig = crash_then_restart(rig, &mut host, &sid, at).await;
-                assert!(rig.core.readonly_reason().is_none(), "{at:?}");
-                if deleted {
-                    assert_deleted(&rig, &ws, &sid, &h);
-                } else {
-                    assert_kept(&rig, &ws, &sid, &h);
-                }
-            }
-        }
-    }
+async fn a_delete_record_with_prior_ids_is_restored() {
+    let rig = rig_in(None).await;
+    let (mut host, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
+    let h = Harn::claude(rig.home.path(), &sid);
+    let new = "00000000-0000-4000-8000-000000000001";
+    set_msid(&rig, &ws, &sid, Some(new)).await;
+    // 옮긴 뒤 죽은 0.13.0: 앞 대화(세션 id)의 파일 하나가 trash에 있다.
+    let from = h.files[0].clone();
+    let to = trash(&rig, &sid).join("files/0-prior.jsonl");
+    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    std::fs::rename(&from, &to).unwrap();
+    write_record(
+        &rig,
+        &sid,
+        &json!({ "harness": "claude", "modelSessionId": new, "priorModelSessionIds": [sid],
+                 "moves": [{ "from": from, "to": to }], "command": null, "committed": false }),
+    );
+    let rig = restart(rig).await;
+    assert!(rig.core.readonly_reason().is_none());
+    assert_kept(&rig, &ws, &sid, &h);
 }
 
 // 잡는 결함: claude 하니스 세션 id를 UUID로 거르지 않아 일반 이름(`notes`)이면 모든 프로젝트 폴더의 같은 이름 항목을 지우고,
@@ -1295,8 +1291,7 @@ async fn delete_waits_for_accepted_clear_hook() {
     let (mut host, ws) = rig.host(true).await;
     let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
     let new = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
-    let mut h = Harn::claude(rig.home.path(), &sid);
-    h.files.extend(Harn::claude(rig.home.path(), new).files);
+    let h = Harn::claude(rig.home.path(), new);
     let new_p = rig
         .home
         .path()
@@ -1481,7 +1476,7 @@ async fn opencode_server(home: &Path) -> (PathBuf, String, Arc<Mutex<Vec<String>
 }
 
 /// 닫힌 opencode 세션을 기록에 더한다.
-async fn opencode_session(rig: &Rig, ws: &str, msid: &str, prior: &[&str]) -> String {
+async fn opencode_session(rig: &Rig, ws: &str, msid: &str) -> String {
     use ergane_core::types::SessionKind;
     use ergane_core::workspace_store::SessionInit;
 
@@ -1489,7 +1484,6 @@ async fn opencode_session(rig: &Rig, ws: &str, msid: &str, prior: &[&str]) -> St
     let init = SessionInit::new(&sid, Harness::Opencode, SessionKind::Cli);
     let patch = SessionPatch {
         model_session_id: Some(Some(msid.to_owned())),
-        prior_model_session_ids: Some(prior.iter().map(|p| (*p).to_owned()).collect()),
         ..Default::default()
     };
     let id = sid.clone();
@@ -1503,15 +1497,15 @@ async fn opencode_session(rig: &Rig, ws: &str, msid: &str, prior: &[&str]) -> St
 }
 
 // 잡는 결함: 대화를 지운 직후 core가 죽으면 지워진 대화의 세션이 되살아나거나, 서버에 묻지 못했는데 지워졌다고(또는 남았다고)
-// 판정한다. 넘어가기 전 대화가 남거나, 다른 세션이 쓰는 대화까지 지운다.
+// 판정한다.
 // 기대값 출처: spec/03 7.6절 5단계 opencode·'뜰 때' 규칙.
 #[tokio::test(flavor = "multi_thread")]
 async fn opencode_delete_is_judged_by_the_server_after_a_crash() {
     let rig = rig_in(None).await;
     let (mut host, ws) = rig.host(true).await;
     let (file, text, ids) = opencode_server(rig.home.path()).await;
-    let other = opencode_session(&rig, &ws, OC_SHARED, &[]).await;
-    let sid = opencode_session(&rig, &ws, OC_MAIN, &[OC_PRIOR, OC_SHARED]).await;
+    let other = opencode_session(&rig, &ws, OC_SHARED).await;
+    let sid = opencode_session(&rig, &ws, OC_MAIN).await;
     let listed = |rig: &Rig, sid: &str| {
         workspace_store::list_sessions(rig.core.paths(), &ws)
             .unwrap()
@@ -1542,5 +1536,5 @@ async fn opencode_delete_is_judged_by_the_server_after_a_crash() {
     assert!(!listed(&rig, &sid));
     assert!(!rig.core.paths().trash_session_dir(&sid).exists());
     assert!(listed(&rig, &other));
-    assert_eq!(*ids.lock().unwrap(), [OC_SHARED]);
+    assert_eq!(*ids.lock().unwrap(), [OC_PRIOR, OC_SHARED]);
 }

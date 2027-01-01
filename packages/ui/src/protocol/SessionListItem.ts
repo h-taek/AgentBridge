@@ -25,10 +25,6 @@ model: Harness | null,
  */
 modelSessionId: string | null,
 /**
- * claude가 `/clear`로 넘어가기 전 하니스 세션 id들(옛 것부터, spec/03 10.3절).
- */
-priorModelSessionIds?: Array<string>,
-/**
  * hermes 대화가 있는 Hermes 홈. 프로필을 바꿔도 그 대화의 gateway에 붙는다.
  */
 hermesHome?: string,
