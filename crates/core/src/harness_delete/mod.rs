@@ -543,7 +543,7 @@ fn restore_and_drop(trash: &Path, moves: &[Move]) -> Result<(), CoreError> {
 fn plain_absolute(p: &Path) -> bool {
     p.is_absolute()
         && p.components()
-            .all(|c| matches!(c, Component::RootDir | Component::Normal(_)))
+            .all(|c| !matches!(c, Component::ParentDir | Component::CurDir))
 }
 
 /// 그 하니스·대화에서 파일로 지울 수 있는 자리(4단계 목록과 같은 모양). claude의 프로젝트 폴더는 `projects/` 바로 아래 아무
