@@ -234,6 +234,7 @@ fn open<R: Runtime>(
         WebviewUrl::External("about:blank".parse().unwrap()),
     )
     .additional_browser_args(native::ENGINE_ARGS)
+    .scroll_bar_style(native::SCROLL_BARS)
     .window_features(features)
     .title("Ergane")
     .position(at.x, at.y)
@@ -253,6 +254,7 @@ fn open<R: Runtime>(
         keys.add_host(view_id(&view(&platform)));
         browser::add_host(&handle, view(&platform));
         native::stay_blank(view(&platform));
+        native::prepare_host(view(&platform));
         native::take_keyboard(view(&platform));
     })?;
     glass::apply_to(&webview.window());

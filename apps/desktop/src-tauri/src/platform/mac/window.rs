@@ -15,7 +15,7 @@ use objc2::{class, msg_send, sel};
 use objc2_foundation::{NSLocale, NSString};
 use tokio::sync::oneshot;
 
-use tauri::webview::NewWindowFeatures;
+use tauri::webview::{NewWindowFeatures, ScrollBarStyle};
 use tauri::{
     AppHandle, LogicalPosition, Manager, Runtime, TitleBarStyle, Webview, WebviewWindowBuilder,
     Window,
@@ -26,6 +26,15 @@ const LIGHTS: (f64, f64) = (14.0, 11.0);
 
 /// 웹 엔진을 띄울 때의 인자(Windows의 WebView2만 쓴다).
 pub const ENGINE_ARGS: &str = "";
+/// 스크롤 막대는 앱 전체로 정한다(`display::use_overlay_scrollbars`).
+pub const SCROLL_BARS: ScrollBarStyle = ScrollBarStyle::Default;
+/// 웹 엔진의 단축키가 없다. 개발자 도구는 오른쪽 메뉴로 연다.
+pub fn prepare_host(_webview: *mut c_void) {}
+
+/// 끌어 놓은 위치를 나눌 값. 창 안 포인트로 온다.
+pub fn drop_scale<R: Runtime>(_webview: &Webview<R>) -> f64 {
+    1.0
+}
 
 /// 배포한 앱의 화면 주소.
 #[cfg(test)]

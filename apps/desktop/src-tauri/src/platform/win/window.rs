@@ -4,14 +4,17 @@ use std::ffi::c_void;
 use std::path::Path;
 use std::sync::Arc;
 
-use tauri::webview::NewWindowFeatures;
+use tauri::webview::{NewWindowFeatures, ScrollBarStyle};
 use tauri::{AppHandle, Manager, Runtime, Webview, WebviewWindowBuilder, Window};
 use tokio::sync::oneshot;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC, COREWEBVIEW2_PROCESS_FAILED_KIND,
-    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, ICoreWebView2ProcessFailedEventArgs,
+    COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
+    COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+    ICoreWebView2ProcessFailedEventArgs, ICoreWebView2Settings3,
 };
-use webview2_com::{NavigationStartingEventHandler, ProcessFailedEventHandler};
+use webview2_com::{
+    AcceleratorKeyPressedEventHandler, NavigationStartingEventHandler, ProcessFailedEventHandler,
+};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Graphics::Gdi::{
@@ -20,11 +23,13 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PW_CLIENTONLY, PrintWindow};
 use windows::Win32::System::Threading::GetCurrentProcessId;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_F12, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetForegroundWindow, GetWindowThreadProcessId, PW_RENDERFULLCONTENT,
     SetForegroundWindow,
 };
+
+use windows::core::Interface;
 
 use super::{View, taken, view};
 
@@ -32,6 +37,9 @@ use super::{View, taken, view};
 /// 스스로 다시 여는 것을 끈다 — 다시 열지는 사용자가 정한다.
 pub const ENGINE_ARGS: &str =
     "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-auto-reload";
+
+/// 스크롤하는 동안만 내용 위에 뜨는 막대. 이것도 한 앱의 웹뷰는 모두 같아야 한다.
+pub const SCROLL_BARS: ScrollBarStyle = ScrollBarStyle::FluentOverlay;
 
 /// 배포한 앱의 화면 주소.
 #[cfg(test)]
@@ -70,6 +78,43 @@ pub fn stay_blank(view: View) {
     }
 }
 
+/// 앱 화면에서 웹 엔진의 단축키(새로 고침 · 인쇄 · 페이지 안 찾기)를 끄고, 개발자 도구를 볼 수 있으면 F12로 연다(spec/02 6.14절).
+pub fn prepare_host(view: View) {
+    let core = view.core.clone();
+    let pressed = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let (mut kind, mut key, mut allowed) = Default::default();
+        // SAFETY: 이 알림이 넘긴 살아 있는 값과, 알림을 낸 살아 있는 웹뷰다.
+        unsafe {
+            args.KeyEventKind(&mut kind)?;
+            args.VirtualKey(&mut key)?;
+            if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && key == u32::from(VK_F12.0) {
+                core.Settings()?.AreDevToolsEnabled(&mut allowed)?;
+                if allowed.as_bool() {
+                    core.OpenDevToolsWindow()?;
+                }
+            }
+        }
+        Ok(())
+    }));
+    // SAFETY: 살아 있는 웹뷰다. 알림은 웹뷰와 함께 사라진다.
+    let set = unsafe {
+        view.core
+            .Settings()
+            .and_then(|s| s.cast::<ICoreWebView2Settings3>())
+            .and_then(|s| s.SetAreBrowserAcceleratorKeysEnabled(false))
+            .and_then(|()| view.controller.add_AcceleratorKeyPressed(&pressed, &mut 0))
+    };
+    if let Err(e) = set {
+        tracing::warn!("앱 화면의 웹 엔진 단축키를 끄지 못했다: {e}");
+    }
+}
+
+/// 끌어 놓은 위치를 나눌 값. 물리 픽셀로 온다.
+pub fn drop_scale<R: Runtime>(webview: &Webview<R>) -> f64 {
+    webview.window().scale_factor().unwrap_or(1.0)
+}
+
 /// 창 안에서 앱 화면이 키 입력을 받게 한다. 창의 순서와 앞에 있는 앱은 바꾸지 않는다.
 pub fn take_keyboard(view: View) {
     // SAFETY: 살아 있는 웹뷰다.
@@ -92,6 +137,7 @@ pub fn bring_forward<R: Runtime>(window: &Window<R>) {
     }
 }
 
+/// WebView2는 창이 가려지거나 최소화돼도 타이머를 늦추지 않는다.
 pub fn keep_timers<R: Runtime>(_app: &AppHandle<R>, _on: bool) {}
 
 /// 개발자 도구로 볼 수 있게 한다.

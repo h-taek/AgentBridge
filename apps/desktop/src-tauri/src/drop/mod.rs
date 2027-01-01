@@ -4,8 +4,9 @@
 //! `drop:drag { phase, window, paths?, dirs?, position?, shift }`로 화면에 넘기기만 한다 — 들어옴(`enter`, 경로 포함) · 움직임(`over`) ·
 //! 놓음(`drop`, 경로 포함) · 나감(`leave`). 놓은 뒤의 일(탭으로 열기, 세션 입력에 넣기, core 첨부로 복사)은 화면이 정한다.
 //! `shift`는 그 순간 Shift가 눌려 있는지다. 끄는 동안에는 Finder가 앞에 있어 키 입력이 창에 오지 않으므로 macOS에
-//! 지금 눌린 키를 묻는다(`NSEvent.modifierFlags`). 위치는 창 안 포인트다 — 런타임은 `PhysicalPosition`에 담지만 macOS wry가
-//! `draggingLocation`을 그대로 넘긴 값이다(research 13 8절). 화면이 앱 배율로 나눠 CSS 픽셀로 바꾼다.
+//! 지금 눌린 키를 묻는다(`NSEvent.modifierFlags`). 위치는 창 안 포인트다 — 런타임은 `PhysicalPosition`에 담지만 macOS wry는
+//! `draggingLocation`을 그대로 넘기고(research 13 8절), Windows는 물리 픽셀이라 모니터 배율로 나눈다(`scale`). 화면이 앱 배율로 나눠
+//! CSS 픽셀로 바꾼다.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,7 +17,10 @@ use tauri::{
 };
 
 use crate::error::AppResult;
-use crate::platform::{fs::slashed, window::shift_down};
+use crate::platform::{
+    fs::slashed,
+    window::{drop_scale, shift_down},
+};
 
 const MAIN: &str = "main";
 /// 화면에 알리는 끌어 놓기 이벤트.
@@ -34,10 +38,6 @@ impl Drops {
     }
 }
 
-fn position(p: &PhysicalPosition<f64>) -> Value {
-    json!({ "x": p.x, "y": p.y })
-}
-
 fn paths(list: &[PathBuf]) -> Vec<String> {
     list.iter().map(|p| slashed(p)).collect()
 }
@@ -48,7 +48,8 @@ fn dirs(list: &[PathBuf]) -> Vec<bool> {
 }
 
 /// 런타임 끌어 놓기 이벤트 → 화면에 보낼 값. 모르는 종류는 보내지 않는다.
-pub fn payload(event: &DragDropEvent, shift: bool) -> Option<Value> {
+pub fn payload(event: &DragDropEvent, shift: bool, scale: f64) -> Option<Value> {
+    let position = |p: &PhysicalPosition<f64>| json!({ "x": p.x / scale, "y": p.y / scale });
     Some(match event {
         DragDropEvent::Enter {
             paths: p,
@@ -74,9 +75,10 @@ pub fn payload(event: &DragDropEvent, shift: bool) -> Option<Value> {
 pub fn listen<R: Runtime>(webview: &Webview<R>) {
     let handle = webview.app_handle().clone();
     let window = crate::windows::id_of(webview.label()).map(str::to_string);
+    let dropped = webview.clone();
     webview.on_webview_event(move |event| {
         if let WebviewEvent::DragDrop(drag) = event
-            && let Some(mut value) = payload(drag, shift_down())
+            && let Some(mut value) = payload(drag, shift_down(), drop_scale(&dropped))
         {
             value["window"] = json!(window);
             if let Err(e) = handle.emit_to(MAIN, DRAG_EVENT, value) {
@@ -126,7 +128,7 @@ mod tests {
     }
 
     // 잡는 결함: 들어옴 · 놓음에 경로가 빠져 화면이 끄는 것의 종류(파일 · 폴더)나 놓을 경로를 모르거나, Shift 상태가 빠져
-    // 놓기가 늘 탭 열기로만 간다(spec/02 6.3절).
+    // 놓기가 늘 탭 열기로만 간다(spec/02 6.3절). 모니터 배율로 나누지 않은 위치라 마우스와 다른 칸에 놓인다.
     #[test]
     fn every_phase_carries_shift_and_enter_and_drop_carry_paths() {
         let at = PhysicalPosition::new(10.0, 20.0);
@@ -137,11 +139,12 @@ mod tests {
                 position: at,
             },
             true,
+            2.0,
         )
         .unwrap();
         assert_eq!(
             enter,
-            json!({ "phase": "enter", "paths": ["/x/a b.png"], "dirs": [false], "position": { "x": 10.0, "y": 20.0 }, "shift": true })
+            json!({ "phase": "enter", "paths": ["/x/a b.png"], "dirs": [false], "position": { "x": 5.0, "y": 10.0 }, "shift": true })
         );
         let dropped = payload(
             &DragDropEvent::Drop {
@@ -149,12 +152,13 @@ mod tests {
                 position: at,
             },
             false,
+            1.0,
         )
         .unwrap();
         assert_eq!(dropped["paths"], json!(["/x/a b.png"]));
         assert_eq!(dropped["shift"], json!(false));
         assert_eq!(
-            payload(&DragDropEvent::Leave, false).unwrap()["phase"],
+            payload(&DragDropEvent::Leave, false, 1.0).unwrap()["phase"],
             "leave"
         );
     }
