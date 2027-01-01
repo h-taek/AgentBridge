@@ -297,10 +297,16 @@ async fn assistant_text_follows_each_harness_stream() {
         r#"{"type":"item.completed","item":{"type":"agent_message","text":"b"}}"#,
     ]
     .join("\n");
+    let agy = [
+        r#"{"event":"init","conversation_id":"c","init":{"cwd":"/tmp","tools":[]}}"#,
+        r#"{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"{\"intent\""}}"#,
+        r#"{"event":"result","result":{"status":"SUCCESS","response":"{\"intent\":{}}"}}"#,
+    ]
+    .join("\n");
     for (harness, stdout, text) in [
         (Harness::Claude, claude.as_str(), r#"{"intent":{}}"#),
         (Harness::Codex, codex.as_str(), "ab"),
-        (Harness::Agy, "  first  \n\n{\"a\":1}", "first\n{\"a\":1}"),
+        (Harness::Agy, agy.as_str(), r#"{"intent":{}}"#),
     ] {
         let collected = collect(harness, stdout.as_bytes()).await.unwrap();
         assert_eq!(collected.text, text, "{harness}");
@@ -310,10 +316,11 @@ async fn assistant_text_follows_each_harness_stream() {
 
 #[tokio::test]
 async fn collected_text_has_its_own_cap() {
-    let line = "x".repeat(1024);
+    let line =
+        serde_json::json!({"type":"item.completed","item":{"text":"x".repeat(1024)}}).to_string();
     let stdout = vec![line.as_str(); MAX_TEXT / 1024 + 1].join("\n");
     assert_eq!(
-        collect(Harness::Agy, stdout.as_bytes()).await,
+        collect(Harness::Codex, stdout.as_bytes()).await,
         Err(Failure::OutputLimit)
     );
 }
@@ -335,6 +342,21 @@ async fn claude_error_result_counts_as_quota() {
         classify(Harness::Claude, finished(1, collected, "")),
         Err(RefineOutcome::Quota)
     );
+    // agy의 `error`는 글이 아니어도 한도를 알아본다.
+    for error in [
+        r#""RESOURCE_EXHAUSTED (code 429)""#,
+        r#"{"code":429,"status":"RESOURCE_EXHAUSTED"}"#,
+    ] {
+        let stdout = format!(
+            r#"{{"event":"result","result":{{"status":"ERROR","response":"","error":{error}}}}}"#
+        );
+        let collected = collect(Harness::Agy, stdout.as_bytes()).await.unwrap();
+        assert_eq!(
+            classify(Harness::Agy, finished(1, collected, "")),
+            Err(RefineOutcome::Quota),
+            "{error}"
+        );
+    }
 }
 
 #[derive(Clone, Default)]
@@ -507,12 +529,11 @@ async fn refine_model_is_a_listed_model_of_that_harness_and_tier() {
 #[test]
 fn arguments_follow_the_spec_per_harness() {
     assert_eq!(
-        args(Harness::Claude, "P", Some("claude-x")),
+        args(Harness::Claude, Some("claude-x")),
         [
             "--model",
             "claude-x",
             "-p",
-            "P",
             "--output-format",
             "stream-json",
             "--verbose",
@@ -527,7 +548,7 @@ fn arguments_follow_the_spec_per_harness() {
         ]
     );
     assert_eq!(
-        args(Harness::Codex, "P", Some("gpt-x")),
+        args(Harness::Codex, Some("gpt-x")),
         [
             "-c",
             r#"model="gpt-x""#,
@@ -541,8 +562,14 @@ fn arguments_follow_the_spec_per_harness() {
         ]
     );
     assert_eq!(
-        args(Harness::Agy, "P", None),
-        ["-p", "P", "--dangerously-skip-permissions"]
+        args(Harness::Agy, None),
+        [
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--dangerously-skip-permissions"
+        ]
     );
 }
 
@@ -613,4 +640,71 @@ async fn claude_error_result_fails_even_with_exit_code_zero() {
             .any(|l| l.contains("claude") && l.contains("Internal error")),
         "{log}"
     );
+    // agy도 실패 결과에 실린 글은 요약이 아니다.
+    let stdout = r#"{"event":"result","result":{"status":"ERROR","response":"{\"intent\":{\"goal\":\"partial\"}}","error":"Internal error"}}"#;
+    let collected = collect(Harness::Agy, stdout.as_bytes()).await.unwrap();
+    assert_eq!(
+        classify(Harness::Agy, finished(0, collected, "")),
+        Err(RefineOutcome::SpawnError)
+    );
+}
+
+/// 가짜 하니스 실행 파일. 받은 표준 입력을 옆의 `stdin`에, 인자를 `argv`에 남기고 `body`를 돈다.
+fn fake_harness(dir: &Path, body: &str) -> Command {
+    use std::os::unix::fs::PermissionsExt;
+    let exe = dir.join("harness");
+    let script = format!(
+        "#!/bin/sh\nout=$(dirname \"$0\")\nprintf '%s\\n' \"$@\" > \"$out/argv\"\ncat > \"$out/stdin\"\n{body}\n"
+    );
+    std::fs::write(&exe, script).unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Command::new(exe)
+}
+
+fn core_in(dir: &Path) -> Core {
+    let home = HomeEnv::isolated(dir);
+    Core::new(
+        home.clone(),
+        Paths::new(&home, false),
+        "test".into(),
+        Default::default(),
+        Duration::from_secs(5),
+        Registry::new(),
+    )
+}
+
+// 잡는 결함: 요약 지시를 명령줄에 실어 긴 묶음이 인자 한도에 걸린다. agy에 주는 표준 입력의 모양이 틀려 요약이 실패한다.
+// 기대값 출처: spec/03 7.2·8.4절.
+#[tokio::test]
+async fn prompt_goes_to_stdin_not_the_command_line() {
+    let prompt = "첫 줄\n\"둘째\" 줄";
+    for (harness, stdout) in [
+        (
+            Harness::Claude,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}"#,
+        ),
+        (
+            Harness::Agy,
+            r#"{"event":"result","result":{"status":"SUCCESS","response":"ok"}}"#,
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let command = fake_harness(dir.path(), &format!("printf '%s\\n' '{stdout}'"));
+        let core = core_in(dir.path());
+        let out = run_headless(&core, harness, command, dir.path(), prompt, None).await;
+        assert_eq!(out.as_deref(), Ok("ok"), "{harness}");
+        let argv = std::fs::read_to_string(dir.path().join("argv")).unwrap();
+        assert!(!argv.contains("둘째"), "{harness}: {argv}");
+        let stdin = std::fs::read_to_string(dir.path().join("stdin")).unwrap();
+        if harness == Harness::Agy {
+            assert_eq!(stdin.find('\n'), Some(stdin.len() - 1), "한 줄: {stdin}");
+            let sent: Value = serde_json::from_str(&stdin).unwrap();
+            let content = serde_json::json!([{"type":"text","text":prompt}]);
+            let want =
+                serde_json::json!({"event":"user","message":{"role":"user","content":content}});
+            assert_eq!(sent, want);
+        } else {
+            assert_eq!(stdin, prompt, "{harness}");
+        }
+    }
 }
