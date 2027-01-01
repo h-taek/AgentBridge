@@ -2,7 +2,6 @@
 
 mod common;
 
-use std::os::unix::fs::PermissionsExt;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
@@ -21,7 +20,6 @@ fn second_serve_exits_and_socket_is_private() {
     };
     let mut a = spawn();
     let mut b = spawn();
-    let sock = home.path().join("ergane/core.sock");
     // 소켓의 권한을 바꾼 뒤에 쓰인다.
     let info = home.path().join("ergane/core.json");
 
@@ -50,8 +48,11 @@ fn second_serve_exits_and_socket_is_private() {
         "잠금을 못 잡은 serve는 종료 코드 0이어야 한다"
     );
     assert_eq!(running.len(), 1);
-    let mode = std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o600);
+    // 통로가 파일인 macOS만. Windows pipe의 접근 목록은 `platform`의 시험이 본다.
+    #[cfg(unix)]
+    assert!(ergane_platform::testing::is_private(
+        home.path().join("ergane/core.sock")
+    ));
 
     for c in [&mut a, &mut b] {
         let _ = c.kill();
@@ -72,7 +73,9 @@ fn serve_outside_installed_path_exits() {
     );
 }
 
+// Windows에는 신호가 없다.
 // 잡는 결함: SIGTERM·SIGINT(로그아웃, kill)로 죽으면 소켓과 core.json이 남아 다음 화면이 죽은 core에 붙으려 한다.
+#[cfg(unix)]
 #[test]
 fn signal_takes_core_down_cleanly() {
     for sig in [libc::SIGTERM, libc::SIGINT] {

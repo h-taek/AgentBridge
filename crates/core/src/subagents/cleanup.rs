@@ -746,11 +746,11 @@ mod tests {
     // 기대값 출처: F1-1 지시 '부재가 확인된 경우(NotFound)만 건너뛴다'.
     #[tokio::test]
     async fn unreadable_repo_stops_cleanup() {
-        use std::os::unix::fs::PermissionsExt;
+        use ergane_platform::testing::{allow, deny_read};
         let d = tempfile::tempdir().unwrap();
         let (repo, tree) = repo_with_tree(d.path());
         sh(&repo, &["branch", "ergane/t1"]);
-        std::fs::set_permissions(&repo, std::fs::Permissions::from_mode(0o600)).unwrap();
+        deny_read(&repo);
         let recorded = std::sync::atomic::AtomicBool::new(false);
         let r = run(
             Target {
@@ -762,7 +762,7 @@ mod tests {
             noop_hooks(&recorded),
         )
         .await;
-        std::fs::set_permissions(&repo, std::fs::Permissions::from_mode(0o755)).unwrap();
+        allow(&repo);
         assert!(
             !r.ok && !recorded.load(std::sync::atomic::Ordering::SeqCst),
             "{r:?}"

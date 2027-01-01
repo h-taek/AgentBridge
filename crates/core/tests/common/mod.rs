@@ -8,10 +8,9 @@ use std::time::Duration;
 
 use ergane_core::protocol::PROTOCOL;
 use ergane_core::{Core, Registry, VERSION};
+use ergane_platform::ipc::{self, Endpoint, ReadHalf, WriteHalf};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
-use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
 /// 임시 HOME(`/tmp` 아래 — 소켓 경로 길이 한도 104바이트 안에 들게)에서 뜬 core.
 pub struct TestCore {
@@ -27,7 +26,7 @@ impl TestCore {
     pub async fn start_with(configure: impl FnOnce(&mut Registry)) -> TestCore {
         let home = tempfile::Builder::new()
             .prefix("ab")
-            .tempdir_in("/tmp")
+            .tempdir_in(ergane_platform::testing::short_tmp())
             .unwrap();
         let core = Core::start_in_process_with(home.path(), false, configure)
             .await
@@ -52,8 +51,8 @@ impl TestCore {
 
 /// 줄 단위 JSON-RPC 연결. 답을 기다리는 동안 온 이벤트는 쌓아 둔다.
 pub struct Client {
-    reader: BufReader<OwnedReadHalf>,
-    writer: OwnedWriteHalf,
+    reader: BufReader<ReadHalf>,
+    writer: WriteHalf,
     next_id: u64,
     events: VecDeque<Value>,
     /// 기다리는 id보다 먼저 온 답(id → 답 줄).
@@ -63,7 +62,8 @@ pub struct Client {
 
 impl Client {
     pub async fn connect(sock: &Path) -> Client {
-        let s = UnixStream::connect(sock).await.unwrap();
+        let endpoint = Endpoint::find(sock, &sock.with_file_name("core.json")).unwrap();
+        let s = ipc::connect(&endpoint).await.unwrap();
         let (r, w) = s.into_split();
         Client {
             reader: BufReader::new(r),

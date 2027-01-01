@@ -80,7 +80,7 @@ fn materialize(g: &Value, base: &Path) -> PathBuf {
     }
     for l in g["links"].as_array().unwrap() {
         let at = root.join(l["at"].as_str().unwrap());
-        std::os::unix::fs::symlink(l["to"].as_str().unwrap(), at).unwrap();
+        ergane_platform::testing::symlink(l["to"].as_str().unwrap(), at).unwrap();
     }
     root
 }
@@ -252,7 +252,9 @@ async fn open_page(tc: &TestCore) -> Page {
         )
         .await
         .expect("resolve");
-    let real = std::fs::canonicalize(&root).unwrap().join("page.html");
+    let real = ergane_platform::path::real(&root)
+        .unwrap()
+        .join("page.html");
     assert_eq!(resolved["file"].as_str().unwrap(), real.to_str().unwrap());
     Page {
         host,

@@ -797,7 +797,6 @@ mod tests {
     // 기대값 출처: spec/02 4.12절 'agent diff'·'agent merge', spec/05 4절, 배치 4 검토 I8 판정.
     #[tokio::test]
     async fn snapshot_and_merge_carry_deletes_binary_and_mode() {
-        use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
         let repo = d.path().join("repo");
         std::fs::create_dir_all(&repo).unwrap();
@@ -822,18 +821,17 @@ mod tests {
         add_worktree(&repo, &tree, "t1").await.unwrap();
         std::fs::write(tree.join("새 파일.txt"), "new\n").unwrap();
         std::fs::remove_file(tree.join("gone.txt")).unwrap();
-        std::fs::set_permissions(tree.join("run.sh"), std::fs::Permissions::from_mode(0o755))
-            .unwrap();
+        // 권한만 바뀐 파일.
+        let executable = ergane_platform::testing::make_executable(tree.join("run.sh"));
         std::fs::write(tree.join("bin.dat"), [0u8, 159, 146, 150, 0, 1]).unwrap();
         std::fs::write(tree.join("latin1.txt"), b"caf\xe9 cr\xe8me\n").unwrap();
         std::fs::create_dir_all(tree.join("skip")).unwrap();
         std::fs::write(tree.join("skip/x"), "x").unwrap();
 
         let diff = subagent_diff(&repo, &tree).await.unwrap();
-        assert_eq!(
-            diff.snapshot.files,
-            ["bin.dat", "gone.txt", "latin1.txt", "run.sh", "새 파일.txt"]
-        );
+        let mut changed = vec!["bin.dat", "gone.txt", "latin1.txt", "run.sh", "새 파일.txt"];
+        changed.retain(|f| executable || *f != "run.sh");
+        assert_eq!(diff.snapshot.files, changed);
         assert!(
             diff.snapshot.stat.contains(" 새 파일.txt "),
             "{}",
@@ -855,11 +853,15 @@ mod tests {
             std::fs::read(repo.join("bin.dat")).unwrap(),
             [0u8, 159, 146, 150, 0, 1]
         );
-        let mode = std::fs::metadata(repo.join("run.sh"))
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o111, 0o111);
+        if executable {
+            let listed = std::process::Command::new("git")
+                .args(["diff", "--summary", "--", "run.sh"])
+                .current_dir(&repo)
+                .output()
+                .unwrap();
+            let listed = String::from_utf8(listed.stdout).unwrap();
+            assert!(listed.contains("100644 => 100755 run.sh"), "{listed}");
+        }
         assert!(!repo.join("skip").exists());
         assert!(
             tree.join("gone.txt").symlink_metadata().is_err(),

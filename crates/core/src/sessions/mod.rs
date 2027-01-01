@@ -1683,7 +1683,7 @@ mod tests {
     // 경우: 턴 신호 없음 → Enter 한 번 더, 신호 옴 → 더 보내지 않음.
     #[tokio::test]
     async fn enter_is_sent_once_more_only_when_no_turn_starts() {
-        let home = tempfile::tempdir_in("/tmp").unwrap();
+        let home = tempfile::tempdir_in(ergane_platform::testing::short_tmp()).unwrap();
         let core = Core::start_in_process(home.path(), false).await.unwrap();
         for (starts, want) in [
             (false, "\x1b[200~지시\x1b[201~\r\r"),

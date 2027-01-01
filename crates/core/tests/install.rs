@@ -3,8 +3,9 @@
 
 mod common;
 
+use ergane_platform::fs::stat;
+use ergane_platform::testing::write_fake;
 use std::collections::BTreeMap;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Barrier};
 use std::time::{Duration, SystemTime};
@@ -94,19 +95,20 @@ fn collect_tree_snapshots(root: &Path) -> BTreeMap<PathBuf, (Vec<u8>, SystemTime
 }
 
 fn write_fake_exe(path: &Path, version: &str, sleep_ms: u64, payload_tag: &str) {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).unwrap();
-    }
-    let delay = if sleep_ms > 0 {
-        format!("sleep 0.{sleep_ms:03}\n")
-    } else {
-        String::new()
-    };
-    let script = format!(
-        "#!/bin/sh\n# tag:{payload_tag}\n{delay}if [ \"$1\" = \"--version\" ]; then\n  echo '{version}'\n  exit 0\nfi\nexit 0\n"
+    let ms = sleep_ms.to_string();
+    write_fake(
+        path,
+        &[&["tag", payload_tag], &["sleep", &ms], &["out", version]],
     );
-    std::fs::write(path, script).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// `write_fake_exe`가 그 표지로 만든 것인가.
+fn has_tag(exe: &Path, payload_tag: &str) -> bool {
+    let tag = format!("tag\t{payload_tag}\0");
+    std::fs::read(exe)
+        .unwrap()
+        .windows(tag.len())
+        .any(|w| w == tag.as_bytes())
 }
 
 // 잡는 결함: launchArgs 필터·지시문·스킬 본문이 TS 기준 구현 또는 spec/04·05 원문 코드 블록에서 한 글자라도 어긋난다.
@@ -693,15 +695,12 @@ fn self_install_concurrency_version_guards_and_legacy_bin_cleanup() {
 
     // 같은 버전으로 다시 돌리면 Unchanged이고 inode가 그대로다(재복사 없음).
     let installed_path = home.installed_exe();
-    let ino_before = std::fs::metadata(&installed_path).unwrap().ino();
+    let ino_before = stat(&installed_path).unwrap().id;
     assert_eq!(
         self_install(&home, &exe_a).unwrap(),
         SelfInstallOutcome::Unchanged
     );
-    assert_eq!(
-        std::fs::metadata(&installed_path).unwrap().ino(),
-        ino_before
-    );
+    assert_eq!(stat(&installed_path).unwrap().id, ino_before);
 
     // 더 새 버전(0.13.0)이면 덮어쓴다.
     let exe_newer = bundle_dir.join("ergane-0.13.0");
@@ -710,14 +709,10 @@ fn self_install_concurrency_version_guards_and_legacy_bin_cleanup() {
         self_install(&home, &exe_newer).unwrap(),
         SelfInstallOutcome::Installed
     );
-    assert!(
-        std::fs::read_to_string(&installed_path)
-            .unwrap()
-            .contains("tag:v0.13.0")
-    );
+    assert!(has_tag(&installed_path, "v0.13.0"));
 
     // 이미 더 새 버전(0.13.0)이 깔려 있으면 옛 버전(0.12.2, 0.12.9+dev...)은 newer-installed로 거절된다.
-    let ino_newer = std::fs::metadata(&installed_path).unwrap().ino();
+    let ino_newer = stat(&installed_path).unwrap().id;
     assert_eq!(
         self_install(&home, &exe_a).unwrap(),
         SelfInstallOutcome::NewerInstalled
@@ -733,7 +728,7 @@ fn self_install_concurrency_version_guards_and_legacy_bin_cleanup() {
         self_install(&home, &exe_old_dev).unwrap(),
         SelfInstallOutcome::NewerInstalled
     );
-    assert_eq!(std::fs::metadata(&installed_path).unwrap().ino(), ino_newer);
+    assert_eq!(stat(&installed_path).unwrap().id, ino_newer);
 }
 
 // 잡는 결함: 훅 설치 실패가 install.status·hooks.changed·hook-failed 알림으로 드러나지 않거나,
@@ -872,14 +867,14 @@ fn skill_uninstall_skips_symlinked_skill_dirs_and_files() {
     let outside_dir = tmp.path().join("outside_dir");
     std::fs::create_dir_all(&outside_dir).unwrap();
     std::fs::write(outside_dir.join("SKILL.md"), "outside dir skill").unwrap();
-    std::os::unix::fs::symlink(&outside_dir, root.join(SKILL_DIR_NAME)).unwrap();
+    ergane_platform::testing::symlink(&outside_dir, root.join(SKILL_DIR_NAME)).unwrap();
 
     // 실제 폴더 안의 SKILL.md가 바깥 파일로 가는 심링크.
     let outside_file = tmp.path().join("outside.md");
     std::fs::write(&outside_file, "outside file skill").unwrap();
     let orch = root.join(ORCHESTRATION_SKILL_DIR_NAME);
     std::fs::create_dir_all(&orch).unwrap();
-    std::os::unix::fs::symlink(&outside_file, orch.join("SKILL.md")).unwrap();
+    ergane_platform::testing::symlink(&outside_file, orch.join("SKILL.md")).unwrap();
 
     let removed = ergane_core::install::uninstall_skills(&home);
     assert!(removed.is_empty(), "심링크는 건너뛴다: {removed:?}");
@@ -1110,9 +1105,7 @@ async fn prepare_and_repair_do_not_wait_for_a_hanging_installed_exe_version() {
     let t = TestCore::start().await;
     let mut host = t.host().await;
     let exe = t.core.home().installed_exe();
-    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
-    std::fs::write(&exe, "#!/bin/sh\nexec sleep 30\n").unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_fake(&exe, &[&["sleep", "30000"]]);
 
     tokio::time::timeout(
         Duration::from_secs(3),
@@ -1233,7 +1226,7 @@ fn install_removes_only_our_references_that_are_no_longer_shipped() {
     std::fs::write(&outside, marked).unwrap();
     std::fs::write(refs.join("dropped.md"), marked).unwrap();
     std::fs::write(refs.join("mine.md"), "# mine\n").unwrap();
-    std::os::unix::fs::symlink(&outside, refs.join("linked.md")).unwrap();
+    ergane_platform::testing::symlink(&outside, refs.join("linked.md")).unwrap();
 
     ergane_core::install::install_skills(&home, Harness::Claude, true).unwrap();
 
@@ -1451,7 +1444,7 @@ fn self_install_moves_a_linked_agentbridge_root_and_stops_when_its_target_is_mis
     let unplugged = tmp.path().join("unplugged");
     std::fs::create_dir(tmp.path().join("disk")).unwrap();
     std::fs::rename(&old, &elsewhere).unwrap();
-    std::os::unix::fs::symlink("disk/data", &old).unwrap();
+    ergane_platform::testing::symlink("disk/data", &old).unwrap();
     let exe = tmp.path().join("bundle/ergane");
     write_fake_exe(&exe, "0.13.0", 0, "new");
 
@@ -1493,19 +1486,12 @@ fn self_install_cleans_the_other_harnesses_when_one_fails_and_retries_only_old_n
     let exe = tmp.path().join("bundle/ergane");
     write_fake_exe(&exe, "0.13.0", 0, "new");
 
-    let lock = |mode| {
-        std::fs::set_permissions(
-            claude.parent().unwrap(),
-            std::fs::Permissions::from_mode(mode),
-        )
-        .unwrap();
-    };
-    lock(0o555);
+    ergane_platform::testing::deny_write(claude.parent().unwrap());
     assert_eq!(
         self_install(&home, &exe).unwrap(),
         SelfInstallOutcome::Installed
     );
-    lock(0o755);
+    ergane_platform::testing::allow(claude.parent().unwrap());
     assert_eq!(std::fs::read_to_string(&agy).unwrap(), "{}");
     let log = std::fs::read_to_string(home.installed_root().join("logs/core.log")).unwrap();
     assert!(log.contains(&*claude.to_string_lossy()), "{log}");

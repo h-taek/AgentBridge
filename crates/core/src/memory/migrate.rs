@@ -773,13 +773,13 @@ mod tests {
     // 잡는 결함(재검토 2-3 첫째): 재개 중 원본을 읽지 못하면 그 항목을 건너뛰고 저널을 지워, 다시 이어 갈 길이 없어진다.
     #[test]
     fn unreadable_source_keeps_journal_until_readable() {
-        use std::os::unix::fs::PermissionsExt;
+        use ergane_platform::testing::{allow, deny_read};
         let (_t, paths, docs) = scene();
         assert!(migrate_with(&paths, S, &|s| s == Stop::AfterRemove(0)).is_err());
         let b = docs.join("workflows/b-0bbbbbb.md");
-        std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o000)).unwrap();
+        deny_read(&b);
         let r = migrate_legacy(&paths, "20990101-000000");
-        std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o644)).unwrap();
+        allow(&b);
         r.unwrap();
         assert!(journal_left(&paths));
         assert!(b.exists());

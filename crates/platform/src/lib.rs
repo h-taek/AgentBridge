@@ -10,5 +10,7 @@ pub mod path;
 pub mod process;
 pub mod random;
 pub mod shell;
+#[cfg(feature = "testing")]
+pub mod testing;
 #[cfg(windows)]
 mod win;

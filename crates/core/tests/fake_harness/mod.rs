@@ -1,12 +1,13 @@
-//! 세션·화면·보드 시험 도우미: 가짜 PTY(쓴 시각 기록), 가짜 하니스(`claude`·`codex`·`agy` 스크립트)를 가리키는 자리,
+//! 세션·화면·보드 시험 도우미: 가짜 PTY(쓴 시각 기록), 가짜 하니스(`tests/fake`의 `claude`·`codex`·`agy`)를 가리키는 자리,
 //! 임시 HOME core와 화면 연결.
 //!
-//! PTY는 `contracts::fake::FakePtyHost`를 감싸 쓴 바이트와 시각을 적는다. 가짜 하니스 스크립트는 실제 PTY(List B)에서
-//! 돌고, 여기서는 `run_script`로 보통 자식 프로세스로 돌려 인자·훅·transcript 흐름을 본다(훅은 `hook-relay`가 core 소켓에
-//! `hook.event`로 보낸다 — 실행 파일의 `hook` 하위 명령과 같은 요청).
+//! PTY는 `contracts::fake::FakePtyHost`를 감싸 쓴 바이트와 시각을 적는다. 가짜 하니스는 실제 PTY(List B)에서
+//! 돌고, 여기서는 `run_script`로 보통 자식 프로세스로 돌려 인자·훅·transcript 흐름을 본다(훅은 실행 파일의 `hook` 하위
+//! 명령과 같은 요청으로 core에 보낸다).
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
+use std::env::consts::EXE_SUFFIX;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,17 +21,15 @@ use ergane_core::contracts::{
 use ergane_core::harness::Harness;
 use ergane_core::registry::{BoxFuture, Registry};
 use ergane_core::{Core, CoreError};
+use ergane_platform::env::HOME_VAR;
+use ergane_platform::testing::write_fake;
 use serde_json::{Value, json};
 
 use crate::common::Client;
 
-pub fn scripts_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_harness")
-}
-
 // ─── PTY ───
 
-/// 실제 PTY로 돌린다(`AB_REAL_PTY=1`). 가짜 하니스 스크립트가 PTY 안에서 돌고(`AB_FAKE_STAY`로 머문다), 가짜 PTY에만 있는
+/// 실제 PTY로 돌린다(`AB_REAL_PTY=1`). 가짜 하니스가 PTY 안에서 돌고(`AB_FAKE_STAY`로 머문다), 가짜 PTY에만 있는
 /// 손잡이(`fake()`: 출력 넣기·종료 흉내)를 쓰는 시험은 그 자리에서 멈춘다.
 pub fn real_pty() -> bool {
     std::env::var_os("AB_REAL_PTY").is_some_and(|v| v == "1")
@@ -134,13 +133,6 @@ impl PtyHost for RecPtyHost {
                     .to_string_lossy()
                     .into_owned(),
             );
-            plan.env.insert(
-                "AB_FAKE_HOOK".into(),
-                scripts_dir()
-                    .join("hook-relay")
-                    .to_string_lossy()
-                    .into_owned(),
-            );
             plan.env.insert("AB_FAKE_STAY".into(), "1".into());
             let h = ergane_core::pty_host::SystemPtyHost.spawn(plan.clone())?;
             self.real_plans.lock().unwrap().push(plan);
@@ -193,7 +185,7 @@ impl RecPtyHost {
 
 // ─── 하니스 자리 ───
 
-/// 가짜 하니스 스크립트와 고정 환경(`PATH`, `HOME`)을 준다.
+/// 가짜 하니스와 고정 환경(`PATH`, 홈)을 준다.
 pub struct FakeLocator {
     pub home: PathBuf,
 }
@@ -203,16 +195,20 @@ impl HarnessLocator for FakeLocator {
         &self,
         harness: Harness,
     ) -> BoxFuture<'static, Option<ergane_platform::env::Program>> {
-        let p = scripts_dir().join(harness.as_str()).into();
+        let p = self.home.join(format!("fake-bin/{harness}{EXE_SUFFIX}"));
+        if !p.exists() {
+            write_fake(&p, &[&["harness", harness.as_str()]]);
+        }
+        let p = p.into();
         Box::pin(async move { Some(p) })
     }
     fn env(&self) -> BoxFuture<'static, BTreeMap<String, String>> {
         let env = BTreeMap::from([
+            ("PATH".to_owned(), std::env::var("PATH").unwrap()),
             (
-                "PATH".to_owned(),
-                "/usr/bin:/bin:/usr/sbin:/sbin".to_owned(),
+                HOME_VAR.to_owned(),
+                self.home.to_string_lossy().into_owned(),
             ),
-            ("HOME".to_owned(), self.home.to_string_lossy().into_owned()),
         ]);
         Box::pin(async move { env })
     }
@@ -251,7 +247,7 @@ impl Rig {
     pub async fn start_with(o: RigOptions) -> Rig {
         let home = tempfile::Builder::new()
             .prefix("ab")
-            .tempdir_in("/tmp")
+            .tempdir_in(ergane_platform::testing::short_tmp())
             .unwrap();
         Rig::start_in(home, o).await
     }
@@ -330,7 +326,9 @@ impl Rig {
             .as_str()
             .map(str::to_owned)
             .unwrap_or_else(|| {
-                ergane_core::workspace_id::workspace_id(&std::fs::canonicalize(&self.proj).unwrap())
+                ergane_core::workspace_id::workspace_id(
+                    &ergane_platform::path::real(&self.proj).unwrap(),
+                )
             });
         (c, ws)
     }
@@ -375,14 +373,13 @@ impl Rig {
     }
 }
 
-/// 가짜 하니스 스크립트를 실행 계획 그대로(보통 자식 프로세스로) 돌린다. 받은 인자 목록을 돌려준다.
+/// 가짜 하니스를 실행 계획 그대로(보통 자식 프로세스로) 돌린다. 받은 인자 목록을 돌려준다.
 pub async fn run_script(plan: &SpawnPlan, args_file: &Path) -> Vec<String> {
     let status = tokio::process::Command::new(&plan.program)
         .args(&plan.args)
         .env_clear()
         .envs(&plan.env)
         .env("AB_FAKE_ARGS", args_file)
-        .env("AB_FAKE_HOOK", scripts_dir().join("hook-relay"))
         .current_dir(&plan.cwd)
         .stdin(std::process::Stdio::null())
         .status()

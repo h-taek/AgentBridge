@@ -1,9 +1,8 @@
-use std::os::unix::fs::PermissionsExt;
 use std::sync::{Arc, Mutex};
 
-use ergane_platform::env::Program;
+use ergane_platform::testing::fake;
 use futures_util::{SinkExt, StreamExt};
-use tokio::net::{TcpListener, UnixListener};
+use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 
 use super::*;
@@ -11,8 +10,16 @@ use crate::env_probe::ShellEnv;
 
 pub(crate) type Calls = Arc<Mutex<Vec<Value>>>;
 
-/// `homes`를 맡은 가짜 gateway. `answer`는 요청 하나의 답(`result`나 `error`)이고, 답마다 진행 알림을 앞에 보낸다.
+/// 첫째 홈의 통로에서 받는 `serve_on`.
 pub(crate) async fn serve(
+    homes: &[&Path],
+    answer: impl Fn(&Value) -> Value + Send + Sync + 'static,
+) -> Calls {
+    serve_on(&imp::listen_at(homes[0]), homes, answer).await
+}
+
+/// `homes`를 맡은 가짜 gateway. `answer`는 요청 하나의 답(`result`나 `error`)이고, 답마다 진행 알림을 앞에 보낸다.
+async fn serve_on(
     socket: &Path,
     homes: &[&Path],
     answer: impl Fn(&Value) -> Value + Send + Sync + 'static,
@@ -27,9 +34,9 @@ pub(crate) async fn serve(
         "runtime_protocol": 1, "state": "ready", "instance_id": "i", "served_profiles": served,
         "api_origin": format!("http://{}", api.local_addr().unwrap()),
     });
-    let control = UnixListener::bind(socket).unwrap();
+    let mut control = ipc::Listener::at(socket).unwrap();
     tokio::spawn(async move {
-        while let Ok((stream, _)) = control.accept().await {
+        while let Ok(stream) = control.accept().await {
             let mut stream = BufReader::new(stream);
             let mut line = String::new();
             stream.read_line(&mut line).await.unwrap();
@@ -81,27 +88,22 @@ pub(crate) async fn serve(
 async fn a_change_is_retried_against_the_newer_revision() {
     let dir = tempfile::tempdir().unwrap();
     let revision = Mutex::new(6);
-    let calls = serve(
-        &dir.path().join("gateway.sock"),
-        &[dir.path()],
-        move |call| {
-            let refused =
-                |why: &str| json!({ "error": { "message": why, "data": { "reason": why } } });
-            if call["params"]["session_id"] != "mine" {
-                return refused("not_found");
-            }
-            if call["method"] == "session.resume" {
-                let mut now = revision.lock().unwrap();
-                *now += 1;
-                return json!({ "result": { "revision": *now, "execution_generation": 3 } });
-            }
-            match call["params"]["expected_revision"].as_u64() {
-                Some(8) => refused("session_busy"),
-                Some(9) => json!({ "result": {} }),
-                _ => refused("revision_conflict"),
-            }
-        },
-    )
+    let calls = serve(&[dir.path()], move |call| {
+        let refused = |why: &str| json!({ "error": { "message": why, "data": { "reason": why } } });
+        if call["params"]["session_id"] != "mine" {
+            return refused("not_found");
+        }
+        if call["method"] == "session.resume" {
+            let mut now = revision.lock().unwrap();
+            *now += 1;
+            return json!({ "result": { "revision": *now, "execution_generation": 3 } });
+        }
+        match call["params"]["expected_revision"].as_u64() {
+            Some(8) => refused("session_busy"),
+            Some(9) => json!({ "result": {} }),
+            _ => refused("revision_conflict"),
+        }
+    })
     .await;
     let mut gateway = connected(dir.path()).await.unwrap();
     gateway.rename("mine", "새 이름").await.unwrap();
@@ -122,23 +124,11 @@ async fn the_gateway_that_serves_this_home_is_found() {
     let (work, other) = (root.join("profiles/work"), root.join("profiles/other"));
     std::fs::create_dir_all(&work).unwrap();
     std::fs::create_dir_all(&other).unwrap();
-    let socket = dir.path().join("control.sock");
-    std::fs::write(
-        root.join("gateway.sock.path"),
-        format!("{}\n", socket.display()),
-    )
-    .unwrap();
-    serve(&socket, &[&root, &work], |_| json!({ "result": {} })).await;
+    let socket = imp::listen_elsewhere(&root, dir.path());
+    serve_on(&socket, &[&root, &work], |_| json!({ "result": {} })).await;
     assert!(connected(&root).await.is_some());
     assert!(connected(&work).await.is_some());
     assert!(connected(&other).await.is_none());
-}
-
-fn fake_hermes(dir: &Path, body: &str) -> Program {
-    let exe = dir.join("hermes");
-    std::fs::write(&exe, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-    exe.into()
 }
 
 // 잡는 결함: 앞 gateway가 꺼지는 중에 탭을 열면 바로 실패한다. 켜지 못했을 때 Hermes가 말한 이유가 보이지 않는다.
@@ -147,23 +137,24 @@ async fn a_refused_start_is_tried_again_and_then_explained() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     std::fs::create_dir(&home).unwrap();
-    let exe = fake_hermes(
-        dir.path(),
-        "echo x >> ../starts; echo '모델이 없다' >&2; exit 1",
-    );
+    let starts = dir.path().join("starts");
+    let exe = fake(&[
+        &["append", starts.to_str().unwrap(), "x"],
+        &["err", "모델이 없다"],
+        &["exit", "1"],
+    ]);
     let log = dir.path().join("log/gateway.log");
     let env = ShellEnv::default();
     let err = ensure(&home, &exe, &env, &log).await.err().unwrap();
     assert!(err.message.contains("모델이 없다"), "{}", err.message);
 
-    let starts = dir.path().join("starts");
     std::fs::remove_file(&starts).unwrap();
     let ready_on_second_start = async {
         while std::fs::read_to_string(&starts).unwrap_or_default().len() < 4 {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         let answer = |_: &Value| json!({ "result": {} });
-        serve(&home.join("gateway.sock"), &[&home], answer).await;
+        serve(&[&home], answer).await;
         std::future::pending::<()>().await;
     };
     tokio::select! {
@@ -181,17 +172,14 @@ async fn a_named_profile_is_served_by_the_default_gateway() {
     let work = root.join("profiles/work");
     std::fs::create_dir_all(&work).unwrap();
     // 이름 붙인 프로필에서 켜면 거절하고, 기본 홈에서 켜면 뜬다.
-    let exe = fake_hermes(
-        dir.path(),
-        "case $HERMES_HOME in */profiles/*) exit 1;; esac; : > \"$HERMES_HOME/started\"; exec /bin/sleep 2",
-    );
+    let exe = fake(&[&["hermes-start"], &["sleep", "2000"]]);
     let log = dir.path().join("log/gateway.log");
     let default_gateway = async {
         while !root.join("started").exists() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         let answer = |_: &Value| json!({ "result": {} });
-        serve(&root.join("gateway.sock"), &[&root, &work], answer).await;
+        serve(&[&root, &work], answer).await;
         std::future::pending::<()>().await;
     };
     let env = ShellEnv::default();

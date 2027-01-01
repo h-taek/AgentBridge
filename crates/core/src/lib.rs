@@ -403,14 +403,11 @@ pub(crate) async fn run_startup_steps(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
-    /// 설치본 자리에 `--version`으로 `version`을 내는 스크립트를 둔다.
+    /// 설치본 자리에 `version`을 내는 가짜 프로그램을 둔다.
     fn fake_installed(home: &Path, version: &str) -> std::path::PathBuf {
         let exe = HomeEnv::isolated(home).installed_exe();
-        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
-        std::fs::write(&exe, format!("#!/bin/sh\necho '{version}'\n")).unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ergane_platform::testing::write_fake(&exe, &[&["out", version]]);
         exe
     }
 

@@ -11,6 +11,12 @@ build = "build.rs"
 name = "ergane_core"
 path = "src/lib.rs"
 
+# 시험이 띄우는 가짜 프로그램. 배포물에는 들어가지 않는다.
+[[bin]]
+name = "ergane-fake"
+path = "tests/fake/fake.rs"
+test = false
+
 [dependencies]
 ergane-platform.workspace = true
 ergane-shared.workspace = true
@@ -66,6 +72,7 @@ portable-pty.workspace = true
 windows-sys.workspace = true
 
 [dev-dependencies]
+ergane-platform = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 
 [lints]

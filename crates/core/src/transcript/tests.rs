@@ -38,7 +38,7 @@ async fn rig() -> Rig {
 async fn rig_with(last_chatted: Option<LastChattedFn>) -> Rig {
     let home = tempfile::Builder::new()
         .prefix("ab")
-        .tempdir_in("/tmp")
+        .tempdir_in(ergane_platform::testing::short_tmp())
         .unwrap();
     let chatted = Arc::new(Mutex::new(vec![]));
     let rec = Arc::new(Recorder::new(

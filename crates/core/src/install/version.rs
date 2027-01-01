@@ -118,19 +118,18 @@ mod tests {
 
     #[test]
     fn hanging_version_probe_times_out_and_oversized_output_is_rejected() {
-        use std::os::unix::fs::PermissionsExt;
+        use ergane_platform::testing::write_fake;
         let tmp = tempfile::tempdir().unwrap();
         let exe = tmp.path().join("hang");
-        std::fs::write(&exe, "#!/bin/sh\nexec sleep 30\n").unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_fake(&exe, &[&["sleep", "30000"]]);
         let started = std::time::Instant::now();
         let res = read_binary_version_with(&exe, Duration::from_millis(300), 4096);
         assert!(res.is_err());
         assert!(started.elapsed() < Duration::from_secs(5));
 
         let big = tmp.path().join("big");
-        std::fs::write(&big, "#!/bin/sh\nyes 0.12.2 | head -c 100000\n").unwrap();
-        std::fs::set_permissions(&big, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let many = "0.12.2\n".repeat(15000);
+        write_fake(&big, &[&["out", &many]]);
         assert!(read_binary_version_with(&big, Duration::from_secs(5), 4096).is_err());
     }
 }

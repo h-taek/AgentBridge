@@ -184,7 +184,7 @@ mod tests {
         let real = d.path().join("real");
         std::fs::create_dir(&real).unwrap();
         let link = d.path().join("link");
-        std::os::unix::fs::symlink(&real, &link).unwrap();
+        ergane_platform::testing::symlink(&real, &link).unwrap();
         assert_eq!(workspace_id(&real), workspace_id(&link));
     }
 

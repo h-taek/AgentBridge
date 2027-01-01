@@ -309,10 +309,11 @@ fn tree(root: &Path) -> Vec<String> {
 }
 
 fn mkfolder(name: &str) -> PathBuf {
-    let base = Path::new("/tmp").join(format!("ab-ws-folders-{}", std::process::id()));
+    let base =
+        ergane_platform::testing::short_tmp().join(format!("ab-ws-folders-{}", std::process::id()));
     let p = base.join(name);
     std::fs::create_dir_all(&p).unwrap();
-    std::fs::canonicalize(&p).unwrap()
+    ergane_platform::path::real(&p).unwrap()
 }
 
 // 잡는 결함: 두 화면이 같은 폴더를 동시에 알려도 워크스페이스·최초 초기화가 둘로 갈린다.
@@ -735,7 +736,7 @@ async fn attachment_delete_refuses_outside_files() {
     let keep = outside.join("keep.txt");
     std::fs::write(&keep, b"k").unwrap();
     std::fs::create_dir_all(root.join(U1)).unwrap();
-    std::os::unix::fs::symlink(&keep, root.join(U1).join("link.txt")).unwrap();
+    ergane_platform::testing::symlink(&keep, root.join(U1).join("link.txt")).unwrap();
     for bad in [
         root.join(U1)
             .join("../../")
@@ -823,7 +824,7 @@ async fn session_directory_and_store_functions() {
 async fn startup_backfills_missing_folder_marks_only() {
     let home = tempfile::Builder::new()
         .prefix("ab")
-        .tempdir_in("/tmp")
+        .tempdir_in(ergane_platform::testing::short_tmp())
         .unwrap();
     let paths = paths_in(home.path());
     let folder = mkfolder("backfill");
@@ -930,10 +931,9 @@ async fn setting_a_folder_refreshes_a_stale_mark_and_skips_a_same_mark() {
     );
 
     // 원자 쓰기는 새 파일로 바꿔 넣으므로, 같은 내용을 다시 써도 inode가 달라진다. 내용 비교로는 그 재쓰기를 못 잡는다.
-    use std::os::unix::fs::MetadataExt as _;
     let stamp = |p: &std::path::Path| {
-        let m = std::fs::metadata(p).unwrap();
-        (m.ino(), m.mtime(), m.mtime_nsec())
+        let modified = std::fs::metadata(p).unwrap().modified().unwrap();
+        (ergane_platform::fs::stat(p).unwrap().id, modified)
     };
     let before = (std::fs::read(&json_path).unwrap(), stamp(&json_path));
     set(&mut a, &[f.as_str()]).await.unwrap();
@@ -960,20 +960,11 @@ async fn takeover_failure_before_the_move_creates_a_new_workspace() {
     std::fs::create_dir_all(t.core.paths().workspace_dir(old_id)).unwrap();
     write_workspace(t.core.paths(), old_id, &old).unwrap();
     let old_dir = t.core.paths().workspace_dir(old_id);
-    let chflags = |flag: &str| {
-        assert!(
-            std::process::Command::new("/usr/bin/chflags")
-                .args([flag, old_dir.to_str().unwrap()])
-                .status()
-                .unwrap()
-                .success()
-        );
-    };
-    chflags("uchg");
+    let frozen = ergane_platform::testing::freeze(&old_dir);
 
     let mut a = t.host().await;
     let r = set(&mut a, &[f.as_str()]).await;
-    chflags("nouchg");
+    drop(frozen);
     let new_id = workspace_id(&folder);
     assert_eq!(s(&r.unwrap()["workspaces"][0]["workspaceId"]), new_id);
     assert_eq!(

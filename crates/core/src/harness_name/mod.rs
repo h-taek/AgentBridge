@@ -793,7 +793,7 @@ mod tests {
     // 기대값 출처: spec/02 2.5절 — 되돌릴 하니스 이름을 확인했을 때만 되돌린다(최종 수정 라운드 3 메인 판정 H1-7).
     #[test]
     fn claude_name_lookup_error_is_not_absence() {
-        use std::os::unix::fs::PermissionsExt;
+        use ergane_platform::testing::{allow, deny_read};
         let home = tempfile::tempdir().unwrap();
         let h = HomeEnv::isolated(home.path());
         let projects = h.claude_dir().join("projects");
@@ -810,11 +810,10 @@ mod tests {
             "{\"type\":\"custom-title\",\"customTitle\":\"다른 이름\"}\n",
         )
         .unwrap();
-        let chmod = |m| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(m));
-        chmod(0o000).unwrap();
+        deny_read(&locked);
         let hidden = read_claude_session_name_checked(&h, "s1");
         let elsewhere = read_claude_session_name_checked(&h, "s2");
-        chmod(0o755).unwrap();
+        allow(&locked);
         assert!(hidden.is_err(), "조회 오류를 없음으로 봤다: {hidden:?}");
         assert_eq!(elsewhere.unwrap().as_deref(), Some("다른 이름"));
     }
@@ -872,16 +871,15 @@ mod tests {
         };
 
         // 정상: JSON의 `peerToken`만 첫 프레임으로 간다.
-        let sock = root.path().join("ok.sock");
-        register(&sock);
-        let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+        let mut listener = ipc::Listener::bind(&root.path().join("ok.sock")).unwrap();
+        register(listener.endpoint().name());
         std::fs::write(
             &key,
             json!({"peerToken": "tok-123", "other": 1}).to_string(),
         )
         .unwrap();
         let recv = tokio::spawn(async move {
-            let (mut s, _) = listener.accept().await.unwrap();
+            let mut s = listener.accept().await.unwrap();
             let mut buf = String::new();
             tokio::io::AsyncReadExt::read_to_string(&mut s, &mut buf)
                 .await
@@ -899,9 +897,8 @@ mod tests {
         assert_eq!(first, json!({"type": "auth", "token": "tok-123"}));
 
         // 쓸 수 없는 키면 연결하지 않고 보내지 않았다고 답한다.
-        let sock = root.path().join("bad.sock");
-        register(&sock);
-        let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+        let mut listener = ipc::Listener::bind(&root.path().join("bad.sock")).unwrap();
+        register(listener.endpoint().name());
         for bad in [
             "not json tok-raw",
             r#"{"other": 1}"#,

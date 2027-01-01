@@ -9,6 +9,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# 시험 도우미(`testing`). 다른 크레이트의 dev-dependencies에서만 켠다.
+testing = []
+
 [dependencies]
 tokio.workspace = true
 tracing.workspace = true

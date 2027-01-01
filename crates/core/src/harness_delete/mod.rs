@@ -1189,14 +1189,14 @@ mod tests {
         std::fs::write(root.join("projects/p/a.jsonl"), "x").unwrap();
         std::fs::write(outside.join("a.jsonl"), "x").unwrap();
         check_inside(&root, &root.join("projects/p/a.jsonl")).unwrap();
-        std::os::unix::fs::symlink(outside.join("a.jsonl"), root.join("projects/p/b.jsonl"))
+        ergane_platform::testing::symlink(outside.join("a.jsonl"), root.join("projects/p/b.jsonl"))
             .unwrap();
         assert!(
             check_inside(&root, &root.join("projects/p/b.jsonl"))
                 .unwrap_err()
                 .contains("심링크")
         );
-        std::os::unix::fs::symlink(&outside, root.join("projects/q")).unwrap();
+        ergane_platform::testing::symlink(&outside, root.join("projects/q")).unwrap();
         assert!(
             check_inside(&root, &root.join("projects/q/a.jsonl"))
                 .unwrap_err()

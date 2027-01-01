@@ -59,6 +59,13 @@ impl Listener {
         &self.endpoint
     }
 
+    /// 정한 이름으로 받는다. core가 아닌 다른 프로그램 행세를 하는 시험이 쓴다.
+    #[cfg(feature = "testing")]
+    pub fn at(name: &Path) -> io::Result<Listener> {
+        let (inner, endpoint) = imp::bind_at(name)?;
+        Ok(Listener { inner, endpoint })
+    }
+
     /// 다음 접속을 받는다. 실패해도 다시 부를 수 있다. 기다리다 버려도 접속을 잃지 않는다.
     pub async fn accept(&mut self) -> io::Result<Stream> {
         Ok(Stream(self.inner.accept().await?))

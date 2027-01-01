@@ -1,5 +1,7 @@
 //! 모니터 항목 검증 경계값, 보관, 명령 출력.
 
+use std::sync::LazyLock;
+
 use serde_json::{Value, json};
 
 use super::*;
@@ -244,7 +246,7 @@ async fn desktop_only_gate() {
     .unwrap();
     attach_screen(&fx_w.core, &fx_w.viewers, Some(App::Vscode), "main");
     let r = fx_w
-        .run(&["monitor", "watch", "c", "--every", "1", "--cmd", COUNTER])
+        .run(&["monitor", "watch", "c", "--every", "1", "--cmd", &COUNTER])
         .await;
     assert_eq!(r.exit_code, 2, "{}", r.stderr);
     assert_eq!(
@@ -620,7 +622,11 @@ fn fx_with_folder() -> (Fx, tempfile::TempDir) {
 }
 
 /// 한 번 돌 때마다 폴더의 `n`을 하나 올리고 그 수를 글 항목으로 낸다.
-const COUNTER: &str = r#"n=$(cat n 2>/dev/null || echo 0); n=$((n+1)); echo $n > n; printf '{"kind":"text","title":"t","text":"%s"}' $n"#;
+/// 작업 폴더의 `n`을 하나 올리고 그 수를 글로 내는 명령.
+static COUNTER: LazyLock<String> = LazyLock::new(|| {
+    let exe = ergane_platform::testing::fake_exe();
+    format!("{} count --", crate::templates::render_run_command(&exe))
+});
 
 fn count(folder: &std::path::Path) -> u32 {
     std::fs::read_to_string(folder.join("n"))
@@ -634,7 +640,7 @@ fn count(folder: &std::path::Path) -> u32 {
 async fn watch_command_runs_once_and_set_drops_it() {
     let (fx, folder) = fx_with_folder();
     let r = fx
-        .run(&["monitor", "watch", "c", "--every", "2", "--cmd", COUNTER])
+        .run(&["monitor", "watch", "c", "--every", "2", "--cmd", &COUNTER])
         .await;
     assert_eq!(
         (r.exit_code, r.stdout.as_str()),
@@ -647,7 +653,7 @@ async fn watch_command_runs_once_and_set_drops_it() {
     assert_eq!(
         items[0].watch,
         Some(MonitorWatch {
-            cmd: COUNTER.into(),
+            cmd: COUNTER.clone(),
             every: 2
         })
     );
@@ -675,10 +681,10 @@ async fn watch_command_runs_once_and_set_drops_it() {
 #[tokio::test]
 async fn apply_watch_keeps_value_on_failure_and_skips_replaced_items() {
     let (fx, _folder) = fx_with_folder();
-    fx.run(&["monitor", "watch", "c", "--every", "5", "--cmd", COUNTER])
+    fx.run(&["monitor", "watch", "c", "--every", "5", "--cmd", &COUNTER])
         .await;
     let w = MonitorWatch {
-        cmd: COUNTER.into(),
+        cmd: COUNTER.clone(),
         every: 5,
     };
     assert!(apply_watch(&fx.core, "w1", "c", &w, Err("끊김".into())));
@@ -758,7 +764,7 @@ async fn watches_run_only_while_a_host_has_the_monitor_open() {
     use std::sync::Arc;
     let (fx, folder) = fx_with_folder();
     let dir = folder.path();
-    fx.run(&["monitor", "watch", "c", "--every", "1", "--cmd", COUNTER])
+    fx.run(&["monitor", "watch", "c", "--every", "1", "--cmd", &COUNTER])
         .await;
     assert!(stays_still(dir, 1500).await, "연 화면이 없으면 돌지 않는다");
 

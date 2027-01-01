@@ -60,20 +60,24 @@ pub fn published(name: &Path) -> Option<String> {
 pub fn bind(_sock: &Path) -> io::Result<(Listener, Endpoint)> {
     loop {
         let name = format!(r"\\.\pipe\ergane-{}", crate::random::hex(16)?);
-        match open(&name, true) {
-            Ok(first) => {
-                let endpoint = Endpoint(name.clone().into());
-                let listener = Listener {
-                    name,
-                    next: Some(first),
-                };
-                return Ok((listener, endpoint));
-            }
+        match listen(name) {
+            Ok(listening) => return Ok(listening),
             // 같은 이름이 이미 있다.
             Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {}
             Err(e) => return Err(e),
         }
     }
+}
+
+fn listen(name: String) -> io::Result<(Listener, Endpoint)> {
+    let next = Some(open(&name, true)?);
+    let endpoint = Endpoint(name.clone().into());
+    Ok((Listener { name, next }, endpoint))
+}
+
+#[cfg(feature = "testing")]
+pub fn bind_at(name: &Path) -> io::Result<(Listener, Endpoint)> {
+    listen(name.to_string_lossy().into_owned())
 }
 
 /// 현재 사용자에게만 모든 권한을 준다. 물려받는 항목은 없다(`P`).

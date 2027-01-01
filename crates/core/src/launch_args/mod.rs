@@ -438,7 +438,7 @@ mod tests {
     async fn dropped_notice_is_one_per_harness_and_cleared() {
         let home = tempfile::Builder::new()
             .prefix("ab")
-            .tempdir_in("/tmp")
+            .tempdir_in(ergane_platform::testing::short_tmp())
             .unwrap();
         let core = Core::start_in_process(home.path(), false).await.unwrap();
         let args = |s: &[&str]| s.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
@@ -468,7 +468,7 @@ mod tests {
     async fn settings_change_syncs_the_dropped_notice_without_a_launch() {
         let home = tempfile::Builder::new()
             .prefix("ab")
-            .tempdir_in("/tmp")
+            .tempdir_in(ergane_platform::testing::short_tmp())
             .unwrap();
         let core = Core::start_in_process(home.path(), false).await.unwrap();
         let write = |args: &str| {

@@ -276,8 +276,6 @@ fn disable_all(homes: &[PathBuf]) {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
     use super::*;
 
     // 잡는 결함: `--args`의 `-p`로 띄운 세션이 지금 쓰는 프로필을 바꾸거나, 그 홈이 목록에 남지 않아 제거가 걷지 못한다.
@@ -295,22 +293,6 @@ mod tests {
         assert_eq!(home.hermes_homes(), [caged, default, work]);
     }
 
-    /// 키마다 파일 하나를 설정으로 쓰는 가짜 `hermes`.
-    fn fake(dir: &Path) -> Program {
-        let exe = dir.join("hermes");
-        let body = r#"#!/bin/sh
-f="$HERMES_HOME/$5"
-case "$4" in
-get) [ -f "$HERMES_HOME/broken" ] && echo "Your settings file has a formatting error" >&2
-     if [ -f "$f" ]; then cat "$f"; else echo "Config key not set: $5" >&2; exit 1; fi ;;
-set) printf '%s' "$6" > "$f" ;;
-esac
-"#;
-        std::fs::write(&exe, body).unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        exe.into()
-    }
-
     // 잡는 결함: `set`은 목록을 통째로 바꾸므로 사용자가 켜 둔 다른 플러그인과 변수 이름이 사라진다. 설정 파일이 깨진 동안
     // Hermes가 준 옛 값을 되써서 사용자가 고치던 내용을 덮는다.
     #[tokio::test]
@@ -318,8 +300,9 @@ esac
         let tmp = tempfile::tempdir().unwrap();
         let hermes = tmp.path().join("home");
         std::fs::create_dir(&hermes).unwrap();
-        let exe = fake(tmp.path());
-        let env = ShellEnv::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())]);
+        // 키마다 파일 하나를 설정으로 쓰는 가짜 `hermes`.
+        let exe = ergane_platform::testing::fake(&[&["hermes-config"]]);
+        let env = ShellEnv::new();
         let value = |key: &str| -> Value {
             serde_json::from_str(&std::fs::read_to_string(hermes.join(key)).unwrap()).unwrap()
         };

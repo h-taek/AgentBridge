@@ -9,6 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::Client;
+use ergane_platform::testing::{allow, deny_read, deny_write};
 use fake_harness::{Rig, RigOptions, until};
 use serde_json::{Value, json};
 
@@ -358,7 +359,7 @@ async fn orchestrator_owns_its_subs() {
         .find(|pl| pl.cwd == worker_tree)
         .unwrap();
     let prompt = plan.args.last().unwrap();
-    let proj = std::fs::canonicalize(&rig.proj).unwrap();
+    let proj = ergane_platform::path::real(&rig.proj).unwrap();
     assert!(
         prompt.contains(&format!(
             "The parent repository is at: {}\n",
@@ -604,11 +605,6 @@ fn write_at(path: &Path, v: Value) {
     std::fs::write(path, v.to_string()).unwrap();
 }
 
-fn chmod(p: &Path, mode: u32) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
-}
-
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -646,7 +642,7 @@ async fn report_check_read_stop_send() {
         ],
     )
     .await;
-    let proj = std::fs::canonicalize(&rig.proj).unwrap();
+    let proj = ergane_platform::path::real(&rig.proj).unwrap();
     assert_eq!(
         not_git,
         format!(
@@ -791,9 +787,9 @@ async fn report_check_read_stop_send() {
     );
     // 읽다 실패하면 읽음 표시를 쓰지 않는다(안 읽음으로 남는다).
     let turns_file = p.session_turns_jsonl(&ws, &sid);
-    chmod(&turns_file, 0o000);
+    deny_read(&turns_file);
     let (_, _, code) = cli(&rig, &ws, &main, &["agent", "read", "golden-gate"]).await;
-    chmod(&turns_file, 0o644);
+    allow(&turns_file);
     assert_eq!(code, 2);
     assert!(
         ok(&rig, &ws, &main, &["agent", "check"])
@@ -1029,7 +1025,7 @@ async fn orphan_sweep_leaves_foreign_trees() {
     init_repo(&other);
     std::fs::write(other.join("dirty.txt"), "x").unwrap();
     let other_head = git(&other, &["rev-parse", "HEAD"]);
-    std::os::unix::fs::symlink(&other, trees.join("pont-royal")).unwrap();
+    ergane_platform::testing::symlink(&other, trees.join("pont-royal")).unwrap();
 
     let swept = ergane_core::subagents::sweep_orphans(&rig.core, &ws, &rig.proj).await;
     assert!(swept.is_empty(), "{swept:?}");
@@ -1091,9 +1087,9 @@ async fn isolated_start_skips_failed_sub() {
     // 얹은 뒤 머지 표시를 못 남김: 얹은 사실과 표시 실패를 함께 알리고 실패로 끝낸다.
     std::fs::write(p.tree_dir(&ws, "golden-gate").join("a.txt"), "two\n").unwrap();
     let ws_dir = p.workspace_json(&ws).parent().unwrap().to_path_buf();
-    chmod(&ws_dir, 0o555);
+    deny_write(&ws_dir);
     let (_, err, code) = cli(&rig, &ws, &main, &["agent", "merge", "golden-gate"]).await;
-    chmod(&ws_dir, 0o755);
+    allow(&ws_dir);
     assert_eq!(code, 2);
     assert!(
         err.starts_with("ergane: golden-gate의 변경 1개 파일을 원본에 얹었다.\n")

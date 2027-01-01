@@ -536,7 +536,7 @@ mod tests {
         // 1. ergane 폴더가 ergane-cli를 가리키는 심링크일 때: 방금 설치한 스킬이 살아남는다.
         let claude_root = skill_root_dir(&home, Harness::Claude);
         std::fs::create_dir_all(&claude_root).unwrap();
-        std::os::unix::fs::symlink("ergane-cli", claude_root.join("ergane")).unwrap();
+        ergane_platform::testing::symlink("ergane-cli", claude_root.join("ergane")).unwrap();
         let cli_skill = install_skills(&home, Harness::Claude, true).unwrap();
         assert!(cli_skill.is_file());
         assert!(
@@ -551,7 +551,7 @@ mod tests {
         std::fs::write(&outside, "<!-- @ergane-skill-version 0.6.4 -->\n").unwrap();
         let agy_legacy_dir = skill_root_dir(&home, Harness::Agy).join("ergane");
         std::fs::create_dir_all(&agy_legacy_dir).unwrap();
-        std::os::unix::fs::symlink(&outside, agy_legacy_dir.join("SKILL.md")).unwrap();
+        ergane_platform::testing::symlink(&outside, agy_legacy_dir.join("SKILL.md")).unwrap();
         install_skills(&home, Harness::Agy, true).unwrap();
         assert!(outside.is_file());
         assert!(

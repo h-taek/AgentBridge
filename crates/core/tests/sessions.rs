@@ -11,6 +11,7 @@ use ergane_core::registry::BoxFuture;
 use ergane_core::types::SessionKind;
 use ergane_core::workspace_store::{self, SessionPatch};
 use ergane_core::{Core, CoreError};
+use ergane_platform::testing::{allow, deny_read, deny_write, freeze};
 use fake_harness::{Rig, RigOptions, after, run_script, until};
 use serde_json::{Value, json};
 
@@ -702,7 +703,7 @@ async fn legacy_session_start_hook_captures_nothing_and_answers_empty() {
 async fn startup_sweeps_old_replay_logs_only() {
     let home = tempfile::Builder::new()
         .prefix("ab")
-        .tempdir_in("/tmp")
+        .tempdir_in(ergane_platform::testing::short_tmp())
         .unwrap();
     let sessions = home.path().join("ergane/workspaces/w1/sessions");
     let day = Duration::from_secs(86_400);
@@ -1041,7 +1042,7 @@ async fn late_start_after_end_keeps_next_turns_closing() {
 async fn unreadable_workspace_json_makes_core_readonly() {
     let home = tempfile::Builder::new()
         .prefix("ab")
-        .tempdir_in("/tmp")
+        .tempdir_in(ergane_platform::testing::short_tmp())
         .unwrap();
     let wj = home
         .path()
@@ -1328,7 +1329,6 @@ async fn agy_canceled_turn_is_caught_from_transcript() {
 // 재검토 CL-c 후속 판정).
 #[tokio::test(flavor = "multi_thread")]
 async fn rename_failure_keeps_title_when_harness_name_is_unreadable() {
-    use std::os::unix::fs::PermissionsExt;
     let rig = Rig::start().await;
     let (mut a, ws) = rig.host(true).await;
     let (sid, _) = rig.create(&mut a, "agy", json!({})).await;
@@ -1347,19 +1347,16 @@ async fn rename_failure_keeps_title_when_harness_name_is_unreadable() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("g1.pbtxt");
     std::fs::write(&file, "title:\"하니스 이름\"").unwrap();
-    let chmod = |p: &std::path::Path, m: u32| {
-        std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap()
-    };
-    chmod(&file, 0o000);
-    chmod(&dir, 0o555);
+    deny_read(&file);
+    deny_write(&dir);
     let r = a
         .request(
             "session.rename",
             json!({ "sessionId": sid, "title": "새 이름" }),
         )
         .await;
-    chmod(&dir, 0o755);
-    chmod(&file, 0o644);
+    allow(&dir);
+    allow(&file);
     assert!(r.is_err(), "하니스에 넣지 못했다: {r:?}");
     assert_eq!(rig.session_json(&ws, &sid)["title"], "새 이름");
 }
@@ -1584,23 +1581,14 @@ async fn open_fails_when_fresh_claude_id_is_not_recorded() {
         .await
         .unwrap();
     let ws_json = rig.core.paths().workspace_json(&ws);
-    let chflags = |flag: &str| {
-        assert!(
-            std::process::Command::new("/usr/bin/chflags")
-                .args([flag, ws_json.to_str().unwrap()])
-                .status()
-                .unwrap()
-                .success()
-        );
-    };
-    chflags("uchg");
+    let frozen = freeze(&ws_json);
     let r = a
         .request(
             "session.open",
             json!({ "sessionId": sid, "cols": 80, "rows": 24 }),
         )
         .await;
-    chflags("nouchg");
+    drop(frozen);
     assert!(r.is_err(), "새 id를 적지 못했는데 열렸다: {r:?}");
     assert!(
         after(&rig.pty.last_plan().args, "--session-id").is_some(),

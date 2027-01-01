@@ -554,7 +554,7 @@ async fn key_switch_cannot_slip_between_key_and_write() {
 // 다음 이전도 막힌다. 옮기지 못하면 옛 키를 쓴다.
 #[tokio::test]
 async fn failed_adoption_keeps_using_path_key() {
-    use std::os::unix::fs::PermissionsExt;
+    use ergane_platform::testing::{allow, deny_write};
     let tmp = tempfile::tempdir().unwrap();
     let core = core_in(&tmp.path().join("home"));
     let (repo, ws, path_side) = local_repo(&core, tmp.path());
@@ -568,14 +568,14 @@ async fn failed_adoption_keeps_using_path_key() {
         ],
     );
     let projects = core.paths().projects_dir();
-    std::fs::set_permissions(&projects, std::fs::Permissions::from_mode(0o555)).unwrap();
+    deny_write(&projects);
     let caller = WriteCaller {
         workspace_dir: ws.clone(),
         session_id: Some("main".into()),
     };
     let r = write::write(&core, &caller, add(Some("project"), "fresh")).await;
     let listed = super::list_for_cli(&core, &ws, MemoryScope::Project).await;
-    std::fs::set_permissions(&projects, std::fs::Permissions::from_mode(0o755)).unwrap();
+    allow(&projects);
     assert_eq!(r.unwrap(), "기억을 썼다 (fresh, 프로젝트).");
     let names: Vec<String> = listed
         .unwrap()

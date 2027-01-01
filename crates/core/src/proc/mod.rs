@@ -264,21 +264,16 @@ mod tests {
     const MIB: usize = 1024 * 1024;
     const LIMIT: Duration = Duration::from_secs(5);
 
-    fn shell(script: &str) -> Command {
-        let mut command = Command::new("/bin/sh");
-        command.args(["-c", script]);
-        command
+    fn fake(steps: ergane_platform::testing::Steps) -> Command {
+        ergane_platform::testing::fake(steps).command().into()
     }
 
     #[tokio::test]
     async fn capture_bounds_combined_stdout_and_stderr() {
         for (extra, rejected) in [(0, false), (1, true)] {
-            let script = format!(
-                "/usr/bin/head -c {} /dev/zero; /usr/bin/head -c {} /dev/zero >&2",
-                MIB / 2,
-                MIB / 2 + extra
-            );
-            match capture(&mut shell(&script), LIMIT).await {
+            let [out, err] = [MIB / 2, MIB / 2 + extra].map(|n| n.to_string());
+            let mut command = fake(&[&["fill", &out], &["fill-err", &err]]);
+            match capture(&mut command, LIMIT).await {
                 Err(err) if rejected => assert!(err.message.contains("1 MiB"), "{err}"),
                 Ok(output) if !rejected => {
                     assert_eq!(output.stdout.len() + output.stderr.len(), MIB)
@@ -291,18 +286,17 @@ mod tests {
 
     #[tokio::test]
     async fn line_session_bounds_one_unterminated_line() {
-        let script = format!("exec /usr/bin/head -c {} /dev/zero", MIB + 1);
-        let result = line_session(&mut shell(&script), LIMIT, |io| Box::pin(io.next_line())).await;
+        let mut command = fake(&[&["fill", &(MIB + 1).to_string()]]);
+        let result = line_session(&mut command, LIMIT, |io| Box::pin(io.next_line())).await;
         assert!(result.is_err_and(|err| err.message.contains("1 MiB")));
     }
 
     #[tokio::test]
     async fn line_session_bounds_total_bytes_across_lines() {
-        let script = format!(
-            "for i in 1 2; do /usr/bin/head -c {} /dev/zero; printf '\\n'; done; printf '\\n'",
-            MIB / 2 - 1
-        );
-        let result = line_session(&mut shell(&script), LIMIT, |io| {
+        let half = (MIB / 2 - 1).to_string();
+        let line: [&[&str]; 2] = [&["fill", &half], &["out", ""]];
+        let mut command = fake(&[line[0], line[1], line[0], line[1], line[1]]);
+        let result = line_session(&mut command, LIMIT, |io| {
             Box::pin(async move {
                 assert_eq!(io.next_line().await?.unwrap().len(), MIB / 2 - 1);
                 assert_eq!(io.next_line().await?.unwrap().len(), MIB / 2 - 1);

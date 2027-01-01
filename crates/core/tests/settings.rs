@@ -15,7 +15,7 @@ fn read(t: &TestCore) -> String {
 async fn start_with_file(body: &str) -> TestCore {
     let home = tempfile::Builder::new()
         .prefix("ab")
-        .tempdir_in("/tmp")
+        .tempdir_in(ergane_platform::testing::short_tmp())
         .unwrap();
     let root = home.path().join("ergane");
     std::fs::create_dir_all(&root).unwrap();

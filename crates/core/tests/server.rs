@@ -36,7 +36,7 @@ async fn hello_and_connection_kinds() {
     assert_eq!(
         r["scratchpadPath"],
         json!(
-            std::fs::canonicalize(&scratchpad)
+            ergane_platform::path::real(&scratchpad)
                 .unwrap()
                 .to_string_lossy()
         )
@@ -637,7 +637,7 @@ async fn agent_command_without_session_is_rejected() {
 async fn failed_start_removes_socket() {
     let home = tempfile::Builder::new()
         .prefix("ab")
-        .tempdir_in("/tmp")
+        .tempdir_in(ergane_platform::testing::short_tmp())
         .unwrap();
     let root = home.path().join("ergane");
     // core.json 자리에 비지 않은 폴더를 두어 쓰기를 실패시킨다.
@@ -1874,9 +1874,9 @@ async fn missing_harness_executable_raises_cli_not_found_notice() {
     ergane_core::sessions::set_locator(&t.core, Arc::new(NoHarness));
     let project = tempfile::Builder::new()
         .prefix("abp")
-        .tempdir_in("/tmp")
+        .tempdir_in(ergane_platform::testing::short_tmp())
         .unwrap();
-    let path = std::fs::canonicalize(project.path()).unwrap();
+    let path = ergane_platform::path::real(project.path()).unwrap();
     let mut h = t.host().await;
     h.request(
         "host.workspaces.set",
@@ -1908,7 +1908,6 @@ async fn missing_harness_executable_raises_cli_not_found_notice() {
 // (넣기 실패는 늘 알리고, 하니스 이름을 읽지 못하면 기록을 그대로 둔다).
 #[tokio::test(flavor = "multi_thread")]
 async fn deferred_rename_failure_raises_notice_and_reverts_only_known_name() {
-    use std::os::unix::fs::PermissionsExt;
     for readable in [false, true] {
         let rig = fake_harness::Rig::start().await;
         let (mut a, ws) = rig.host(true).await;
@@ -1924,7 +1923,7 @@ async fn deferred_rename_failure_raises_notice_and_reverts_only_known_name() {
         if readable {
             // 넣을 곳(annotations 폴더)에 쓸 수 없고, 하니스 이름은 없다고 읽힌다.
             std::fs::create_dir_all(&annotations).unwrap();
-            std::fs::set_permissions(&annotations, std::fs::Permissions::from_mode(0o555)).unwrap();
+            ergane_platform::testing::deny_write(&annotations);
         } else {
             // annotations 폴더 자리가 파일이라 넣기도 읽기도 실패한다.
             std::fs::write(&annotations, "막는 파일").unwrap();
@@ -1946,7 +1945,7 @@ async fn deferred_rename_failure_raises_notice_and_reverts_only_known_name() {
             .await
             .expect("rename-failed 알림");
         if readable {
-            std::fs::set_permissions(&annotations, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ergane_platform::testing::allow(&annotations);
         }
         assert_eq!(
             notice["params"]["kind"], "rename-failed",

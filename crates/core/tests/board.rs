@@ -276,7 +276,9 @@ async fn board_open_picks_the_window() {
     let path = r["needsWindow"].as_str().unwrap().to_owned();
     assert!(r.get("revealedIn").is_none());
     assert_eq!(
-        std::fs::canonicalize(&other).unwrap().to_string_lossy(),
+        ergane_platform::path::real(&other)
+            .unwrap()
+            .to_string_lossy(),
         path
     );
     let (mut e, _) = rig.host(false).await;

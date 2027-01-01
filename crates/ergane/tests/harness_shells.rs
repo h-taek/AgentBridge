@@ -22,7 +22,9 @@ fn spaced_home() -> tempfile::TempDir {
     builder.prefix("한글 홈 ");
     // macOS의 임시 폴더는 소켓 경로 한도를 넘는다.
     #[cfg(unix)]
-    return builder.tempdir_in("/tmp").unwrap();
+    return builder
+        .tempdir_in(ergane_platform::testing::short_tmp())
+        .unwrap();
     #[cfg(windows)]
     return builder.tempdir().unwrap();
 }

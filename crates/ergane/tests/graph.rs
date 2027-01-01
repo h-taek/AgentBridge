@@ -10,9 +10,8 @@ struct Serve(Child);
 
 impl Drop for Serve {
     fn drop(&mut self) {
-        // 도는 색인도 함께 끝나게 정상 종료시킨다.
-        unsafe { libc::kill(self.0.id() as i32, libc::SIGTERM) };
-        let _ = self.0.wait();
+        // 도는 색인도 함께 끝낸다.
+        common::end(&mut self.0);
     }
 }
 

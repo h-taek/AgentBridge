@@ -305,7 +305,7 @@ mod tests {
             }
             json!({ "error": { "message": "not_found", "data": { "reason": "not_found" } } })
         };
-        serve(&dir.path().join("gateway.sock"), &[dir.path()], answer).await;
+        serve(&[dir.path()], answer).await;
         let mut gateway = hermes_gateway::connected(dir.path()).await.unwrap();
         let req = LaunchReq {
             session_id: "sid".into(),
@@ -325,7 +325,7 @@ mod tests {
     async fn the_conversation_is_made_for_the_screen_that_opens_it() {
         let dir = tempfile::tempdir().unwrap();
         let answer = |_: &serde_json::Value| json!({ "result": { "stored_session_id": "new" } });
-        let calls = serve(&dir.path().join("gateway.sock"), &[dir.path()], answer).await;
+        let calls = serve(&[dir.path()], answer).await;
         let mut gateway = hermes_gateway::connected(dir.path()).await.unwrap();
         let req = LaunchReq::default();
         let with_options = "-p caged -t terminal,web -s a -s b --yolo --max-turns 5 --cli";

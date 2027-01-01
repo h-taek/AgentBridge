@@ -9,3 +9,15 @@ pub fn control_socket(home: &Path) -> Option<PathBuf> {
     let hash = crate::workspace_id::digest_hex(&text, 16);
     Some(format!(r"\\.\pipe\hermes-gateway-{hash}").into())
 }
+
+/// 가짜 gateway가 받을 통로.
+#[cfg(test)]
+pub fn listen_at(home: &Path) -> PathBuf {
+    control_socket(home).unwrap()
+}
+
+/// 이름이 홈의 길이와 관계없어 `listen_at`과 같다.
+#[cfg(test)]
+pub fn listen_elsewhere(home: &Path, _dir: &Path) -> PathBuf {
+    listen_at(home)
+}

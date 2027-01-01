@@ -29,6 +29,11 @@ pub fn bind(sock: &Path) -> io::Result<(Listener, Endpoint)> {
     Ok((Listener(listener), Endpoint(sock.to_path_buf())))
 }
 
+#[cfg(feature = "testing")]
+pub fn bind_at(name: &Path) -> io::Result<(Listener, Endpoint)> {
+    bind(name)
+}
+
 impl Listener {
     pub async fn accept(&mut self) -> io::Result<Stream> {
         Ok(self.0.accept().await?.0)
