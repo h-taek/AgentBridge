@@ -12,6 +12,7 @@ name = "ergane_core"
 path = "src/lib.rs"
 
 [dependencies]
+ergane-platform.workspace = true
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -255,7 +255,7 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
         if t.is_dir() {
             copy_tree(&src, &dst)?;
         } else if t.is_symlink() {
-            std::os::unix::fs::symlink(std::fs::read_link(&src)?, &dst)?;
+            ergane_platform::fs::copy_link(&src, &dst)?;
         } else {
             std::fs::copy(&src, &dst)?;
         }

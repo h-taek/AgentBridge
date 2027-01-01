@@ -27,15 +27,6 @@ use crate::app_store::{ReadOutcome, Store};
 use crate::error::{AppError, AppResult};
 use host::Hosts;
 
-pub fn random_hex(n: usize) -> String {
-    use std::io::Read;
-    let mut buf = vec![0u8; n];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        let _ = f.read_exact(&mut buf);
-    }
-    buf.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// 붙인 호스트 하나(앱 저장소 `remote-hosts`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Saved {
@@ -298,7 +289,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     let data_root = crate::app_store::default_root(&data_dir);
     let me = wire::Hello {
         version: app.package_info().version.to_string(),
-        client_id: identity::load(&data_root),
+        client_id: identity::load(&data_root)?,
     };
     let (Some(link), Some(client)) = (
         app.try_state::<crate::core_link::CoreLink>(),

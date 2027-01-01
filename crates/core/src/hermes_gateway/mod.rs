@@ -12,9 +12,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use ergane_platform::ipc;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{TcpStream, UnixStream};
+use tokio::net::TcpStream;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
@@ -180,9 +181,8 @@ fn control_socket(home: &Path) -> Option<PathBuf> {
 /// 제어 소켓에 한 줄을 보내고 한 줄을 받는다.
 async fn control(socket: &Path, verb: &str, params: Value) -> Result<Value, CoreError> {
     let work = async {
-        let mut stream = UnixStream::connect(socket).await?;
-        // SAFETY: getuid는 실패하지 않는다.
-        if stream.peer_cred()?.uid() != unsafe { libc::getuid() } {
+        let mut stream = ipc::connect(&ipc::Endpoint::named(socket)).await?;
+        if !stream.peer_is_me()? {
             return Err(unreachable("제어 소켓의 주인이 다른 사용자다"));
         }
         let request = json!({ "protocol": 1, "id": 1, "verb": verb, "params": params });

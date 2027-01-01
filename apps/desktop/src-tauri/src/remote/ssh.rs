@@ -32,7 +32,7 @@ pub struct SocketDir(PathBuf);
 
 impl SocketDir {
     pub fn new() -> std::io::Result<SocketDir> {
-        let dir = PathBuf::from("/tmp").join(format!("ab-{}", super::random_hex(6)));
+        let dir = PathBuf::from("/tmp").join(format!("ab-{}", ergane_platform::random::hex(6)?));
         std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
         Ok(SocketDir(dir))
     }

@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ergane_platform::net;
 use serde_json::{Value, json};
 
 use crate::chat_server::ServerKey;
@@ -174,9 +175,7 @@ async fn rename_claude_via_socket(home: &HomeEnv, id: &str, name: &str) -> Resul
         };
         let Ok(reg) = reg else { continue };
         let sock = reg.get("messagingSocketPath").and_then(Value::as_str);
-        let alive = pid
-            .parse::<i32>()
-            .is_ok_and(|p| p > 0 && unsafe { libc::kill(p, 0) } == 0);
+        let alive = pid.parse().is_ok_and(ergane_platform::process::alive);
         if reg.get("sessionId").and_then(Value::as_str) != Some(id) || sock.is_none() || !alive {
             continue;
         }
@@ -389,14 +388,13 @@ async fn update_agy_title_via_server(
     id: &str,
     name: &str,
 ) -> Result<(), CoreError> {
-    let mut cmd = tokio::process::Command::new("lsof");
-    cmd.args(["-nP", "-a", "-p", &pid.to_string(), "-iTCP", "-sTCP:LISTEN"]);
-    let out = crate::proc::capture(&mut cmd, Duration::from_secs(5)).await?;
-    let port_re = regex::Regex::new(r":(\d+) \(LISTEN\)").expect("regex");
-    let ports: Vec<u16> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .skip(1)
-        .filter_map(|l| port_re.captures(l)?.get(1)?.as_str().parse().ok())
+    let limit = Duration::from_secs(5);
+    let ports: Vec<u16> = tokio::time::timeout(limit, net::tcp(net::Scope::Pid(pid)))
+        .await
+        .map_err(|_| crate::proc::timeout_error(limit))??
+        .into_iter()
+        .filter(|t| t.listening)
+        .map(|t| t.local_port)
         .collect();
     if ports.is_empty() {
         return Err(CoreError::failed("agy 언어 서버 포트를 찾지 못했다"));

@@ -285,7 +285,7 @@ async fn stop_escalates_to_sigkill_when_sigterm_is_ignored() {
         .unwrap();
 
     let began = std::time::Instant::now();
-    stop(&mut child).await;
+    ergane_platform::process::stop(&mut child, STOP_GRACE).await;
     let took = began.elapsed();
     assert!(
         took >= Duration::from_millis(900),

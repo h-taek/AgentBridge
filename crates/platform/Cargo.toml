@@ -1,0 +1,24 @@
+# 운영체제에 묶인 기본 동작(spec/03 15.2절). core와 데스크톱 백엔드가 같이 쓴다. 다른 크레이트를 모른다.
+# 버전은 0.0.0으로 둔다: 데스크톱은 따로 둔 Cargo.lock에 이 크레이트를 적으므로, core 버전을 따라가면 올릴 때마다 그 잠금 파일이 어긋난다.
+[package]
+name = "ergane-platform"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio.workspace = true
+tracing.workspace = true
+getrandom.workspace = true
+
+[target.'cfg(not(windows))'.dependencies]
+libc.workspace = true
+unicode-normalization.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

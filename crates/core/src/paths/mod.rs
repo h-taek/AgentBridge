@@ -5,6 +5,8 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use ergane_platform::env;
+
 use crate::error::CoreError;
 use crate::harness::Harness;
 use crate::registry::Registry;
@@ -18,12 +20,10 @@ pub struct HomeEnv {
 }
 
 impl HomeEnv {
-    /// 프로세스 환경에서 읽는다. `HOME`이 없으면 실패한다.
+    /// 프로세스 환경에서 읽는다. 홈을 모르면 실패한다.
     pub fn from_env() -> Result<HomeEnv, CoreError> {
-        let home = std::env::var_os("HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .ok_or_else(|| CoreError::failed("HOME이 없다"))?;
+        let home =
+            env::home().ok_or_else(|| CoreError::failed(format!("{}이 없다", env::HOME_VAR)))?;
         let nonempty = |k: &str| {
             std::env::var_os(k)
                 .filter(|v| !v.is_empty())

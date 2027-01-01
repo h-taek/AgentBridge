@@ -1,0 +1,57 @@
+use std::os::unix::process::CommandExt;
+use std::time::Duration;
+
+use super::Launch;
+
+pub const GIT_ARGS: &[&str] = &[];
+
+pub fn prepare(command: &mut std::process::Command, launch: Launch) {
+    if launch == Launch::Group {
+        command.process_group(0);
+    }
+}
+
+pub async fn stop(child: &mut tokio::process::Child, grace: Duration) {
+    if !grace.is_zero()
+        && let Some(pid) = child.id()
+    {
+        // SAFETY: 아직 거두지 않은 자식의 번호다.
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+        if matches!(tokio::time::timeout(grace, child.wait()).await, Ok(Ok(_))) {
+            return;
+        }
+    }
+    let _ = child.kill().await;
+}
+
+#[derive(Clone)]
+pub struct Group(libc::pid_t);
+
+impl Group {
+    pub fn of(pid: u32) -> Group {
+        Group(pid as libc::pid_t)
+    }
+
+    pub fn hold(&self) {}
+
+    pub fn terminate(&self) {
+        self.signal(libc::SIGTERM);
+    }
+
+    pub fn kill(&self) {
+        self.signal(libc::SIGKILL);
+    }
+
+    fn signal(&self, signal: i32) {
+        // `killpg(0)`은 이 프로세스의 묶음이다.
+        if self.0 > 0 {
+            // SAFETY: 이미 끝난 묶음이면 ESRCH로 실패하고 만다.
+            unsafe { libc::killpg(self.0, signal) };
+        }
+    }
+}
+
+pub fn alive(pid: u32) -> bool {
+    // SAFETY: 신호 0은 보내지 않고 있는지만 본다.
+    pid > 0 && unsafe { libc::kill(pid as libc::pid_t, 0) } == 0
+}

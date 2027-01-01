@@ -187,7 +187,7 @@ fn window_prepare<R: Runtime>(
     if app.get_window(&label).is_some() {
         return Err(AppError::new(crate::error::CONFLICT, "이미 열린 창이다"));
     }
-    let token = crate::remote::random_hex(16);
+    let token = ergane_platform::random::hex(16)?;
     *windows.0.lock().unwrap() = Some(Ticket {
         token: token.clone(),
         label,

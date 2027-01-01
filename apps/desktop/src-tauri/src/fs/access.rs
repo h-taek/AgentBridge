@@ -5,9 +5,9 @@
 //! 폴더는 옮기거나 휴지통에 넣지 못한다.
 
 use std::collections::HashMap;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
+use ergane_platform::{fs::stat, path};
 use serde_json::json;
 
 use crate::error::{AppError, AppResult, INVALID, OUTSIDE_ROOT, UNAVAILABLE};
@@ -23,7 +23,7 @@ impl Root {
     /// 등록 때 실제 폴더로 풀리는 뿌리만 만든다. 풀리지 않는 경로(아직 없음 등)는 다시 알릴 때까지 뿌리로 쓰지 않는다 — 적힌
     /// 그대로 쓰면 그 뒤 그 자리에 생긴 링크를 따라 뿌리 밖을 걷는다.
     pub fn new(given: PathBuf) -> Option<Self> {
-        let real = std::fs::canonicalize(&given).ok()?;
+        let real = path::real(&given).ok()?;
         real.is_dir().then_some(Self { given, real })
     }
 
@@ -111,7 +111,7 @@ const MAX_HOPS: u32 = 32;
 
 /// 링크를 끝까지 따라간 자리. 없는 마디부터는 이름을 그대로 붙인다. 끊어진 링크는 그 대상 경로를 따라간다.
 fn follow(path: &Path, hops: u32) -> std::io::Result<PathBuf> {
-    match std::fs::canonicalize(path) {
+    match path::real(path) {
         Ok(p) => Ok(p),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
@@ -245,14 +245,14 @@ impl Access {
     pub fn check(&self, path: &Path, op: Op) -> AppResult<PathBuf> {
         check_shape(path)?;
         Ok(match op {
-            Op::List => std::fs::canonicalize(path)?,
+            Op::List => path::real(path)?,
             Op::File => follow(path, 0)?,
             Op::Entry | Op::Reveal => resolve_entry(path)?,
         })
     }
 
     /// 뿌리 자체이거나 등록한 뿌리를 품은 폴더인지(옮기거나 휴지통에 넣으면 뿌리가 사라진다). 경로 글자가 아니라 디스크의
-    /// 식별자(dev·ino)로 본다. `real`은 마지막 이름의 링크를 따라가지 않은 자리다(링크 자신은 뿌리가 아니다).
+    /// 식별자로 본다. `real`은 마지막 이름의 링크를 따라가지 않은 자리다(링크 자신은 뿌리가 아니다).
     pub fn reject_root(&self, real: &Path) -> AppResult<()> {
         let Ok(meta) = std::fs::symlink_metadata(real) else {
             return Ok(());
@@ -260,11 +260,11 @@ impl Access {
         if !meta.is_dir() {
             return Ok(());
         }
-        let id = (meta.dev(), meta.ino());
+        let id = stat(real)?.id;
         let holds = self.work_roots().iter().any(|r| {
             r.real
                 .ancestors()
-                .any(|a| std::fs::metadata(a).is_ok_and(|m| (m.dev(), m.ino()) == id))
+                .any(|a| stat(a).is_ok_and(|s| s.id == id))
         });
         if holds {
             return Err(AppError::new(

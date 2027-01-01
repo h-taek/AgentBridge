@@ -15,6 +15,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ergane_platform::process::{Group, Launch, Prepare};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::task::{AbortHandle, JoinHandle, JoinSet};
@@ -37,12 +38,11 @@ const STDERR_TAIL: usize = 400;
 const SUPERVISE_EVERY: Duration = Duration::from_secs(1);
 
 /// 명령의 프로세스 묶음. 놓일 때 묶음 전체를 끝낸다(정상 종료 뒤 남은 자식, 시간 초과, 갱신 중단 모두).
-struct Group(i32);
+struct KillOnDrop(Group);
 
-impl Drop for Group {
+impl Drop for KillOnDrop {
     fn drop(&mut self) {
-        // SAFETY: 이 묶음은 우리가 띄운 셸이 만든 것이다(process_group(0)이라 묶음 번호 = 셸 pid).
-        unsafe { libc::killpg(self.0, libc::SIGKILL) };
+        self.0.kill();
     }
 }
 
@@ -90,11 +90,11 @@ pub async fn run_once(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .process_group(0)
+        .prepare(Launch::Group)
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| format!("명령을 띄우지 못했다: {e}"))?;
-    let _group = child.id().map(|pid| Group(pid as i32));
+    let _group = child.id().map(|pid| KillOnDrop(Group::of(pid)));
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     let run = async {

@@ -7,12 +7,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use ergane_platform::fs::{Access, write_atomic};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -170,22 +169,7 @@ impl Store {
             .with_data(json!({ "reason": "quarantine-failed" })));
         }
         fs::create_dir_all(&self.root)?;
-        static SEQ: AtomicU64 = AtomicU64::new(0);
-        let tmp = self.root.join(format!(
-            "{name}.json.tmp-{}-{}",
-            std::process::id(),
-            SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        let result = (|| -> std::io::Result<()> {
-            let mut file = fs::File::create(&tmp)?;
-            file.write_all(&serde_json::to_vec_pretty(value)?)?;
-            file.sync_all()?;
-            fs::rename(&tmp, &path)
-        })();
-        if let Err(e) = result {
-            let _ = fs::remove_file(&tmp);
-            return Err(e.into());
-        }
+        write_atomic(&path, &serde_json::to_vec_pretty(value)?, Access::Normal)?;
         Ok(())
     }
 }

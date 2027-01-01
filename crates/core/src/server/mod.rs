@@ -6,15 +6,14 @@
 
 pub(crate) mod conn;
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
+use ergane_platform::ipc::{Listener, Stream};
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{UnixListener, UnixStream};
 
 use crate::core::{Core, HostId};
 use crate::error::{CoreError, ErrorKind};
@@ -46,27 +45,22 @@ fn rpc_error(core: &Core, e: &CoreError) -> RpcError {
     RpcError::from(e)
 }
 
-/// 소켓을 열고 권한을 `0600`으로 맞춘다. 권한을 못 맞추면 만든 소켓 파일을 지운다.
-pub(crate) fn bind(paths: &Paths) -> std::io::Result<UnixListener> {
+/// 현재 사용자만 붙을 수 있는 통로를 연다.
+pub(crate) fn bind(paths: &Paths) -> std::io::Result<Listener> {
     let sock = paths.core_sock();
     if let Some(p) = sock.parent() {
         std::fs::create_dir_all(p)?;
     }
-    let listener = UnixListener::bind(&sock)?;
-    if let Err(e) = std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600)) {
-        let _ = std::fs::remove_file(&sock);
-        return Err(e);
-    }
-    Ok(listener)
+    Listener::bind(&sock)
 }
 
 /// 수락 고리를 띄운다.
-pub(crate) fn spawn_accept(core: &Core, listener: UnixListener) {
+pub(crate) fn spawn_accept(core: &Core, mut listener: Listener) {
     static NEXT_CONN: AtomicU64 = AtomicU64::new(1);
     let weak = core.downgrade();
     let task = tokio::spawn(async move {
         loop {
-            let Ok((stream, _)) = listener.accept().await else {
+            let Ok(stream) = listener.accept().await else {
                 continue;
             };
             let Some(core) = weak.upgrade() else { break };
@@ -98,7 +92,7 @@ struct Conn {
     app_version: Option<String>,
 }
 
-async fn serve_conn(core: Core, stream: UnixStream, conn_id: u64) {
+async fn serve_conn(core: Core, stream: Stream, conn_id: u64) {
     let shared = Arc::new(ConnShared::new(conn_id));
     if !core.register_conn(shared.clone()) {
         // 내려가며 연결을 다 닫은 뒤에 들어왔다.

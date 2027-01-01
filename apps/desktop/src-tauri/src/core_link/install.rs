@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use ergane_platform::process::{Launch, Prepare};
 use tokio::process::Command;
 use tokio::sync::oneshot;
 
@@ -225,7 +226,7 @@ pub fn spawn_serve(
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .process_group(0)
+            .prepare(Launch::Group)
             .spawn();
         match child {
             Ok(mut child) => {

@@ -1,21 +1,25 @@
 //! 원자 쓰기(spec/03 6.2절): `<파일>.<pid>.<ms>.tmp`에 쓴 뒤 rename한다. 감시기는 `.tmp`로 끝나는 이름을 건너뛴다.
 
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
+
+use ergane_platform::fs::{Access, create_temp};
 
 /// 같은 폴더의 임시 파일에 쓰고 fsync한 뒤 대상 이름으로 바꾼다. 부모 폴더가 없으면 만든다.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    write_via_tmp(path, bytes, None)
+    write(path, bytes, Access::Normal)
 }
 
 /// 하니스 쪽 파일(설정·훅·스킬·신뢰 기록)을 다시 쓴다(spec/03 6.2절). `atomic_write`와 같되 기존 파일의 권한을 임시 파일에
 /// 옮기고(`~/.codex/config.toml`의 0600이 0644가 되지 않게), `path`가 심링크면(dotfiles) 링크는 두고 그 대상 파일을 같은 방식으로 바꾼다.
 pub fn atomic_write_preserving(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let target = resolve_symlinks(path)?;
-    let perm = std::fs::metadata(&target).ok().map(|m| m.permissions());
-    write_via_tmp(&target, bytes, perm)
+    let access = match std::fs::metadata(&target) {
+        Ok(meta) => Access::Like(meta.permissions()),
+        Err(_) => Access::Normal,
+    };
+    write(&target, bytes, access)
 }
 
 /// 심링크를 끝까지 따라간 경로. 가리키는 곳이 아직 없는 링크도 그 자리를 돌려준다. 고리는 오류다.
@@ -39,39 +43,23 @@ fn resolve_symlinks(path: &Path) -> std::io::Result<PathBuf> {
     )))
 }
 
-fn write_via_tmp(
-    path: &Path,
-    bytes: &[u8],
-    perm: Option<std::fs::Permissions>,
-) -> std::io::Result<()> {
+fn write(path: &Path, bytes: &[u8], access: Access) -> std::io::Result<()> {
+    create_parent(path)?;
+    ergane_platform::fs::write_atomic(path, bytes, access)
+}
+
+fn create_parent(path: &Path) -> std::io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| std::io::Error::other("부모 폴더가 없는 경로다"))?;
-    std::fs::create_dir_all(parent)?;
-    // 원본의 권한으로 처음부터 만든다. 기본 모드로 만들어 두면 쓰는 동안 원본(0600)보다 넓게 읽힌다.
-    let (tmp, mut f) = create_tmp(path, perm.as_ref().map(|p| p.mode() & 0o7777))?;
-    let result = (|| {
-        f.write_all(bytes)?;
-        if let Some(perm) = perm {
-            f.set_permissions(perm)?;
-        }
-        f.sync_all()?;
-        std::fs::rename(&tmp, path)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result
+    std::fs::create_dir_all(parent)
 }
 
 /// 파일이 없을 때만 만든다(배타 생성). 임시 파일을 다 쓴 뒤 `link`로 붙이므로 반쯤 쓴 파일이 보이지 않는다.
 /// 이미 있으면 거짓.
 pub fn exclusive_write(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| std::io::Error::other("부모 폴더가 없는 경로다"))?;
-    std::fs::create_dir_all(parent)?;
-    let (tmp, mut f) = create_tmp(path, None)?;
+    create_parent(path)?;
+    let (tmp, mut f) = create_temp(path, &Access::Normal)?;
     let result = (|| {
         f.write_all(bytes)?;
         f.sync_all()?;
@@ -83,53 +71,6 @@ pub fn exclusive_write(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
     })();
     let _ = std::fs::remove_file(&tmp);
     result
-}
-
-/// 임시 이름 충돌을 다시 시도하는 상한.
-const TMP_ATTEMPTS: u32 = 100;
-
-/// 임시 파일을 배타적으로 만든다. `mode`가 있으면 그 권한으로 만든다(없으면 기본 모드). 이름은 `<파일>.<pid>.<ms>.tmp`이고, 같은 이름이 이미 있으면(같은 밀리초의 다른 쓰기)
-/// 밀리초를 올려 다시 시도하고, 100번을 넘으면 `AlreadyExists` 오류를 돌려준다. 그래서 같은 대상에 동시에 써도 임시 파일을 같이 쓰지 않는다.
-fn create_tmp(path: &Path, mode: Option<u32>) -> std::io::Result<(PathBuf, std::fs::File)> {
-    let ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    create_tmp_at(path, ms, mode)
-}
-
-/// `create_tmp`의 본체. 시작 밀리초를 인자로 받아 시험이 시각과 무관하게 고정할 수 있다.
-fn create_tmp_at(
-    path: &Path,
-    mut ms: u128,
-    mode: Option<u32>,
-) -> std::io::Result<(PathBuf, std::fs::File)> {
-    let name = path
-        .file_name()
-        .map(|n| n.to_os_string())
-        .unwrap_or_default();
-    for _ in 0..TMP_ATTEMPTS {
-        let mut n = name.clone();
-        n.push(format!(".{}.{}.tmp", std::process::id(), ms));
-        let tmp = path.with_file_name(n);
-        let mut open = std::fs::OpenOptions::new();
-        open.write(true).create_new(true);
-        if let Some(mode) = mode {
-            open.mode(mode);
-        }
-        match open.open(&tmp) {
-            Ok(f) => return Ok((tmp, f)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => ms += 1,
-            Err(e) => return Err(e),
-        }
-    }
-    Err(std::io::Error::new(
-        std::io::ErrorKind::AlreadyExists,
-        format!(
-            "임시 파일 이름을 {TMP_ATTEMPTS}번 시도해도 모두 이미 있다: {}",
-            path.display()
-        ),
-    ))
 }
 
 /// 감시기가 건너뛸 임시 파일 이름인가.
@@ -296,28 +237,5 @@ mod tests {
             .map(|h| h.join().unwrap().expect("오류 없이 이기거나 진다") as usize)
             .sum();
         assert_eq!(wins, 1);
-    }
-
-    // 잡는 결함(재검토 2-1): 임시 이름 충돌이 계속되면 밀리초만 올리며 끝없이 돈다. 상한 뒤에는 오류여야 한다.
-    // 시작 밀리초를 고정해 시각과 무관하게 충돌 파일을 정확히 상한만큼(경계 둘: 99개면 성공, 100개면 실패) 만든다.
-    #[test]
-    fn tmp_name_collisions_give_up_after_a_limit() {
-        let d = tempfile::tempdir().unwrap();
-        let target = d.path().join("busy.txt");
-        let tmp_of = |ms: u128| {
-            d.path()
-                .join(format!("busy.txt.{}.{ms}.tmp", std::process::id()))
-        };
-        let start: u128 = 1_000_000;
-        for ms in start..start + u128::from(TMP_ATTEMPTS) - 1 {
-            std::fs::write(tmp_of(ms), "x").unwrap();
-        }
-        // 99개가 막고 있으면 100번째 이름(start + 99)을 얻는다.
-        let (got, _f) = create_tmp_at(&target, start, None).expect("상한 안에서는 성공");
-        assert_eq!(got, tmp_of(start + 99));
-        // 100개째까지 막으면 오류다.
-        let e = create_tmp_at(&target, start, None).expect_err("상한을 넘으면 오류");
-        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
-        assert!(!target.exists());
     }
 }

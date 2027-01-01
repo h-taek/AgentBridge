@@ -3,13 +3,12 @@
 
 use std::future::Future;
 use std::io::{BufRead, Write};
-use std::os::unix::net::UnixStream as StdStream;
 use std::path::Path;
 use std::sync::Arc;
 
+use ergane_platform::ipc::{self, Endpoint, Listener};
 use serde_json::{Value, json};
 use tokio::io::{AsyncWriteExt, BufReader};
-use tokio::net::UnixListener;
 
 use super::wire::{line, read_json};
 
@@ -18,7 +17,7 @@ pub const ENV: &str = "ERGANE_ASKPASS_SOCK";
 /// `ssh`가 부른 프로그램 노릇. 답을 표준 출력에 쓴다. 답이 없으면 실패로 끝나고 `ssh`는 그 방법을 포기한다.
 pub fn helper(sock: &str) -> i32 {
     let ask = || -> std::io::Result<Option<String>> {
-        let mut s = StdStream::connect(sock)?;
+        let mut s = ipc::connect_blocking(&Endpoint::named(sock))?;
         let prompt = std::env::args().nth(1).unwrap_or_default();
         s.write_all(&line(&json!({ "prompt": prompt })))?;
         let mut l = String::new();
@@ -56,12 +55,12 @@ where
     Fut: Future<Output = Option<String>> + Send,
 {
     let _ = std::fs::remove_file(sock);
-    let listener = UnixListener::bind(sock)?;
+    let mut listener = Listener::bind(sock)?;
     let answer = Arc::new(answer);
     Ok(tokio::spawn(async move {
         // 그만 받으면 답을 기다리던 물음도 함께 버린다.
         let mut open = tokio::task::JoinSet::new();
-        while let Ok((s, _)) = listener.accept().await {
+        while let Ok(s) = listener.accept().await {
             let answer = answer.clone();
             open.spawn(async move {
                 let mut s = BufReader::new(s);

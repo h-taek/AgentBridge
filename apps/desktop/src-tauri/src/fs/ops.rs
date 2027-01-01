@@ -539,7 +539,7 @@ pub fn rename(from: &Path, to: &Path) -> AppResult<()> {
 fn copy_entry(from: &Path, to: &Path) -> std::io::Result<()> {
     let meta = std::fs::symlink_metadata(from)?;
     if meta.file_type().is_symlink() {
-        std::os::unix::fs::symlink(std::fs::read_link(from)?, to)
+        ergane_platform::fs::copy_link(from, to)
     } else if meta.is_dir() {
         std::fs::create_dir(to)?;
         std::fs::set_permissions(to, meta.permissions())?;

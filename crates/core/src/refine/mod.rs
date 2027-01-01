@@ -41,6 +41,8 @@ const MAX_TEXT: usize = 1024 * 1024;
 const MAX_LINE: usize = 64 * 1024 * 1024;
 const STDERR_TAIL: usize = 64 * 1024;
 const LOG_TAIL_CHARS: usize = 500;
+/// 끝내 달라고 알린 뒤 강제로 끝내기까지.
+const STOP_GRACE: Duration = Duration::from_secs(1);
 const CLOSING_POLL: Duration = Duration::from_millis(100);
 
 pub(crate) trait Runner: Send + Sync {
@@ -512,7 +514,7 @@ async fn capture(
             stderr,
         }),
         Err(failure) => {
-            stop(child).await;
+            ergane_platform::process::stop(child, STOP_GRACE).await;
             Err(failure)
         }
     }
@@ -674,19 +676,6 @@ fn last_chars(text: &str, count: usize) -> &str {
         .nth(count.saturating_sub(1))
         .map_or(0, |(i, _)| i);
     &text[start..]
-}
-
-async fn stop(child: &mut Child) {
-    if let Some(pid) = child.id() {
-        // SAFETY: this is the still-owned PID of the child.
-        unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
-        if !matches!(
-            tokio::time::timeout(Duration::from_secs(1), child.wait()).await,
-            Ok(Ok(_))
-        ) {
-            let _ = child.kill().await;
-        }
-    }
 }
 
 fn quota_error(text: &str) -> bool {

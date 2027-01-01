@@ -1,10 +1,10 @@
 //! Hermes 홈 찾기와 gateway 켜기.
 
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use ergane_platform::process::{Launch, Prepare};
 use tokio::process::Command;
 
 use super::{Found, Gateway, find, unreachable};
@@ -125,17 +125,18 @@ fn start(
     if let Some(dir) = log.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let output = std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(log)?;
+    let output = ergane_platform::fs::private(
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true),
+    )
+    .open(log)?;
     Ok(command(home, exe, env)
         .args(["gateway", "run", "--quiet", "--idle-exit"])
         .env("ERGANE_GATEWAY", "1")
         .current_dir(home)
-        .process_group(0)
+        .prepare(Launch::Group)
         .stdin(Stdio::null())
         .stdout(output.try_clone()?)
         .stderr(output)

@@ -347,6 +347,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64",
+ "ergane-platform",
  "futures-util",
  "globset",
  "ignore",
@@ -393,6 +394,18 @@ dependencies = [
  "unicode-normalization",
  "uuid",
  "vt100",
+]
+
+[[package]]
+name = "ergane-platform"
+version = "0.0.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "libc",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "unicode-normalization",
 ]
 
 [[package]]

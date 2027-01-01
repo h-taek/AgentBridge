@@ -15,7 +15,7 @@ use crate::memory::store::Side;
 use crate::paths::Paths;
 use crate::registry::{BoxFuture, Registry};
 use crate::types::FolderMark;
-use crate::workspace_id::{canonical_workspace_path, resolve_lexical, workspace_id};
+use crate::workspace_id::{canonical_workspace_path, workspace_id};
 use crate::workspace_store::{
     WorkspaceListEntry, list_workspaces, read_folder_mark, read_raw, write_raw,
 };
@@ -176,7 +176,7 @@ fn same_mark(a: &Option<FolderMark>, b: &FolderMark) -> bool {
 fn canonicalize_moved_path(p: &Path) -> PathBuf {
     use unicode_normalization::UnicodeNormalization;
     let mut tail: Vec<std::ffi::OsString> = vec![];
-    let mut cur = resolve_lexical(p);
+    let mut cur = ergane_platform::path::normal(p);
     loop {
         if let Ok(real) = std::fs::canonicalize(&cur) {
             let mut out = real;
@@ -195,7 +195,7 @@ fn canonicalize_moved_path(p: &Path) -> PathBuf {
             }
             _ => {
                 return PathBuf::from(
-                    resolve_lexical(p)
+                    ergane_platform::path::normal(p)
                         .to_string_lossy()
                         .nfc()
                         .collect::<String>(),

@@ -20,20 +20,18 @@ pub enum TimeoutSignal {
     Kill,
 }
 
-async fn stop(mut child: Child, signal: TimeoutSignal) {
-    if matches!(signal, TimeoutSignal::Terminate) {
-        if let Some(pid) = child.id() {
-            // SAFETY: the owned, unreaped child supplies the PID.
-            unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
-        }
-        if tokio::time::timeout(Duration::from_secs(1), child.wait())
-            .await
-            .is_ok()
-        {
-            return;
+impl TimeoutSignal {
+    /// 끝내 달라고 알린 뒤 강제로 끝내기까지.
+    fn grace(self) -> Duration {
+        match self {
+            TimeoutSignal::Terminate => Duration::from_secs(1),
+            TimeoutSignal::Kill => Duration::ZERO,
         }
     }
-    let _ = child.kill().await;
+}
+
+async fn stop(mut child: Child, signal: TimeoutSignal) {
+    ergane_platform::process::stop(&mut child, signal.grace()).await;
 }
 
 const MAX_OUTPUT_BYTES: usize = 1024 * 1024;

@@ -109,17 +109,11 @@ pub struct ApiPrompt {
     pub files: Vec<String>,
 }
 
-/// 셸 세션의 셸: 요청의 셸, 없으면 `$SHELL`, 그것도 없으면 `/bin/zsh`(spec/03 7.1절).
+/// 셸 세션의 셸: 요청의 셸, 없으면 그 운영체제의 기본 셸(spec/03 7.1 · 15.4절).
 pub fn shell_program(requested: Option<&str>, env: &BTreeMap<String, String>) -> PathBuf {
     requested
         .filter(|s| !s.is_empty())
-        .or_else(|| {
-            env.get("SHELL")
-                .map(String::as_str)
-                .filter(|s| !s.is_empty())
-        })
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/bin/zsh"))
+        .map_or_else(|| ergane_platform::shell::default_shell(env), PathBuf::from)
 }
 
 fn base_env(mut env: BTreeMap<String, String>) -> BTreeMap<String, String> {

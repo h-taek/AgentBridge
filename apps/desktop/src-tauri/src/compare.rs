@@ -38,7 +38,7 @@ impl Content {
     /// 쓸 임시 파일(나만 읽는다). 다 쓰면 `spooled`에 넘긴다.
     pub fn temp() -> std::io::Result<(PathBuf, std::fs::File)> {
         let path =
-            std::env::temp_dir().join(format!("ergane-diff-{}", crate::remote::random_hex(8)));
+            std::env::temp_dir().join(format!("ergane-diff-{}", ergane_platform::random::hex(8)?));
         let file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -64,7 +64,8 @@ impl Content {
         if size <= IN_MEMORY {
             return Ok(Content::Memory(std::fs::read(path)?));
         }
-        let to = std::env::temp_dir().join(format!("ergane-diff-{}", crate::remote::random_hex(8)));
+        let to =
+            std::env::temp_dir().join(format!("ergane-diff-{}", ergane_platform::random::hex(8)?));
         Self::spooled(&to, std::fs::copy(path, &to).map(drop).map_err(Into::into))
     }
 }
