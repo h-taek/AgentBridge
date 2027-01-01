@@ -3,10 +3,11 @@
 use std::ffi::OsStr;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
+use ergane_platform::path::name_error;
 use serde::Serialize;
 use serde_json::json;
 
@@ -325,12 +326,12 @@ pub fn write(path: &Path, content: &Content, expected: Option<&str>) -> AppResul
         _ => None,
     };
     let filled = cloned.is_some();
-    let (temp, mut file) = match cloned {
+    let (temp, file) = match cloned {
         Some(pair) => pair,
         None => create_temp(dir)?,
     };
     let mut in_place = false;
-    let mut put = || -> AppResult<()> {
+    let mut put = |mut file: std::fs::File| -> AppResult<()> {
         if let Some(meta) = &existing
             && !copy_metadata(path, meta, &file)?
         {
@@ -341,8 +342,10 @@ pub fn write(path: &Path, content: &Content, expected: Option<&str>) -> AppResul
             content.write_to(&mut file)?;
         }
         file.sync_all()?;
+        // 우리가 연 손잡이가 바꾸기를 막지 않게 먼저 닫는다.
+        drop(file);
         if expected.is_some() {
-            std::fs::rename(&temp, path)?;
+            ergane_platform::fs::replace(&temp, path)?;
             return Ok(());
         }
         match rename_exclusive(&temp, path) {
@@ -357,7 +360,7 @@ pub fn write(path: &Path, content: &Content, expected: Option<&str>) -> AppResul
             r => Ok(r?),
         }
     };
-    let result = put();
+    let result = put(file);
     if result.is_err() || in_place {
         // 이 저장이 만든 임시 파일만 지운다.
         let _ = std::fs::remove_file(&temp);
@@ -375,8 +378,22 @@ fn exists_error(path: &Path) -> AppError {
         .with_data(json!({ "reason": "exists" }))
 }
 
+/// 이 운영체제가 받지 않는 이름이 들어 있으면 거절한다. Windows는 끝의 점이나 공백을 말없이 떼고 다른 이름으로 만든다.
+fn check_names(path: &Path) -> AppResult<()> {
+    for part in path.components() {
+        if let Component::Normal(name) = part
+            && let Some(why) = name_error(&name.to_string_lossy())
+        {
+            let message = format!("쓸 수 없는 이름이다({why:?}): {}", name.to_string_lossy());
+            return Err(AppError::invalid(message).with_text("remote.bad-name", []));
+        }
+    }
+    Ok(())
+}
+
 /// 만든다. 이미 있으면 거절한다. 이름에 든 중간 폴더는 함께 만든다(VS Code 새 파일의 `a/b.txt`).
 pub fn create(path: &Path, is_dir: bool) -> AppResult<()> {
+    check_names(path)?;
     if std::fs::symlink_metadata(path).is_ok() {
         return Err(exists_error(path));
     }
@@ -427,6 +444,7 @@ fn case_change(from: &Path, to: &Path) -> bool {
 /// 이름을 바꾼다. 받을 이름이 이미 있으면 거절한다(확인과 바꾸기를 한 번에 — 그 사이 생긴 파일도 덮지 않는다). 같은 폴더에서
 /// 대소문자만 바꾸는 것은 된다.
 pub fn rename(from: &Path, to: &Path) -> AppResult<()> {
+    check_names(to)?;
     std::fs::symlink_metadata(from)?;
     if case_change(from, to) {
         std::fs::rename(from, to)?;

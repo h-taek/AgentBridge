@@ -13,8 +13,7 @@ use windows::Win32::Storage::FileSystem::{
     FileIdInfo, GetFileInformationByHandleEx, GetLogicalDrives, MOVE_FILE_FLAGS, MoveFileExW,
 };
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-
-use super::wide;
+use windows::core::HSTRING;
 
 /// Win32가 준 오류를 그 번호 그대로.
 fn win32(e: windows::core::Error) -> io::Error {
@@ -91,8 +90,26 @@ pub fn copy_metadata(_src: &Path, _meta: &Metadata, _dst: &File) -> io::Result<b
 
 /// 덮어쓰지 않고 바꿔 넣는다. 받을 이름이 있으면 `AlreadyExists`.
 pub fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
+    // 같은 파일의 다른 이름(하드 링크) 위로 옮기면 Windows는 아무 일도 하지 않고 성공으로 답한다.
+    if same_entry(from, to) {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    let (from, to) = (long(from)?, long(to)?);
     // SAFETY: 글은 호출 동안 살아 있다.
-    unsafe { MoveFileExW(&wide(from), &wide(to), MOVE_FILE_FLAGS(0)) }.map_err(win32)
+    unsafe { MoveFileExW(&from, &to, MOVE_FILE_FLAGS(0)) }.map_err(win32)
+}
+
+/// Win32에 직접 넘길 경로. `\\?\`가 없으면 260자를 넘는 경로를 받지 않는다(표준 라이브러리의 파일 함수는 스스로 붙인다).
+fn long(path: &Path) -> io::Result<HSTRING> {
+    let full = std::path::absolute(path)?.into_os_string().into_string();
+    let full = full.map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    if full.starts_with(r"\\?\") {
+        return Ok(HSTRING::from(full));
+    }
+    Ok(HSTRING::from(match full.strip_prefix(r"\\") {
+        Some(share) => format!(r"\\?\UNC\{share}"),
+        None => format!(r"\\?\{full}"),
+    }))
 }
 
 /// NTFS는 파일을 복제하지 못한다.
