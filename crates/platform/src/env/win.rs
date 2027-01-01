@@ -138,5 +138,7 @@ pub fn isolated(home: &Path) -> Vec<(&'static str, PathBuf)> {
         ("LOCALAPPDATA", home.join(r"AppData\Local")),
         // Git Bash와 유닉스에서 온 도구가 본다.
         ("HOME", home.to_path_buf()),
+        // codex는 홈 변수가 아니라 계정의 실제 홈을 본다.
+        ("CODEX_HOME", home.join(".codex")),
     ]
 }
