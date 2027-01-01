@@ -186,7 +186,9 @@ async fn rename_claude_via_socket(home: &HomeEnv, id: &str, name: &str) -> Resul
         else {
             continue;
         };
-        let token = std::fs::read_to_string(dir.join(key))?.trim().to_owned();
+        let Some(token) = peer_token(&dir.join(key))? else {
+            continue;
+        };
         let frames = format!(
             "{}\n{}\n",
             json!({"type": "auth", "token": token}),
@@ -204,6 +206,18 @@ async fn rename_claude_via_socket(home: &HomeEnv, id: &str, name: &str) -> Resul
         return Ok(true);
     }
     Ok(false)
+}
+
+/// claude 세션 소켓 인증에 보낼 `peerToken`. `.key` 파일은 JSON이고 그 값만 보낸다. JSON이 아니거나 값이 없거나 빈 값이면 없다고
+/// 본다(키 파일이 없을 때와 같이 그 세션의 소켓을 쓰지 않는다). 값은 로그나 오류 글에 싣지 않는다.
+fn peer_token(path: &Path) -> std::io::Result<Option<String>> {
+    let raw = std::fs::read(path)?;
+    Ok(serde_json::from_slice::<Value>(&raw).ok().and_then(|v| {
+        v.get("peerToken")?
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned)
+    }))
 }
 
 /// 소켓으로 넣은 이름이 기록에 보일 때까지 기다린다(소켓은 답이 없고 기록에 쓰는 것은 조금 뒤다, 3초). 기록이 아직 없으면
@@ -838,5 +852,74 @@ mod tests {
             Some("다른 스레드")
         );
         assert_eq!(read_codex_thread_name(&h, "t2"), None);
+    }
+
+    // 잡는 결함: 세션 소켓 인증에 `.key` 파일 전체(JSON 문자열)를 보내 claude가 인증을 거절하고 이름 바꾸기가 실패한다. 형식이
+    // 틀리거나 `peerToken`이 없거나 빈 값이면 그 세션의 소켓에 연결하지 않는다(키 파일이 없을 때와 같다).
+    #[tokio::test]
+    async fn claude_socket_rename_authenticates_with_peer_token_only() {
+        let root = tempfile::tempdir().unwrap();
+        let h = HomeEnv::isolated(root.path());
+        let dir = h.claude_dir().join("sessions");
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid = std::process::id();
+        let key = dir.join(format!("{pid}.k1.key"));
+        let register = |sock: &Path| {
+            std::fs::write(
+                dir.join(format!("{pid}.json")),
+                json!({"sessionId": "sid1", "messagingSocketPath": sock}).to_string(),
+            )
+            .unwrap();
+        };
+
+        // 정상: JSON의 `peerToken`만 첫 프레임으로 간다.
+        let sock = root.path().join("ok.sock");
+        register(&sock);
+        let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+        std::fs::write(
+            &key,
+            json!({"peerToken": "tok-123", "other": 1}).to_string(),
+        )
+        .unwrap();
+        let recv = tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut buf = String::new();
+            tokio::io::AsyncReadExt::read_to_string(&mut s, &mut buf)
+                .await
+                .unwrap();
+            buf
+        });
+        assert!(
+            rename_claude_via_socket(&h, "sid1", "새 이름")
+                .await
+                .unwrap(),
+            "토큰이 맞으면 보냈다고 답한다"
+        );
+        let frames = recv.await.unwrap();
+        let first: Value = serde_json::from_str(frames.lines().next().unwrap()).unwrap();
+        assert_eq!(first, json!({"type": "auth", "token": "tok-123"}));
+
+        // 쓸 수 없는 키면 연결하지 않고 보내지 않았다고 답한다.
+        let sock = root.path().join("bad.sock");
+        register(&sock);
+        let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+        for bad in [
+            "not json tok-raw",
+            r#"{"other": 1}"#,
+            r#"{"peerToken": ""}"#,
+        ] {
+            std::fs::write(&key, bad).unwrap();
+            assert!(
+                !rename_claude_via_socket(&h, "sid1", "새 이름")
+                    .await
+                    .unwrap(),
+                "쓸 수 없는 키면 보내지 않는다: {bad}"
+            );
+        }
+        let connected = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
+        assert!(
+            connected.is_err(),
+            "쓸 수 없는 키로는 소켓에 연결하지 않는다"
+        );
     }
 }

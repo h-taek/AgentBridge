@@ -1673,7 +1673,8 @@ async fn claude_socket_rename_without_confirmation_fails() {
         json!({ "sessionId": sid, "messagingSocketPath": sock }).to_string(),
     )
     .unwrap();
-    std::fs::write(sessions.join(format!("{pid}.k.key")), "tok").unwrap();
+    let key = json!({ "peerToken": "tok" }).to_string();
+    std::fs::write(sessions.join(format!("{pid}.k.key")), key).unwrap();
 
     let r = a
         .request(
