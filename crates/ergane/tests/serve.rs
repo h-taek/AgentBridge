@@ -22,6 +22,8 @@ fn second_serve_exits_and_socket_is_private() {
     let mut a = spawn();
     let mut b = spawn();
     let sock = home.path().join("ergane/core.sock");
+    // 소켓의 권한을 바꾼 뒤에 쓰인다.
+    let info = home.path().join("ergane/core.json");
 
     let deadline = Instant::now() + Duration::from_secs(5);
     let (mut exited, mut running) = (vec![], vec![]);
@@ -34,7 +36,7 @@ fn second_serve_exits_and_socket_is_private() {
                 None => running.push(c.id()),
             }
         }
-        if exited.len() == 1 && sock.exists() {
+        if exited.len() == 1 && info.exists() {
             break;
         }
         assert!(
