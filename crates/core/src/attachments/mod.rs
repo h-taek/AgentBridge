@@ -394,21 +394,13 @@ async fn delete_attachment(core: &Core, path: &Path) -> Result<(), CoreError> {
         }
     }
     let target = path.to_path_buf();
-    tokio::task::spawn_blocking(move || {
-        let mut ctx = trash::TrashContext::default();
-        #[cfg(target_os = "macos")]
-        {
-            use trash::macos::{DeleteMethod, TrashContextExtMacos};
-            ctx.set_delete_method(DeleteMethod::NsFileManager);
-        }
-        ctx.delete(&target)
-    })
-    .await
-    .map_err(|e| CoreError::failed(e.to_string()))?
-    .map_err(|e| {
-        CoreError::failed(format!("휴지통으로 옮기지 못했다: {e}"))
-            .with_text("trash.failed", [("detail", e.to_string())])
-    })?;
+    tokio::task::spawn_blocking(move || ergane_platform::fs::trash(&target))
+        .await
+        .map_err(|e| CoreError::failed(e.to_string()))?
+        .map_err(|e| {
+            CoreError::failed(format!("휴지통으로 옮기지 못했다: {e}"))
+                .with_text("trash.failed", [("detail", e.to_string())])
+        })?;
     Ok(())
 }
 

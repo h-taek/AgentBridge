@@ -370,7 +370,6 @@ dependencies = [
  "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
- "trash",
  "tree-sitter",
  "tree-sitter-c",
  "tree-sitter-c-sharp",
@@ -407,6 +406,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "trash",
  "unicode-normalization",
  "windows-sys 0.61.2",
 ]

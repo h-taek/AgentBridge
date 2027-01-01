@@ -26,7 +26,8 @@ pub fn native(path: &Path) -> PathBuf {
     imp::native(path)
 }
 
-/// 저장하고 메시지에 싣는 글. macOS는 NFC로 맞춘다. Windows는 풀어 쓴 한글과 합친 한글이 다른 파일이라 있는 그대로다.
+/// 저장하고 메시지에 싣는 글. `Path::join`이 Windows에서 넣는 `\`도 `/`로 맞춘다. macOS는 NFC로 맞추고, Windows는 풀어 쓴 한글과 합친
+/// 한글이 다른 파일이라 이름의 글자를 있는 그대로 둔다.
 pub fn stored(path: &Path) -> String {
     imp::stored(path)
 }

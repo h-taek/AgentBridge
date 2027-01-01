@@ -124,6 +124,11 @@ pub fn copy_link(from: &Path, to: &Path) -> io::Result<()> {
     imp::copy_link(from, to)
 }
 
+/// 운영체제의 휴지통으로 옮긴다. 링크는 링크 자신을 옮긴다.
+pub fn trash(path: &Path) -> io::Result<()> {
+    imp::trash(path).map_err(io::Error::other)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -100,6 +100,10 @@ pub fn copy_link(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+pub fn trash(path: &Path) -> Result<(), trash::Error> {
+    trash::delete(crate::path::native(path))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

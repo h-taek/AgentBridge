@@ -39,3 +39,12 @@ pub fn stat(path: &Path) -> io::Result<Stat> {
 pub fn copy_link(from: &Path, to: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(std::fs::read_link(from)?, to)
 }
+
+pub fn trash(path: &Path) -> Result<(), trash::Error> {
+    use trash::macos::{DeleteMethod, TrashContextExtMacos};
+
+    // 기본 방식은 Finder에 시켜 자동화 권한을 묻는다.
+    let mut context = trash::TrashContext::default();
+    context.set_delete_method(DeleteMethod::NsFileManager);
+    context.delete(path)
+}

@@ -805,7 +805,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "trash",
  "window-vibrancy",
  "zeromq",
 ]
@@ -819,6 +818,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "trash",
  "unicode-normalization",
  "windows-sys 0.61.2",
 ]

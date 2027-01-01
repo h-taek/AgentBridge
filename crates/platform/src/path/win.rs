@@ -27,7 +27,8 @@ pub fn native(path: &Path) -> PathBuf {
 }
 
 pub fn stored(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
+    let text = path.to_string_lossy();
+    text::read(&text).unwrap_or_else(|| text.replace('\\', "/"))
 }
 
 fn forbidden(c: char) -> bool {
