@@ -23,6 +23,7 @@ import { matches } from '../../../commands/registry';
 import { winOf } from '../../../ui/windows';
 import { changeOf, lengthOf, type Text } from '../text';
 import { keepFieldWhileTypingHangul } from './hangul';
+import { hostOs } from '@ergane/ui/platform';
 import { createJsonFolding, type JsonFolding } from './fold';
 import { FOREGROUND } from './languages';
 import { knowWindows } from './windows';
@@ -38,7 +39,7 @@ export { TableView } from '../table/Table';
 export type Editor = monaco.editor.IStandaloneCodeEditor;
 export type Model = monaco.editor.ITextModel;
 
-keepFieldWhileTypingHangul();
+if (hostOs === 'macos') keepFieldWhileTypingHangul();
 keepLargeChangesAsText();
 compareLargeInBackend();
 knowWindows();

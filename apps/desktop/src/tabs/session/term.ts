@@ -9,7 +9,8 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { hostOs, keys } from '@ergane/ui/platform';
-import { attachInputRules, createTermQueue, layoutToPty, SHIFT_ENTER, type Size } from '@ergane/ui/terminal';
+import type { Platform } from '@ergane/ui/protocol';
+import { attachInputRules, attachWindowsClipboard, createTermQueue, layoutToPty, SHIFT_ENTER, xtermPtyOptions, type Size } from '@ergane/ui/terminal';
 import type { Screen } from './controller';
 import { parkWebgl, unparkWebgl } from './webglPool';
 
@@ -47,6 +48,7 @@ const THEME = {
 };
 
 export interface TermView extends Screen {
+  setPtyPlatform(platform: Platform): void;
   /** 기본 글자 크기를 바꾼다(앱 설정). 열린 터미널은 바로 그 크기로 다시 맞춘다. */
   /** 글꼴을 바꾸고 칸 크기를 다시 잰다. */
   setFontFamily(family: string): void;
@@ -68,6 +70,7 @@ export interface TermView extends Screen {
 }
 
 export interface TermOptions {
+  ptyPlatform?: Platform;
   /** 고정폭 글꼴 목록(앱 설정 font, ui/monoFont.ts monoFamily). */
   fontFamily: string;
   fontSize: number;
@@ -141,6 +144,7 @@ function patchMouseRelease(term: Terminal): void {
 
 export function createTerm(el: HTMLElement, o: TermOptions): TermView {
   const term = new Terminal({
+    ...xtermPtyOptions(o.ptyPlatform),
     fontFamily: o.fontFamily,
     fontSize: o.fontSize,
     lineHeight: o.lineHeight,
@@ -159,6 +163,7 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.open(el);
+  const clipboard = hostOs === 'windows' ? attachWindowsClipboard(term) : null;
   patchMouseRelease(term);
 
   let pty: Size | null = null;
@@ -195,7 +200,7 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
       term.input('\x17', true);
       return false;
     }
-    return true;
+    return clipboard?.onKey(e) ?? true;
   });
   // 입력 규칙의 onData 처리가 끝난 뒤(등록 순서) 이 데이터의 출처 표시를 지운다.
   const userDone = source ? term.onData(() => (userInput = false)) : null;
@@ -231,8 +236,6 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
     markUser();
     term.input(data, true);
   };
-  el.addEventListener('beforeinput', onBeforeInput, true);
-  el.addEventListener('input', onHangul, true);
 
   // 같은 macOS 웹뷰가 한글에 조합 이벤트를 낼 때도 있다. 그때도 위와 같은 길로 보낸다: 조합이 바뀔 때마다 앞서 보낸 조합 글자와 다른
   // 끝부분만 지우고(DEL) 새로 쓴다. xterm의 조합 상자(검은 바탕, 커서 칸을 다 덮지 못한다)는 쓰지 않는다 — compositionupdate를
@@ -267,9 +270,13 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
     composed = null;
     textarea.value = '';
   };
-  el.addEventListener('compositionstart', onCompositionStart, true);
-  el.addEventListener('compositionupdate', onCompositionUpdate, true);
-  el.addEventListener('compositionend', onCompositionEnd, true);
+  if (hostOs === 'macos') {
+    el.addEventListener('beforeinput', onBeforeInput, true);
+    el.addEventListener('input', onHangul, true);
+    el.addEventListener('compositionstart', onCompositionStart, true);
+    el.addEventListener('compositionupdate', onCompositionUpdate, true);
+    el.addEventListener('compositionend', onCompositionEnd, true);
+  }
 
   let webgl: WebglAddon | null = null;
   // 이 표시 구간에서 WebGL을 붙이지 못했거나 장치를 잃었다. 가려졌다 다시 보일 때까지 다시 붙이지 않는다.
@@ -310,6 +317,10 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
       });
     },
     measure: relayout,
+    setPtyPlatform(platform) {
+      const { windowsPty } = xtermPtyOptions(platform);
+      if (windowsPty && term.options.windowsPty?.buildNumber !== windowsPty.buildNumber) term.options.windowsPty = windowsPty;
+    },
     setFontSize(size) {
       if (base === size) return;
       base = size;
@@ -381,6 +392,7 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
       el.removeEventListener('compositionstart', onCompositionStart, true);
       el.removeEventListener('compositionupdate', onCompositionUpdate, true);
       el.removeEventListener('compositionend', onCompositionEnd, true);
+      clipboard?.dispose();
       detachInput();
       userSignal?.dispose();
       userDone?.dispose();

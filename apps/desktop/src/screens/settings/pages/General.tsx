@@ -1,5 +1,7 @@
 // 일반 페이지(목업 09 #p-gen): 앱 저장소의 값. 언어는 바로 반영한다. 앱 설정 파일을 옮기지 못했으면 모든 줄을 닫는다.
-import { Show, createSignal } from 'solid-js';
+import { Show, createResource, createSignal } from 'solid-js';
+import { hostOs } from '@ergane/ui/platform';
+import { conn, request } from '../../../core/client';
 import { setLanguage, t } from '../../../i18n';
 import { toast } from '../../../overlays';
 import { Select, Toggle } from '../../../ui/controls';
@@ -18,7 +20,11 @@ export function General() {
     { value: 'ko', label: t('settings.language.ko') },
     { value: 'en', label: t('settings.language.en') },
   ];
-  const shells = () => shellOptions(app().terminal.shell);
+  const [available] = createResource(
+    () => conn().state === 'ready' && conn().epoch + 1,
+    () => request('terminal.shells', {}).then((result) => result.shells, () => undefined),
+  );
+  const shells = () => shellOptions(app().terminal.shell, available() ?? (hostOs === 'windows' ? [] : undefined));
   const locked = () => isStoreBlocked('app-settings');
 
   const pickLanguage = (v: Lang) => {

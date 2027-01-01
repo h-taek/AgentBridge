@@ -16,6 +16,7 @@ import type {
   Event,
   HostWorkspacesSetResult,
   MethodName,
+  Platform,
   RequestParams,
   RequestResult,
   SessionCreateParams,
@@ -38,6 +39,8 @@ export interface Conn {
   coreVersion?: string;
   /** ready: '폴더 없음' 워크스페이스 폴더(core가 hello로 준 값, spec/02 2.9절). */
   scratchpadPath?: string;
+  /** ready: 이 연결의 core가 도는 기기와 Windows 빌드 번호. */
+  platform?: Platform;
   /** confirm-replace: answerReplace에 줄 질문 id. */
   questionId?: string;
   /** failed: 사유. */
