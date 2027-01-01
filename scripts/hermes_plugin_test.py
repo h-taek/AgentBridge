@@ -1,7 +1,6 @@
 """Hermes 플러그인의 동작 시험. 채울 자리는 설치 때 core가 채우는 값의 모양으로 채운다."""
 import json
 import os
-import signal
 import sys
 import tempfile
 import threading
@@ -132,22 +131,28 @@ class PluginTest(unittest.TestCase):
         run, idle = types.ModuleType("gateway.run"), types.ModuleType("gateway.run_idle_exit")
         run._gateway_runner_ref = lambda: "runner"
         idle.busy_reason = lambda runner, window: busy["why"]
+        status = types.ModuleType("gateway.status")
+        status.write_planned_stop_marker = mark = mock.Mock(return_value=True)
         self.gw.module["IDLE_POLL_SECONDS"] = 0.002
-        fakes = {"gateway": types.ModuleType("gateway"), "gateway.run": run, "gateway.run_idle_exit": idle}
+        fakes = {
+            "gateway": types.ModuleType("gateway"), "gateway.run": run, "gateway.run_idle_exit": idle,
+            "gateway.status": status,
+        }
         with mock.patch.dict(sys.modules, fakes), mock.patch("os.kill") as kill:
             watch = threading.Thread(target=self.gw.module["_watch_idle"], daemon=True)
             watch.start()
             time.sleep(0.05)
-            kill.assert_not_called()
+            mark.assert_not_called()
             busy["why"] = "messaging"
             time.sleep(0.02)
             self.gw.env = {"ERGANE_WS_SESSION": "one"}
             self.gw.system("chat")
             time.sleep(0.05)
-            kill.assert_not_called()
+            mark.assert_not_called()
             busy["why"] = None
             watch.join(2)
-            kill.assert_called_once_with(os.getpid(), signal.SIGINT)
+            mark.assert_called_once_with(os.getpid())
+            kill.assert_not_called()
 
 
 if __name__ == "__main__":

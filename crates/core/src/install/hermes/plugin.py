@@ -9,7 +9,6 @@
 import json
 import os
 import re
-import signal
 import subprocess
 import sys
 import threading
@@ -207,8 +206,14 @@ def _watch_idle():
         except Exception:
             return
         if idle == 2:
-            # SIGTERM은 밖에서 죽인 것으로 기록된다. SIGINT가 사용자가 멈춘 것과 같은 길이다.
-            os.kill(os.getpid(), signal.SIGINT)
+            # 계획된 종료 표시를 남기면 gateway가 그것을 보고 스스로 정리하고 끝난다. 남기지 못하면 두고 Hermes가 끄기를
+            # 기다린다.
+            try:
+                from gateway.status import write_planned_stop_marker
+
+                write_planned_stop_marker(os.getpid())
+            except Exception:
+                pass
             return
 
 
