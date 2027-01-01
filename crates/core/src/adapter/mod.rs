@@ -78,7 +78,7 @@ pub struct LaunchReq {
     /// 새 세션 이름(claude는 `--name`으로, codex·agy는 하니스 세션이 생긴 뒤 넣는다).
     pub title: Option<String>,
     pub prompt: Option<String>,
-    /// 첫 지시와 함께 보낼 파일(opencode).
+    /// 첫 지시와 함께 보낼 파일. opencode는 서버 API의 첨부, codex는 `--image`(화면이 그림만 준다).
     pub files: Vec<String>,
     pub cols: u16,
     pub rows: u16,
@@ -447,8 +447,13 @@ pub fn build_args(home: &HomeEnv, harness: Harness, i: &ArgsInput<'_>) -> BuiltA
                 }
                 _ => {}
             }
+            // 첫 지시의 `@경로`는 글자로만 가고 그림은 `--image`로만 붙는다. 그 옵션은 값을 여러 개 받으므로 지시 앞에 `--`를
+            // 둔다.
+            for file in &req.files {
+                a.extend(["--image".into(), file.clone()]);
+            }
             if let Some(p) = prompt {
-                a.push(p.into());
+                a.extend(["--".into(), p.into()]);
             }
         }
         Harness::Agy => {
@@ -658,6 +663,7 @@ mod tests {
 
     // 잡는 결함: codex 세션이 `--no-daemon` 없이 떠서 화면을 닫아도 공용 데몬이 남거나, 이어 열 때 작업 폴더가 옮겨졌으면 고르기
     // 화면이 떠 지시가 가지 않는다. 옵션을 위치 인자(지시문) 뒤에 붙이면 지시문 글자가 된다. 이어 열기가 아닐 때는 폴더 옵션을 싣지 않는다.
+    // 첫 지시의 그림이 첨부되지 않거나, 지시가 그림 경로나 옵션으로 읽힌다.
     #[test]
     fn codex_args_turn_off_daemon_and_resume_in_place() {
         let home = HomeEnv::isolated(Path::new("/nonexistent-ergane-home"));
@@ -687,6 +693,17 @@ mod tests {
         assert!(!a.iter().any(|x| x.contains("tui.resume_cwd")));
         assert_eq!(a.last().map(String::as_str), Some("hi"));
         assert!(at(&a, "--no-daemon") < a.len() - 1);
+        // `--image`는 값을 여러 개 받아, `--`가 없으면 지시가 그림 경로가 된다(codex 0.180.0 실측).
+        let images = |prompt: Option<&str>| {
+            build(&LaunchReq {
+                prompt: prompt.map(String::from),
+                files: vec!["/a.png".into(), "/b c.gif".into()],
+                ..fresh.clone()
+            })
+        };
+        let tail = ["--image", "/a.png", "--image", "/b c.gif", "--", "-x"].map(String::from);
+        assert!(images(Some("-x")).ends_with(&tail));
+        assert!(images(None).ends_with(&tail[..4]));
         // 사용자가 이미 적었으면 한 번만 간다(codex는 되풀이된 `--no-daemon`을 거절한다).
         let user = ["--no-daemon".to_owned()];
         let twice = build_args(

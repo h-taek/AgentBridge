@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ModelRow } from '@ergane/ui/protocol';
 import ko from '../../i18n/newSession.ko.json';
 import en from '../../i18n/newSession.en.json';
-import { composePrompt, resolvePick, runSubmit, splitModels, type SubmitDeps } from './model';
+import { composePrompt, firstPrompt, resolvePick, runSubmit, splitModels, type SubmitDeps } from './model';
 
 const row = (id: string, tier: ModelRow['tier'], efforts: string[] = []): ModelRow => ({ id, tier, efforts });
 
@@ -12,6 +12,17 @@ describe('composePrompt', () => {
     expect(composePrompt('고쳐 줘  ', ['/a/b.png', '/a b/c.md'])).toBe('고쳐 줘\n\n@/a/b.png @"/a b/c.md"');
     expect(composePrompt('', ['/a/b.png'])).toBe('@/a/b.png');
     expect(composePrompt('글만', [])).toBe('글만');
+  });
+});
+
+describe('firstPrompt', () => {
+  // 잡는 결함: codex 새 세션에 붙인 그림이 `@경로` 글자로만 가고 첨부되지 않는다. 그림이 아닌 파일이나 codex의 `--image`가 쉼표에서
+  // 자르는 경로를 그림으로 넘겨 잃는다. 다른 하니스의 첫 지시가 함께 바뀐다.
+  it('hands images to codex as files instead of mentions', () => {
+    expect(firstPrompt('codex', '고쳐 줘', ['/a/b.PNG', '/a/c.md', '/a/d,e.png'])).toEqual({ prompt: '고쳐 줘\n\n@/a/c.md @/a/d,e.png', files: ['/a/b.PNG'] });
+    expect(firstPrompt('codex', '', ['/a/b.png'])).toEqual({ files: ['/a/b.png'] });
+    expect(firstPrompt('opencode', '', ['/a/b.png'])).toEqual({ prompt: '@/a/b.png', files: ['/a/b.png'] });
+    expect(firstPrompt('claude', '', ['/a/b.png'])).toEqual({ prompt: '@/a/b.png' });
   });
 });
 

@@ -91,6 +91,7 @@ async fn new_and_resumed_args_follow_harness_table() {
                         s("model=\"m1\""),
                         s("-c"),
                         s("model_reasoning_effort=\"high\""),
+                        s("--"),
                         s("첫 말")
                     ]
                 );
@@ -182,7 +183,14 @@ async fn new_and_resumed_args_follow_harness_table() {
         let args = rig.pty.last_plan().args;
         let tail: &[&str] = match harness {
             "claude" => &["--", "더"],
-            "codex" => &["-c", "tui.resume_cwd=\"current\"", "resume", &msid, "더"],
+            "codex" => &[
+                "-c",
+                "tui.resume_cwd=\"current\"",
+                "resume",
+                &msid,
+                "--",
+                "더",
+            ],
             _ => &["-i", "더"],
         };
         assert!(

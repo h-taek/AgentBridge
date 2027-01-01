@@ -1,4 +1,5 @@
 // 새 세션 화면의 순수 로직: 모델 목록 나누기·고른 값 풀기·첫 지시 만들기·제출 순서. 화면과 core·store는 deps로 받는다.
+import { isImage } from '@ergane/ui/mention';
 import type { Harness, ModelRow } from '@ergane/ui/protocol';
 import type { PendingSession } from '../../state/model';
 
@@ -47,6 +48,17 @@ export function composePrompt(text: string, paths: readonly string[]): string {
   return body ? `${body}\n\n${mentions}` : mentions;
 }
 
+/** 첫 지시(spec/02 6.2절)와, 그것에 실어 보낼 파일. */
+export function firstPrompt(harness: Harness, text: string, paths: readonly string[]): { prompt?: string; files?: string[] } {
+  // codex는 첫 지시의 `@경로` 그림을 붙이지 않아 따로 보낸다. 그 인자(`--image`)는 값을 쉼표에서 자르므로 쉼표가 든 경로는
+  // 글에 남긴다.
+  const images = harness === 'codex' ? paths.filter((p) => isImage(p) && !p.includes(',')) : [];
+  const prompt = composePrompt(text, paths.filter((p) => !images.includes(p)));
+  // opencode는 글 속 `@경로`를 파일로 읽지 않는다. 내용을 따로 싣는다.
+  const files = harness === 'opencode' ? [...paths] : images;
+  return { ...(prompt ? { prompt } : {}), ...(files.length > 0 ? { files } : {}) };
+}
+
 export interface SubmitInput {
   folder: string;
   text: string;
@@ -69,7 +81,7 @@ export interface SubmitDeps {
 export type SubmitResult = { ok: true; tabId: string } | { ok: false; step: 'workspace'; message: string };
 
 /**
- * 제출 순서: 새 폴더면 워크스페이스를 연 뒤 id가 정해질 때까지 기다리고 세션을 시작한다. 붙인 파일은 원래 경로로 첫 지시에 붙고,
+ * 제출 순서: 새 폴더면 워크스페이스를 연 뒤 id가 정해질 때까지 기다리고 세션을 시작한다. 붙인 파일은 원래 경로로 첫 지시에 실리고(`firstPrompt`),
  * 세션 id를 받은 뒤 세션 탭이 첨부로 복사한다(spec/02 6.2절). 폴더가 막히면 세션을 시작하지 않는다.
  */
 export async function runSubmit(deps: SubmitDeps, input: SubmitInput): Promise<SubmitResult> {

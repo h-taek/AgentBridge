@@ -378,11 +378,23 @@ const CODEX_NON_USER_PREFIXES: [&str; 4] = [
     "<turn_aborted>",
 ];
 
+/// 메시지의 글. 붙인 그림은 `<image name=… path=…>`와 `</image>` 글이 `input_image`를 앞뒤로 감싸 적힌다(0.180.0 실측). 그
+/// 둘은 사용자가 쓴 글이 아니라 뺀다.
 fn codex_text(p: &Value) -> String {
     let Some(Value::Array(parts)) = js::get(p, "content") else {
         return String::new();
     };
-    parts.iter().map(|c| time_of(js::get(c, "text"))).collect()
+    let text = |i: usize| time_of(parts.get(i).and_then(|c| js::get(c, "text")));
+    // `i`부터 셋이 여는 글 · 그림 · 닫는 글인가.
+    let wraps = |i: usize| {
+        parts.get(i + 1).and_then(|c| js::get_str(c, "type")) == Some("input_image")
+            && text(i).starts_with("<image name=")
+            && text(i + 2) == "</image>"
+    };
+    (0..parts.len())
+        .filter(|&i| !(wraps(i) || i >= 2 && wraps(i - 2)))
+        .map(text)
+        .collect()
 }
 
 fn codex(records: &[Value], carry: Carry, ctx: &ReaderCtx) -> ConsumeResult {
@@ -671,6 +683,39 @@ mod tests {
             (r#"{"command":"echo hi"}"#, Some("hi\n"))
         );
         assert_eq!(r.consumed, 7, "도는 턴의 첫 줄에서 다시 읽는다");
+    }
+
+    // 잡는 결함: 그림을 붙인 codex 턴의 지시에 그림을 감싼 꼬리표가 섞이거나, 그림만 보낸 턴이 빠지거나, 사용자가 쓴
+    //   `<image …>` 글이 지워진다.
+    // 기대값 출처: codex 0.180.0의 실제 rollout 줄 모양.
+    #[test]
+    fn codex_image_wrappers_are_not_user_text() {
+        let text = |t: &str| json!({ "type": "input_text", "text": t });
+        let image = [
+            text(r#"<image name=[Image #1] path="/a b.png">"#),
+            json!({ "type": "input_image", "image_url": "data:," }),
+            text("</image>"),
+        ];
+        let typed = r#"<image name=[Image #1] path="/a b.png"></image>"#;
+        for (content, want) in [
+            (
+                [&image[..], &image, &[text("first hello")]].concat(),
+                "first hello",
+            ),
+            (image.to_vec(), ""),
+            ([&image[..], &[text(typed)]].concat(), typed),
+        ] {
+            let rows = [
+                json!({ "payload": { "type": "message", "role": "user", "content": content } }),
+                json!({ "payload": { "type": "message", "role": "assistant",
+                        "content": [{ "type": "output_text", "text": "답" }] } }),
+                json!({ "type": "event_msg", "payload": { "type": "task_complete" } }),
+            ];
+            let c = ctx(AssistantDetail::Full);
+            let r = consume(Harness::Codex, &rows, Carry::default(), &c);
+            let users: Vec<&str> = r.turns.iter().map(|t| t.user.as_str()).collect();
+            assert_eq!(users, [want]);
+        }
     }
 
     // 잡는 결함: 상한 경계(정확히 상한이면 그대로, 하나 넘으면 앞뒤 나눔)가 어긋나거나 바이트 상한을 UTF-16으로 센다.

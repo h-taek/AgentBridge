@@ -8,7 +8,8 @@ export type SessionCreateParams = { workspacePath: string, kind: SessionKind,
  */
 harness?: Harness, model?: string, effort?: string, title?: string, prompt?: string,
 /**
- * 첫 지시와 함께 내용까지 보낼 파일의 절대 경로. opencode만 쓴다(spec/03 7.7절).
+ * 첫 지시와 함께 내용까지 보낼 파일의 절대 경로. opencode는 서버 API의 첨부로 보내고(spec/03 7.7절), codex는 `--image`로
+ * 넘기므로 그림만 받는다(spec/02 6.2절). 다른 하니스는 쓰지 않는다.
  */
 files?: Array<string>,
 /**
