@@ -26,3 +26,22 @@ jobs:
       - run: pnpm --filter @ergane/ui test
       - run: pnpm --filter ergane-ext test
       - run: pnpm --filter @ergane/desktop test
+
+  rust:
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.0.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: rustup toolchain install 1.96 --profile minimal
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @ergane/ui build
+      - run: node scripts/test-rust.mjs
