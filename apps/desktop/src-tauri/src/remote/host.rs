@@ -583,7 +583,7 @@ impl Hosts {
     /// 버전이 다르다. 어느 쪽을 업데이트해야 하는지(`hostOlder`)까지 정해 보낸다.
     fn version_reason(&self, theirs: &str) -> Reason {
         let mine = &self.set.me.version;
-        let older = crate::core_link::compare_versions(theirs, mine).is_lt();
+        let older = ergane_shared::version::compare_versions(theirs, mine).is_lt();
         Reason {
             data: json!({ "version": theirs, "mine": mine, "hostOlder": older }),
             ..reason("version")

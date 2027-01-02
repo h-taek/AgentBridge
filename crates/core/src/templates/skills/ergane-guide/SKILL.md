@@ -21,10 +21,18 @@ Answer from the docs, not from memory.
 
 ## Project layout
 
+<!-- if windows -->
+`layout.json` in the folder named by the environment variable `ERGANE_WS_DIR`
+decides what the desktop app's file panel shows and how it is grouped. Write
+its paths with `/` (`C:/Users/me/other-project`). It changes the display only.
+Do not create folders, files or symbolic links in the project folder for it,
+and do not move the real files.
+<!-- if not windows -->
 `$ERGANE_WS_DIR/layout.json` decides what the desktop app's file panel shows
 and how it is grouped. It changes the display only. Do not create folders,
 files or symbolic links in the project folder for it, and do not move the real
 files.
+<!-- end -->
 
     {
       "folders": ["/Users/me/Developer/other-project"],

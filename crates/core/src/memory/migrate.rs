@@ -255,7 +255,7 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
         if t.is_dir() {
             copy_tree(&src, &dst)?;
         } else if t.is_symlink() {
-            std::os::unix::fs::symlink(std::fs::read_link(&src)?, &dst)?;
+            ergane_platform::fs::copy_link(&src, &dst)?;
         } else {
             std::fs::copy(&src, &dst)?;
         }
@@ -265,33 +265,14 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// 지역 시각 `YYYYMMDD-HHMMSS`(백업 폴더 이름).
 pub fn local_stamp(t: std::time::SystemTime) -> String {
-    let secs = t
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as libc::time_t)
-        .unwrap_or(0);
-    let mut tm = std::mem::MaybeUninit::<libc::tm>::uninit();
-    // SAFETY: localtime_r는 성공하면 넘긴 tm을 채우고 공유 버퍼를 쓰지 않는다.
-    let ptr = unsafe { libc::localtime_r(&secs, tm.as_mut_ptr()) };
-    if ptr.is_null() {
-        let d = time::OffsetDateTime::from(t);
-        return stamp_from_parts(
-            d.year(),
-            d.month() as u8 as i32,
-            d.day().into(),
-            d.hour().into(),
-            d.minute().into(),
-            d.second().into(),
-        );
-    }
-    // SAFETY: localtime_r가 null이 아닌 값을 돌려주면 tm이 채워졌다.
-    let tm = unsafe { tm.assume_init() };
+    let d = crate::fsutil::local_time(time::OffsetDateTime::from(t).unix_timestamp());
     stamp_from_parts(
-        tm.tm_year + 1900,
-        tm.tm_mon + 1,
-        tm.tm_mday,
-        tm.tm_hour,
-        tm.tm_min,
-        tm.tm_sec,
+        d.year(),
+        u8::from(d.month()).into(),
+        d.day().into(),
+        d.hour().into(),
+        d.minute().into(),
+        d.second().into(),
     )
 }
 
@@ -792,13 +773,13 @@ mod tests {
     // 잡는 결함(재검토 2-3 첫째): 재개 중 원본을 읽지 못하면 그 항목을 건너뛰고 저널을 지워, 다시 이어 갈 길이 없어진다.
     #[test]
     fn unreadable_source_keeps_journal_until_readable() {
-        use std::os::unix::fs::PermissionsExt;
+        use ergane_platform::testing::{allow, deny_read};
         let (_t, paths, docs) = scene();
         assert!(migrate_with(&paths, S, &|s| s == Stop::AfterRemove(0)).is_err());
         let b = docs.join("workflows/b-0bbbbbb.md");
-        std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o000)).unwrap();
+        deny_read(&b);
         let r = migrate_legacy(&paths, "20990101-000000");
-        std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o644)).unwrap();
+        allow(&b);
         r.unwrap();
         assert!(journal_left(&paths));
         assert!(b.exists());

@@ -1,10 +1,12 @@
 //! Hermes 홈 찾기와 gateway 켜기.
 
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use ergane_platform::env::Program;
+
+use ergane_platform::process::{Launch, Prepare};
 use tokio::process::Command;
 
 use super::{Found, Gateway, find, unreachable};
@@ -23,8 +25,12 @@ const TRIES: usize = 3;
 const REPORT_LINES: usize = 15;
 
 /// `profile`의 Hermes 홈. 없으면 사용자가 지금 쓰는 프로필이다. 없는 프로필은 Hermes가 알린 글로 거절한다.
-pub async fn home(exe: &Path, env: &ShellEnv, profile: Option<&str>) -> Result<PathBuf, CoreError> {
-    let mut command = Command::new(exe);
+pub async fn home(
+    exe: &Program,
+    env: &ShellEnv,
+    profile: Option<&str>,
+) -> Result<PathBuf, CoreError> {
+    let mut command = Command::from(exe.command());
     command.env_clear().envs(env);
     if let Some(profile) = profile {
         command.args(["--profile", profile]);
@@ -33,7 +39,9 @@ pub async fn home(exe: &Path, env: &ShellEnv, profile: Option<&str>) -> Result<P
     let out = proc::capture(&mut command, COMMAND_LIMIT).await?;
     let file = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
     match file.parent() {
-        Some(home) if out.status.success() && file.is_absolute() => Ok(home.to_path_buf()),
+        Some(home) if out.status.success() && file.is_absolute() => {
+            Ok(ergane_platform::path::normal(home))
+        }
         _ => Err(CoreError::failed(format!(
             "Hermes 설정 폴더를 찾지 못했다: {}",
             String::from_utf8_lossy(&out.stderr).trim()
@@ -53,7 +61,7 @@ pub(super) fn default_of(home: &Path) -> Option<&Path> {
 /// 모든 대화가 함께 쓴다). `log`는 켠 gateway의 출력을 적을 파일이다.
 pub async fn ensure(
     home: &Path,
-    exe: &Path,
+    exe: &Program,
     env: &ShellEnv,
     log: &Path,
 ) -> Result<Gateway, CoreError> {
@@ -93,7 +101,12 @@ pub async fn ensure(
 }
 
 pub(crate) fn home_env(home: &Path) -> (&'static str, String) {
-    ("HERMES_HOME", home.to_string_lossy().into_owned())
+    (
+        "HERMES_HOME",
+        ergane_platform::path::native(home)
+            .to_string_lossy()
+            .into_owned(),
+    )
 }
 
 /// 이 홈의 프로필을 고르는 인자. 정해 주지 않으면 `HERMES_HOME`이 있어도 사용자가 마지막에 고른 프로필로 돈다. 이름 붙인
@@ -106,8 +119,8 @@ pub(crate) fn profile_args(home: &Path) -> Vec<String> {
 }
 
 /// 이 홈의 프로필로 도는 hermes 명령.
-pub(crate) fn command(home: &Path, exe: &Path, env: &ShellEnv) -> Command {
-    let mut command = Command::new(exe);
+pub(crate) fn command(home: &Path, exe: &Program, env: &ShellEnv) -> Command {
+    let mut command = Command::from(exe.command());
     let (key, value) = home_env(home);
     command.env_clear().envs(env).env(key, value);
     command.args(profile_args(home));
@@ -118,24 +131,25 @@ pub(crate) fn command(home: &Path, exe: &Path, env: &ShellEnv) -> Command {
 /// 플러그인이 Ergane가 켠 gateway를 알아보는 표시다.
 fn start(
     home: &Path,
-    exe: &Path,
+    exe: &Program,
     env: &ShellEnv,
     log: &Path,
 ) -> Result<tokio::process::Child, CoreError> {
     if let Some(dir) = log.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let output = std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(log)?;
+    let output = ergane_platform::fs::private(
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true),
+    )
+    .open(log)?;
     Ok(command(home, exe, env)
         .args(["gateway", "run", "--quiet", "--idle-exit"])
         .env("ERGANE_GATEWAY", "1")
         .current_dir(home)
-        .process_group(0)
+        .prepare(Launch::Group)
         .stdin(Stdio::null())
         .stdout(output.try_clone()?)
         .stderr(output)

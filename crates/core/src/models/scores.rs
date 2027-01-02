@@ -6,7 +6,7 @@ use time::{Date, macros::format_description};
 use crate::{
     core::Core,
     error::CoreError,
-    fsutil::atomic_write,
+    fsutil::{atomic_write, local_time},
     harness::Harness,
     protocol::ModelsSetParams,
     types::{ModelScore, ModelTier},
@@ -354,8 +354,8 @@ pub async fn set(core: &Core, patch: ModelsSetParams) -> Result<String, CoreErro
     core.queues()
         .model_scores()
         .run(|| async move {
-            let today =
-                super::render::local_clock(time::OffsetDateTime::now_utc().unix_timestamp()).date();
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            let today = local_time(now).date().to_string();
             write(&core.paths().model_scores_json(), patch, &today, score).await
         })
         .await?

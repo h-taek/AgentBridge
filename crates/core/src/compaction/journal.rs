@@ -173,7 +173,7 @@ fn snapshot_name(staging: &str) -> Option<&str> {
 
 fn rename_pending(from: &Path, to: &Path) -> io::Result<()> {
     if from.try_exists()? {
-        fs::rename(from, to)
+        ergane_platform::fs::replace(from, to)
     } else {
         fs::metadata(to).map(|_| ())
     }

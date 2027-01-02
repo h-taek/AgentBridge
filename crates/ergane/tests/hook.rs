@@ -2,15 +2,18 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::io::Write;
-use std::os::fd::{FromRawFd, OwnedFd};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ergane_core::Core;
 use ergane_core::contracts::fake::FakeSessionDirectory;
+use ergane_core::contracts::{PtyHost, SpawnPlan};
 use ergane_core::protocol::{HookOutput, methods};
+use ergane_core::pty_host::SystemPtyHost;
+use ergane_core::types::SessionKind;
 
 /// 받은 stdin을 적어 두고 `{"decision":"seen"}`으로 답하는 core. 헬퍼가 `CLAUDE_CODE_ENTRYPOINT`를 실어 보내면 그 값으로 답한다.
 async fn recording_core(home: &std::path::Path) -> (Core, Arc<Mutex<Vec<String>>>) {
@@ -60,33 +63,38 @@ fn no_core_gives_empty_response() {
 async fn tty_stdin_is_empty() {
     let home = common::temp_home();
     let (_core, seen) = recording_core(home.path()).await;
-    let (mut master, mut slave) = (0, 0);
-    // SAFETY: openpty는 넘긴 두 정수에 새 fd를 쓴다.
-    let rc = unsafe {
-        libc::openpty(
-            &mut master,
-            &mut slave,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
-    };
-    assert_eq!(rc, 0);
-    // SAFETY: openpty가 돌려준 fd를 하나씩 소유한다.
-    let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-    // 단말에 입력 한 줄을 미리 넣는다. TTY를 알아보지 못하면 이것을 읽어 core에 보낸다.
-    let mut m = std::fs::File::from(master);
-    m.write_all(b"typed\n").unwrap();
-    let mut cmd = hook_cmd(home.path());
-    cmd.env("CLAUDE_CODE_ENTRYPOINT", "sdk-cli");
-    let out = tokio::task::spawn_blocking(move || cmd.stdin(Stdio::from(slave)).output().unwrap())
-        .await
+    let mut env: BTreeMap<String, String> = std::env::vars().collect();
+    env.retain(|k, _| !k.starts_with("ERGANE_") && !common::CLEARED_ENV.contains(&k.as_str()));
+    let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
+    for (k, v) in ergane_platform::env::isolated(home.path()) {
+        env.insert(k.to_owned(), text(&v));
+    }
+    let ws = home.path().join("ergane/workspaces/app-1a2b");
+    env.extend([
+        ("ERGANE_WS_DIR".to_owned(), text(&ws)),
+        ("ERGANE_WS_SESSION".to_owned(), "s1".to_owned()),
+        ("CLAUDE_CODE_ENTRYPOINT".to_owned(), "sdk-cli".to_owned()),
+    ]);
+    let args = ["hook", "--agent", "claude", "--event", "Stop"];
+    let terminal = SystemPtyHost
+        .spawn(SpawnPlan {
+            program: common::BIN.into(),
+            args: args.map(str::to_owned).into(),
+            env,
+            cwd: home.path().to_owned(),
+            cols: 80,
+            rows: 24,
+            kind: SessionKind::Shell,
+            replay_dir: home.path().join("session"),
+        })
         .unwrap();
-    drop(m);
-    assert_eq!(
-        String::from_utf8(out.stdout).unwrap().trim(),
-        r#"{"decision":"sdk-cli"}"#
-    );
+    // 단말에 입력 한 줄을 미리 넣는다. TTY를 알아보지 못하면 이것을 읽어 core에 보낸다.
+    terminal.write(b"typed\n").unwrap();
+    tokio::time::timeout(Duration::from_secs(20), terminal.wait())
+        .await
+        .expect("표준 입력을 기다리며 멈췄다");
+    let screen = terminal.screen_text();
+    assert!(screen.contains(r#"{"decision":"sdk-cli"}"#), "{screen}");
     assert_eq!(*seen.lock().unwrap(), vec![String::new()]);
 }
 

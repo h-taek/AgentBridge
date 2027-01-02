@@ -119,7 +119,7 @@ impl Drop for Saving {
 impl Saving {
     pub fn begin() -> AppResult<Self> {
         let path =
-            std::env::temp_dir().join(format!("ergane-save-{}", crate::remote::random_hex(8)));
+            std::env::temp_dir().join(format!("ergane-save-{}", ergane_platform::random::hex(8)?));
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)

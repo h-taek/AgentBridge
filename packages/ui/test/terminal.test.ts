@@ -1,6 +1,8 @@
 import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { createInputRules, createTermQueue, layoutToPty, partsOf, sendInParts, SHIFT_ENTER, type InputClock } from '../src/terminal/index.ts';
+import {
+  attachWindowsClipboard, createInputRules, createTermQueue, layoutToPty, partsOf, sendInParts, SHIFT_ENTER, type InputClock,
+} from '../src/terminal/index.ts';
 
 function clock() {
   let t = 1000;
@@ -63,6 +65,91 @@ describe('터미널 입력 규칙', () => {
     assert.deepEqual(sent, ['한', SHIFT_ENTER]);
     advance(1);
     assert.deepEqual(sent, ['한', SHIFT_ENTER, SHIFT_ENTER]);
+  });
+});
+
+describe('Windows 터미널 클립보드', () => {
+  function setup(clipboardText: string, selection = '', vscode = false) {
+    const actions: [string, string | boolean][] = [];
+    const rules = attachWindowsClipboard(
+      {
+        element: undefined,
+        getSelection: () => selection,
+        clearSelection: () => { selection = ''; },
+        focus: () => {},
+        paste: (text) => actions.push(['붙여넣기', text]),
+        input: (data, user) => actions.push([data, user]),
+      },
+      () => ({
+        readText: async () => clipboardText,
+        writeText: async (text) => { actions.push(['복사', text]); },
+      }),
+      { vscode },
+    );
+    function press(key: string, shiftKey = false) {
+      const event = Object.assign(new Event('keydown', { cancelable: true }), {
+        key, shiftKey, ctrlKey: true, altKey: false, metaKey: false,
+      }) as KeyboardEvent;
+      return [rules.onKey(event), event.defaultPrevented];
+    }
+    return { actions, press, forwardedCopy: () => actions.push(['복사', selection]) };
+  }
+
+  it('Ctrl+C는 선택을 복사하고 푼다. 선택이 없으면 xterm에 넘긴다', () => {
+    const { actions, press } = setup('', '선택한 글');
+    assert.deepEqual(press('c'), [false, true]);
+    assert.deepEqual(actions, [['복사', '선택한 글']]);
+    assert.deepEqual(press('c'), [true, false]);
+    const vscode = setup('', '선택한 글', true);
+    assert.equal(vscode.press('c')[0], false);
+    vscode.forwardedCopy();
+    assert.deepEqual(vscode.actions, [['복사', '선택한 글']]);
+  });
+
+  it('텍스트가 있으면 Ctrl+V와 Ctrl+Shift+V 모두 xterm 붙여넣기를 한 번씩 호출한다', async () => {
+    const { actions, press } = setup('첫 줄\n둘째 줄');
+    assert.deepEqual(press('v'), [false, true]);
+    assert.deepEqual(press('V', true), [false, true]);
+    await Promise.resolve();
+    assert.deepEqual(actions, [['붙여넣기', '첫 줄\n둘째 줄'], ['붙여넣기', '첫 줄\n둘째 줄']]);
+  });
+
+  it('텍스트가 없으면 Ctrl+V만 CLI에 사용자 입력으로 보낸다', async () => {
+    const { actions, press } = setup('');
+    assert.deepEqual(press('v'), [false, true]);
+    assert.deepEqual(press('V', true), [false, true]);
+    await Promise.resolve();
+    assert.deepEqual(actions, [['\x16', true]]);
+    const vscode = setup('', '', true);
+    vscode.press('v');
+    vscode.press('V', true);
+    await Promise.resolve();
+    assert.deepEqual(vscode.actions, [['\x16', true]]);
+  });
+
+  it('VS Code가 붙여넣기 이벤트를 돌려보내면 텍스트가 한 번만 들어간다', async () => {
+    const element = new EventTarget();
+    const pasted: string[] = [];
+    element.addEventListener('paste', () => pasted.push('첫 줄\n둘째 줄'));
+    const rules = attachWindowsClipboard({
+      element: element as HTMLElement,
+      getSelection: () => '', clearSelection: () => {}, focus: () => {},
+      paste: (text) => pasted.push(text), input: () => {},
+    }, () => ({ readText: async () => '첫 줄\n둘째 줄', writeText: async () => {} }), { vscode: true });
+    const event = Object.assign(new Event('keydown', { cancelable: true }), {
+      key: 'v', shiftKey: false, ctrlKey: true, altKey: false, metaKey: false,
+    }) as KeyboardEvent;
+    rules.onKey(event);
+    element.dispatchEvent(new Event('paste'));
+    await Promise.resolve();
+    assert.deepEqual(pasted, ['첫 줄\n둘째 줄']);
+    const shifted = Object.assign(new Event('keydown', { cancelable: true }), {
+      key: 'V', shiftKey: true, ctrlKey: true, altKey: false, metaKey: false,
+    }) as KeyboardEvent;
+    rules.onKey(shifted);
+    await Promise.resolve();
+    assert.deepEqual(pasted, ['첫 줄\n둘째 줄', '첫 줄\n둘째 줄']);
+    rules.dispose();
   });
 });
 

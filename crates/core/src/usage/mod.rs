@@ -4,6 +4,10 @@ mod credentials;
 mod http;
 mod normalize;
 
+#[cfg_attr(windows, path = "win.rs")]
+#[cfg_attr(not(windows), path = "mac.rs")]
+mod imp;
+
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -535,6 +539,10 @@ mod tests {
     use super::*;
     use crate::types::{UsageGroup, UsageGroupId, UsageWindow, UsageWindowId};
 
+    fn fake(steps: ergane_platform::testing::Steps) -> tokio::process::Command {
+        ergane_platform::testing::fake(steps).command().into()
+    }
+
     #[tokio::test]
     async fn renewal_failures_log_harness_and_fixed_reason_without_secrets() {
         use std::{future::ready, io::Write, sync::Mutex};
@@ -572,11 +580,9 @@ mod tests {
             ))),
         )
         .await;
-        let mut exits = tokio::process::Command::new("/bin/sh");
-        exits.args(["-c", "printf fixture-private-output >&2; exit 9"]);
+        let exits = fake(&[&["err", "fixture-private-output"], &["exit", "9"]]);
         launch_renewal(Harness::Agy, codex_home, "test", limit, ready(Ok(exits))).await;
-        let mut stalls = tokio::process::Command::new("/bin/sh");
-        stalls.args(["-c", "exec /bin/sleep 3"]);
+        let stalls = fake(&[&["sleep", "3000"]]);
         launch_renewal(
             Harness::Codex,
             codex_home,
@@ -673,7 +679,7 @@ mod tests {
                             let pad = [0u8; 17_000];
                             tokio::task::yield_now().await;
                             std::hint::black_box(&pad);
-                            Ok(tokio::process::Command::new("/usr/bin/true"))
+                            Ok(fake(&[]))
                         })
                         .await;
                         counted.fetch_add(1, Ordering::SeqCst);

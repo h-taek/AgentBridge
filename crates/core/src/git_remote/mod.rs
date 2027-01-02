@@ -154,10 +154,8 @@ pub fn key_from_origin(cwd: &Path, origin: Option<&str>) -> ProjectProfileKey {
 
 /// `git config --get remote.origin.url`. git이 없거나 저장소가 아니거나 remote가 없으면 `None`. 3초 안에 못 끝내면 `None`.
 pub async fn read_origin_url(cwd: &Path) -> Option<String> {
-    let mut cmd = tokio::process::Command::new("git");
+    let mut cmd = tokio::process::Command::from(crate::git::command(cwd));
     cmd.args(["config", "--get", "remote.origin.url"])
-        .current_dir(cwd)
-        .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
     let out = tokio::time::timeout(GIT_TIMEOUT, cmd.output())
@@ -193,7 +191,7 @@ pub fn adopt_path_keyed_project(projects_dir: &Path, cwd: &Path, resolved_id: &s
     if !from.exists() || to.exists() {
         return false;
     }
-    match std::fs::rename(&from, &to) {
+    match ergane_platform::fs::replace(&from, &to) {
         Ok(()) => {
             tracing::info!(
                 "git_remote: 경로 키 프로젝트 지식을 remote 키로 옮겼다 — {path_id} -> {resolved_id}"

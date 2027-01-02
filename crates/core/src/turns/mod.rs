@@ -10,7 +10,7 @@
 //!   `<TS>`는 ISO 시각의 `:`·`.`를 `-`로 바꾼 것이라 이름 정렬이 시간 순이다.
 
 use std::collections::HashSet;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -75,8 +75,9 @@ pub fn append(path: &Path, turns: &[TurnRecord]) -> std::io::Result<()> {
     let body: String = turns.iter().map(line).collect();
     let mut f = std::fs::OpenOptions::new()
         .create(true)
+        .truncate(false)
         .read(true)
-        .append(true)
+        .write(true)
         .open(path)?;
     repair_open(&mut f)?;
     f.write_all(body.as_bytes())?;
@@ -89,7 +90,7 @@ pub fn append(path: &Path, turns: &[TurnRecord]) -> std::io::Result<()> {
 pub fn repair_tail(path: &Path) -> std::io::Result<()> {
     match std::fs::OpenOptions::new()
         .read(true)
-        .append(true)
+        .write(true)
         .open(path)
     {
         Ok(mut f) => repair_open(&mut f),
@@ -98,13 +99,16 @@ pub fn repair_tail(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// `repair_tail`의 본문. `f`는 읽기·덧붙이기로 연 파일이다.
+/// `repair_tail`의 본문. 끝나면 `f`의 자리는 파일의 끝이다. 덧붙이기로 연 파일은 Windows에서 줄일 수 없어 쓰지 않는다.
 fn repair_open(f: &mut std::fs::File) -> std::io::Result<()> {
-    use std::os::unix::fs::FileExt;
+    let read_at = |f: &mut std::fs::File, buf: &mut [u8], at| {
+        f.seek(SeekFrom::Start(at))?;
+        f.read_exact(buf)
+    };
     let len = f.metadata()?.len();
     let mut last = [0u8; 1];
-    if len == 0 || (f.read_exact_at(&mut last, len - 1).is_ok() && last[0] == b'\n') {
-        return Ok(());
+    if len == 0 || (read_at(f, &mut last, len - 1).is_ok() && last[0] == b'\n') {
+        return f.seek(SeekFrom::End(0)).map(|_| ());
     }
     // 마지막 개행 다음 자리.
     let mut end = len;
@@ -113,7 +117,7 @@ fn repair_open(f: &mut std::fs::File) -> std::io::Result<()> {
     while end > 0 {
         let start = end.saturating_sub(buf.len() as u64);
         let chunk = &mut buf[..(end - start) as usize];
-        f.read_exact_at(chunk, start)?;
+        read_at(f, chunk, start)?;
         if let Some(i) = chunk.iter().rposition(|&b| b == b'\n') {
             keep = start + i as u64 + 1;
             break;
@@ -121,7 +125,7 @@ fn repair_open(f: &mut std::fs::File) -> std::io::Result<()> {
         end = start;
     }
     let mut tail = vec![0u8; (len - keep) as usize];
-    f.read_exact_at(&mut tail, keep)?;
+    read_at(f, &mut tail, keep)?;
     if serde_json::from_slice::<Value>(&tail).is_ok() {
         tracing::warn!("turns.jsonl 마지막 줄에 빠진 개행을 보탠다");
         f.write_all(b"\n")
@@ -130,7 +134,8 @@ fn repair_open(f: &mut std::fs::File) -> std::io::Result<()> {
             "turns.jsonl의 잘린 마지막 줄({}바이트)을 잘라 낸다",
             len - keep
         );
-        f.set_len(keep)
+        f.set_len(keep)?;
+        f.seek(SeekFrom::End(0)).map(|_| ())
     }
 }
 
@@ -183,7 +188,7 @@ pub fn rotate_if_needed(
     }
     std::fs::create_dir_all(archive_dir)?;
     let to = archive_dir.join(format!("turns_{}.jsonl.archive", stamp(now)));
-    std::fs::rename(turns_path, &to)?;
+    ergane_platform::fs::replace(turns_path, &to)?;
     std::fs::write(turns_path, b"")?;
     Ok(Some(to))
 }

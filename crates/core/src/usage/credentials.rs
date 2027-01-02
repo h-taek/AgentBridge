@@ -1,13 +1,11 @@
 use std::path::Path;
-use std::time::Duration;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
-use tokio::process::Command;
 
-use crate::{harness::Harness, paths::HomeEnv, proc};
+use crate::{harness::Harness, paths::HomeEnv};
 
-use super::{Ticket, normalize::iso_ms};
+use super::{Ticket, imp, normalize::iso_ms};
 
 #[derive(Deserialize)]
 struct ClaudeFile {
@@ -111,26 +109,11 @@ async fn read_file(path: &Path, parse: fn(&[u8]) -> Option<Ticket>) -> Option<Ti
     parse(&tokio::fs::read(path).await.ok()?)
 }
 
-async fn keychain(service: &str, account: Option<&str>) -> Option<Vec<u8>> {
-    if !cfg!(target_os = "macos") {
-        return None;
-    }
-    let mut command = Command::new("/usr/bin/security");
-    command.args(["find-generic-password", "-s", service, "-w"]);
-    if let Some(account) = account {
-        command.args(["-a", account]);
-    }
-    let output = proc::capture(&mut command, Duration::from_secs(5))
-        .await
-        .ok()?;
-    output.status.success().then_some(output.stdout)
-}
-
 pub(super) async fn read(harness: Harness, home: &HomeEnv) -> Option<Ticket> {
     match harness {
         Harness::Opencode | Harness::Hermes => None,
         Harness::Claude => {
-            if let Some(ticket) = keychain("Claude Code-credentials", None)
+            if let Some(ticket) = imp::secret("Claude Code-credentials", None)
                 .await
                 .as_deref()
                 .and_then(parse_claude)
@@ -146,8 +129,8 @@ pub(super) async fn read(harness: Harness, home: &HomeEnv) -> Option<Ticket> {
                 .join("antigravity-cli/antigravity-oauth-token");
             // agy 1.6은 `antigravity-unified`에 쓰고, 옛 항목은 만료된 채 남아 있다.
             let (unified, key, file) = tokio::join!(
-                keychain("gemini", Some("antigravity-unified")),
-                keychain("gemini", Some("antigravity")),
+                imp::secret("gemini", Some("antigravity-unified")),
+                imp::secret("gemini", Some("antigravity")),
                 read_file(&path, parse_agy)
             );
             let parse = |raw: Option<Vec<u8>>| raw.as_deref().and_then(parse_agy);

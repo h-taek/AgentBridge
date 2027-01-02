@@ -26,13 +26,21 @@ pub fn int_option(args: &[String], name: &str) -> Result<Option<u64>, String> {
         .ok_or_else(|| format!("{name}에는 1 이상의 정수가 온다"))
 }
 
+/// CLI가 파일에서 읽은 글(`--*-file`) 앞에 붙여 보내는 표지(BOM). 글이 `--`로 시작하거나 옵션 이름과 같아도 옵션으로 읽히지 않는다.
+pub const FILE_TEXT: char = '\u{FEFF}';
+
+/// 옵션의 값. 파일의 글이면 표지를 뗀다.
+pub fn value(raw: &str) -> String {
+    raw.strip_prefix(FILE_TEXT).unwrap_or(raw).to_owned()
+}
+
 /// `--name 값` 꼴. 없으면 `None`, 값이 없거나 다음이 `--`로 시작하면 거절 문구.
 pub fn str_option(args: &[String], name: &str) -> Result<Option<String>, String> {
     let Some(i) = args.iter().position(|a| a == name) else {
         return Ok(None);
     };
     match args.get(i + 1) {
-        Some(v) if !v.starts_with("--") => Ok(Some(v.clone())),
+        Some(v) if !v.starts_with("--") => Ok(Some(value(v))),
         _ => Err(format!("{name}에 값이 없다")),
     }
 }

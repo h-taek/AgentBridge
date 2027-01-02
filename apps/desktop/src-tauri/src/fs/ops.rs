@@ -539,7 +539,7 @@ pub fn rename(from: &Path, to: &Path) -> AppResult<()> {
 fn copy_entry(from: &Path, to: &Path) -> std::io::Result<()> {
     let meta = std::fs::symlink_metadata(from)?;
     if meta.file_type().is_symlink() {
-        std::os::unix::fs::symlink(std::fs::read_link(from)?, to)
+        ergane_platform::fs::copy_link(from, to)
     } else if meta.is_dir() {
         std::fs::create_dir(to)?;
         std::fs::set_permissions(to, meta.permissions())?;
@@ -672,14 +672,7 @@ pub fn move_into(
 /// 휴지통으로 옮긴다. Finder 자동화(승인 창)가 아니라 NSFileManager로 옮기고, 실패하면 지우지 않고 오류로 돌려준다.
 pub fn trash(path: &Path) -> AppResult<()> {
     std::fs::symlink_metadata(path)?;
-    let mut ctx = trash::TrashContext::default();
-    #[cfg(target_os = "macos")]
-    {
-        use trash::macos::{DeleteMethod, TrashContextExtMacos};
-        ctx.set_delete_method(DeleteMethod::NsFileManager);
-    }
-    ctx.delete(path)
-        .map_err(|e| AppError::external(IO, e.to_string()))
+    ergane_platform::fs::trash(path).map_err(|e| AppError::external(IO, e.to_string()))
 }
 
 pub fn reveal(path: &Path) -> AppResult<()> {

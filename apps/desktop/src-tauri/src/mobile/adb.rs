@@ -7,6 +7,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use ergane_platform::process::{Group, Launch, Prepare};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 
@@ -284,7 +285,7 @@ pub struct Instance {
     pub avd: String,
     /// 우리가 `-port`로 고른 시리얼(`emulator-<포트>`). 포트를 못 골랐으면 `None`이다.
     pub serial: Option<String>,
-    pgid: i32,
+    group: Group,
     child: tokio::sync::Mutex<Child>,
 }
 
@@ -293,7 +294,7 @@ impl Instance {
         Some(Self {
             avd: avd.to_string(),
             serial,
-            pgid: i32::try_from(child.id()?).ok()?,
+            group: Group::of(child.id()?),
             child: tokio::sync::Mutex::new(child),
         })
     }
@@ -309,18 +310,18 @@ impl Instance {
     }
 
     /// 아직 안 거둔 인스턴스의 그룹에만 신호를 보낸다. 거둔 뒤(번호가 재사용될 수 있다)에는 보내지 않고 `false`다.
-    async fn signal(&self, signal: i32) -> bool {
+    async fn signal(&self, send: fn(&Group)) -> bool {
         let mut child = self.child.lock().await;
         if child.try_wait().ok().flatten().is_some() {
             return false;
         }
-        crate::procs::signal_group(self.pgid, signal);
+        send(&self.group);
         true
     }
 
     /// SIGTERM을 보내고 잠깐 기다린 뒤, 아직 안 거뒀으면 다시 확인하고 SIGKILL을 보낸다.
     pub async fn terminate(&self) {
-        if !self.signal(libc::SIGTERM).await {
+        if !self.signal(Group::terminate).await {
             return;
         }
         for _ in 0..40 {
@@ -329,7 +330,7 @@ impl Instance {
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        self.signal(libc::SIGKILL).await;
+        self.signal(Group::kill).await;
     }
 
     /// 프로세스가 끝나길 최대 `limit`까지 기다린다. 끝났으면 `true`.
@@ -350,7 +351,7 @@ impl Instance {
 /// 다른 모듈의 시험이 쓰는 가짜 인스턴스(바로 끝나는 프로세스).
 #[cfg(test)]
 pub fn test_instance(avd: &str) -> Arc<Instance> {
-    let child = Command::new("true").process_group(0).spawn().unwrap();
+    let child = Command::new("true").prepare(Launch::Group).spawn().unwrap();
     Arc::new(Instance::new(avd, None, child).unwrap())
 }
 
@@ -435,7 +436,7 @@ async fn boot_avd_within(
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         // 새 프로세스 그룹: 런처가 띄운 qemu까지 그룹째 끌 수 있다.
-        .process_group(0)
+        .prepare(Launch::Group)
         .spawn()?;
     let stderr = child.stderr.take();
     let Some(instance) = Instance::new(avd, port.map(|p| format!("emulator-{p}")), child) else {
@@ -665,7 +666,7 @@ esac"#,
     fn instance(avd: &str, serial: Option<&str>, script: &str) -> Arc<Instance> {
         let child = Command::new("sh")
             .args(["-c", script])
-            .process_group(0)
+            .prepare(Launch::Group)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -778,7 +779,7 @@ esac"#,
         let ended = instance("Pixel_8", None, "exit 0");
         assert!(ended.ended_within(Duration::from_secs(2)).await);
         assert!(
-            !ended.signal(libc::SIGTERM).await,
+            !ended.signal(Group::terminate).await,
             "거둔 인스턴스에 신호를 보냈다"
         );
 

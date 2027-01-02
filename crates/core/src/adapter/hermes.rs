@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use ergane_platform::env::Program;
+
 use serde_json::{Map, Value, json};
 
 use super::{HarnessLocator, LaunchReq};
@@ -127,7 +129,7 @@ pub(super) fn classic(user: &[String]) -> bool {
 async fn open(
     core: &Core,
     home: &Path,
-    program: &Path,
+    program: &Program,
     env: &ShellEnv,
 ) -> Result<Gateway, CoreError> {
     if let Some(gateway) = hermes_gateway::connected(home).await {
@@ -178,7 +180,7 @@ async fn locate(
     core: &Core,
     locator: &dyn HarnessLocator,
     home: Option<&Path>,
-) -> Result<(PathBuf, ShellEnv, PathBuf), CoreError> {
+) -> Result<(Program, ShellEnv, PathBuf), CoreError> {
     let program = locator.resolve(Harness::Hermes).await.ok_or_else(|| {
         CoreError::not_found("hermes 실행 파일을 찾지 못했다")
             .with_text("cli.not-found", [("harness", "hermes".to_owned())])
@@ -196,7 +198,7 @@ async fn locate(
 async fn ready(
     core: &Core,
     home: &Path,
-    program: &Path,
+    program: &Program,
     env: &ShellEnv,
     current: bool,
 ) -> Result<Gateway, CoreError> {
@@ -215,7 +217,7 @@ async fn ready(
 /// 화면을 띄우기 전에 gateway와 대화를 준비한다. `shell`은 세션 신원이 없는 환경, `env`는 있는 환경이다.
 pub(super) async fn prepare(
     core: &Core,
-    program: &Path,
+    program: &Program,
     shell: &ShellEnv,
     env: &ShellEnv,
     args: &UserArgs,
@@ -246,7 +248,8 @@ async fn conversation(
         match gateway.info(&id).await {
             Ok(chat) => {
                 // 프로젝트 폴더를 옮겼으면 대화도 새 폴더로 옮긴다.
-                let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+                let real =
+                    |p: &Path| ergane_platform::path::real(p).unwrap_or_else(|_| p.to_path_buf());
                 if let Some(cwd) = chat["info"]["cwd"].as_str()
                     && real(Path::new(cwd)) != real(&req.cwd)
                 {
@@ -302,7 +305,7 @@ mod tests {
             }
             json!({ "error": { "message": "not_found", "data": { "reason": "not_found" } } })
         };
-        serve(&dir.path().join("gateway.sock"), &[dir.path()], answer).await;
+        serve(&[dir.path()], answer).await;
         let mut gateway = hermes_gateway::connected(dir.path()).await.unwrap();
         let req = LaunchReq {
             session_id: "sid".into(),
@@ -322,7 +325,7 @@ mod tests {
     async fn the_conversation_is_made_for_the_screen_that_opens_it() {
         let dir = tempfile::tempdir().unwrap();
         let answer = |_: &serde_json::Value| json!({ "result": { "stored_session_id": "new" } });
-        let calls = serve(&dir.path().join("gateway.sock"), &[dir.path()], answer).await;
+        let calls = serve(&[dir.path()], answer).await;
         let mut gateway = hermes_gateway::connected(dir.path()).await.unwrap();
         let req = LaunchReq::default();
         let with_options = "-p caged -t terminal,web -s a -s b --yolo --max-turns 5 --cli";

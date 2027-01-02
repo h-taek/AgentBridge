@@ -4,13 +4,11 @@
 //! 보고 처음 단계부터 다시 한다.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use super::names;
 use crate::error::CoreError;
 use crate::fsutil::atomic_write_preserving;
 use crate::git::AGENT_BRANCH_PREFIX;
-use crate::harness_delete::process_start_ms;
 use crate::paths::HomeEnv;
 
 /// 이전이 끝나지 않았음을 알리는 표시(`<루트>/migrate.json`).
@@ -113,7 +111,7 @@ fn is_live(file: &Path, at_key: &str) -> bool {
     };
     u32::try_from(pid)
         .ok()
-        .and_then(process_start_ms)
+        .and_then(ergane_platform::process::started_ms)
         .is_some_and(|started| started <= at)
 }
 
@@ -175,10 +173,8 @@ fn relink_worktrees(ws: &Path) -> Result<(), String> {
 }
 
 fn git(repo: &Path, args: &[String]) -> Result<String, String> {
-    let out = Command::new("git")
+    let out = crate::git::command(repo)
         .args(args)
-        .current_dir(repo)
-        .stdin(Stdio::null())
         .output()
         .map_err(|e| e.to_string())?;
     if out.status.success() {

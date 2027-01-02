@@ -16,9 +16,11 @@ use ergane_core::harness::Harness;
 use ergane_core::monitor;
 use ergane_core::paths::{HomeEnv, Paths};
 use ergane_core::types::{FolderMark, SessionKind};
-use ergane_core::workspace_id::{canonical_workspace_path, workspace_id, workspace_path_digest};
+#[cfg(unix)]
+use ergane_core::workspace_id::workspace_path_digest;
+use ergane_core::workspace_id::{canonical_workspace_path, workspace_id};
 use ergane_core::workspace_store::{
-    self, SessionInit, SessionPatch, WorkspaceDoc, new_doc, read_workspace, write_workspace,
+    self, SessionInit, SessionPatch, new_doc, read_workspace, write_workspace,
 };
 use serde_json::{Value, json};
 
@@ -38,7 +40,9 @@ fn paths_in(dir: &Path) -> Paths {
     Paths::new(&HomeEnv::isolated(dir), false)
 }
 
+// 정답이 macOS 경로의 값이라 macOS에서만 견준다. Windows에는 TS가 남긴 기록이 없다.
 // 잡는 결함: 폴더 이름 정제·UTF-16 자르기·NFC·공백 판정이 TS와 갈려 기존 워크스페이스 기록을 못 찾는다.
+#[cfg(unix)]
 #[test]
 fn golden_workspace_ids() {
     let cases = golden("ids.json");
@@ -66,6 +70,8 @@ fn golden_project_keys() {
             );
         }
     }
+    // macOS 경로의 값이다.
+    #[cfg(unix)]
     for c in g["paths"].as_array().unwrap() {
         assert_eq!(
             git_remote::profile_id_for_path(Path::new(s(&c["path"]))),
@@ -100,7 +106,13 @@ fn golden_attachments() {
     }
 }
 
-fn apply_session_patch(doc: &mut WorkspaceDoc, sid: &str, patch: &Value, now: &str) {
+#[cfg(unix)]
+fn apply_session_patch(
+    doc: &mut workspace_store::WorkspaceDoc,
+    sid: &str,
+    patch: &Value,
+    now: &str,
+) {
     let mut p = SessionPatch::default();
     for (k, v) in patch.as_object().unwrap() {
         let o = || v.as_str().map(str::to_owned);
@@ -123,6 +135,7 @@ fn apply_session_patch(doc: &mut WorkspaceDoc, sid: &str, patch: &Value, now: &s
     doc.update_session(sid, &p, now).unwrap();
 }
 
+#[cfg(unix)]
 fn init_from(op: &Value) -> SessionInit {
     let model = Harness::parse(s(&op["model"])).unwrap();
     let kind = if s(&op["kind"]) == "shell" {
@@ -142,12 +155,13 @@ fn init_from(op: &Value) -> SessionInit {
 }
 
 // 잡는 결함: 세션 등록·고치기·지우기·메타 고치기가 쓴 workspace.json 바이트가 TS와 다르다(칸 순서·들여쓰기·끝 개행·null/삭제).
+#[cfg(unix)]
 #[test]
 fn golden_store_scene_bytes() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths_in(home.path());
     let mut id = String::new();
-    let mut doc: Option<WorkspaceDoc> = None;
+    let mut doc: Option<workspace_store::WorkspaceDoc> = None;
     for step in golden("store-scene.json").as_array().unwrap() {
         let now = s(&step["at"]);
         match s(&step["op"]) {
@@ -309,10 +323,11 @@ fn tree(root: &Path) -> Vec<String> {
 }
 
 fn mkfolder(name: &str) -> PathBuf {
-    let base = Path::new("/tmp").join(format!("ab-ws-folders-{}", std::process::id()));
+    let base =
+        ergane_platform::testing::short_tmp().join(format!("ab-ws-folders-{}", std::process::id()));
     let p = base.join(name);
     std::fs::create_dir_all(&p).unwrap();
-    std::fs::canonicalize(&p).unwrap()
+    ergane_platform::path::real(&p).unwrap()
 }
 
 // 잡는 결함: 두 화면이 같은 폴더를 동시에 알려도 워크스페이스·최초 초기화가 둘로 갈린다.
@@ -707,11 +722,17 @@ async fn attachment_list_is_all_workspaces_newest_first() {
         .await
         .expect("복사 뒤 알림");
     let r = c.request("attachment.list", json!({})).await.unwrap();
-    let got: Vec<(&str, &str, &str)> = r["files"]
+    let got: Vec<(String, &str, &str)> = r["files"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|f| (s(&f["path"]), s(&f["sessionId"]), s(&f["workspaceId"])))
+        .map(|f| {
+            (
+                s(&f["path"]).to_owned(),
+                s(&f["sessionId"]),
+                s(&f["workspaceId"]),
+            )
+        })
         .collect();
     let copied = root.join(U1).join("src.txt");
     let want = [
@@ -720,7 +741,7 @@ async fn attachment_list_is_all_workspaces_newest_first() {
         (&new, U1, &wa),
         (&old, U1, &wa),
     ]
-    .map(|(p, sid, ws)| (p.to_str().unwrap(), sid, ws.as_str()));
+    .map(|(p, sid, ws)| (ergane_platform::path::stored(p), sid, ws.as_str()));
     assert_eq!(got, want);
 }
 
@@ -735,11 +756,13 @@ async fn attachment_delete_refuses_outside_files() {
     let keep = outside.join("keep.txt");
     std::fs::write(&keep, b"k").unwrap();
     std::fs::create_dir_all(root.join(U1)).unwrap();
-    std::os::unix::fs::symlink(&keep, root.join(U1).join("link.txt")).unwrap();
+    ergane_platform::testing::symlink(&keep, root.join(U1).join("link.txt")).unwrap();
+    let below_root: PathBuf = keep
+        .components()
+        .filter(|c| matches!(c, std::path::Component::Normal(_)))
+        .collect();
     for bad in [
-        root.join(U1)
-            .join("../../")
-            .join(keep.strip_prefix("/").unwrap()),
+        root.join(U1).join("../../").join(below_root),
         root.join(U1).join("link.txt"),
     ] {
         let e = c
@@ -823,7 +846,7 @@ async fn session_directory_and_store_functions() {
 async fn startup_backfills_missing_folder_marks_only() {
     let home = tempfile::Builder::new()
         .prefix("ab")
-        .tempdir_in("/tmp")
+        .tempdir_in(ergane_platform::testing::short_tmp())
         .unwrap();
     let paths = paths_in(home.path());
     let folder = mkfolder("backfill");
@@ -930,10 +953,9 @@ async fn setting_a_folder_refreshes_a_stale_mark_and_skips_a_same_mark() {
     );
 
     // 원자 쓰기는 새 파일로 바꿔 넣으므로, 같은 내용을 다시 써도 inode가 달라진다. 내용 비교로는 그 재쓰기를 못 잡는다.
-    use std::os::unix::fs::MetadataExt as _;
     let stamp = |p: &std::path::Path| {
-        let m = std::fs::metadata(p).unwrap();
-        (m.ino(), m.mtime(), m.mtime_nsec())
+        let modified = std::fs::metadata(p).unwrap().modified().unwrap();
+        (ergane_platform::fs::stat(p).unwrap().id, modified)
     };
     let before = (std::fs::read(&json_path).unwrap(), stamp(&json_path));
     set(&mut a, &[f.as_str()]).await.unwrap();
@@ -947,7 +969,6 @@ async fn setting_a_folder_refreshes_a_stale_mark_and_skips_a_same_mark() {
 // 잡는 결함: 이어받기가 옮기기 전 단계에서 실패하면 폴더를 열지 못하거나 옛 기록을 건드린다. 기대 동작은 새 워크스페이스를
 // 만들고 옛 기록은 그대로 두는 것이다(spec/02 2.6절). 옮기기(rename)만 실패시키려고 옛 워크스페이스 폴더에 변경 불가 표시를
 // 건다(macOS). 경우: 표지가 같고 저장된 경로가 다른 후보 하나가 있는데 폴더 이름 바꾸기가 거절된다.
-#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn takeover_failure_before_the_move_creates_a_new_workspace() {
     let t = TestCore::start().await;
@@ -960,20 +981,11 @@ async fn takeover_failure_before_the_move_creates_a_new_workspace() {
     std::fs::create_dir_all(t.core.paths().workspace_dir(old_id)).unwrap();
     write_workspace(t.core.paths(), old_id, &old).unwrap();
     let old_dir = t.core.paths().workspace_dir(old_id);
-    let chflags = |flag: &str| {
-        assert!(
-            std::process::Command::new("/usr/bin/chflags")
-                .args([flag, old_dir.to_str().unwrap()])
-                .status()
-                .unwrap()
-                .success()
-        );
-    };
-    chflags("uchg");
+    let frozen = ergane_platform::testing::freeze(&old_dir);
 
     let mut a = t.host().await;
     let r = set(&mut a, &[f.as_str()]).await;
-    chflags("nouchg");
+    drop(frozen);
     let new_id = workspace_id(&folder);
     assert_eq!(s(&r.unwrap()["workspaces"][0]["workspaceId"]), new_id);
     assert_eq!(

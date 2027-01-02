@@ -101,7 +101,7 @@ fn list_tree(dir: &Path) -> Vec<String> {
         es.sort_by_key(|e| e.file_name());
         for e in es {
             let p = e.path();
-            let rel = p.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+            let rel = ergane_platform::path::stored(p.strip_prefix(root).unwrap());
             if p.is_dir() && !p.is_symlink() {
                 out.push(format!("{rel}/"));
                 walk(&p, root, out);
@@ -123,7 +123,7 @@ fn mask_marks(s: &str) -> String {
 }
 
 fn result_json(r: &TakeoverResult, base: &Path) -> Value {
-    let rel = |s: &str| s.replace(&base.to_string_lossy().into_owned(), "<base>");
+    let rel = |s: &str| s.replace(&ergane_platform::path::stored(base), "<base>");
     match r {
         TakeoverResult::None => json!({"kind": "none"}),
         TakeoverResult::TookOver { from_id, to_id } => {
@@ -180,7 +180,7 @@ fn run_setup(sc: &Scene, name: &str) -> (PathBuf, Vec<(&'static str, PathBuf)>) 
             m.insert("workspaceId".into(), json!("copy-0000"));
             m.insert(
                 "workspacePath".into(),
-                json!(p("proj-copy").to_string_lossy()),
+                json!(ergane_platform::path::stored(&p("proj-copy"))),
             );
             write_raw(&copy.join("workspace.json"), &m).unwrap();
             let new = p("renamed");
@@ -251,9 +251,9 @@ async fn golden_takeover_scenes() {
     // 실행마다 새 임시 폴더. id·기억 키는 경로로 정해지므로 정답과 같은 자리표시로 바꿔 비교한다.
     let root = tempfile::Builder::new()
         .prefix("ab-golden-takeover-")
-        .tempdir_in("/tmp")
+        .tempdir_in(ergane_platform::testing::short_tmp())
         .unwrap();
-    let root_path = std::fs::canonicalize(root.path()).unwrap();
+    let root_path = ergane_platform::path::real(root.path()).unwrap();
     for want in g["scenes"].as_array().unwrap() {
         let name = want["name"].as_str().unwrap();
         let sc = new_scene(&root_path, name);
@@ -271,9 +271,7 @@ async fn golden_takeover_scenes() {
             .iter()
             .map(|(repo, trees)| {
                 let rel = |p: &Path| {
-                    p.strip_prefix(&sc.base)
-                        .unwrap()
-                        .to_string_lossy()
+                    ergane_platform::path::stored(p.strip_prefix(&sc.base).unwrap())
                         .replacen("h/ergane/", "store/", 1)
                 };
                 json!({"repo": rel(repo), "trees": trees.iter().map(|t| rel(t)).collect::<Vec<_>>()})
@@ -300,7 +298,7 @@ async fn golden_takeover_scenes() {
             "projects": list_tree(&sc.base.join("projects")),
         });
         let mut text = serde_json::to_string(&got).unwrap();
-        text = text.replace(&sc.base.to_string_lossy().into_owned(), "<base>");
+        text = text.replace(&ergane_platform::path::stored(&sc.base), "<base>");
         // 기억 키(`<이름>-<8자>`)가 id(`<이름>-<4자>`)를 앞에 품으므로 키를 먼저 바꾼다.
         for (label, dir) in &labels {
             text = text.replace(
@@ -371,7 +369,7 @@ fn git(dir: &Path, args: &[&str]) {
 async fn takeover_repairs_real_git_worktree() {
     let root = tempfile::Builder::new()
         .prefix("abg")
-        .tempdir_in("/tmp")
+        .tempdir_in(ergane_platform::testing::short_tmp())
         .unwrap();
     let home = root.path().join("h");
     std::fs::create_dir_all(&home).unwrap();
@@ -450,12 +448,12 @@ async fn registered_then_moved(
 ) -> (String, PathBuf, PathBuf, tempfile::TempDir) {
     let tmp = tempfile::Builder::new()
         .prefix("abt")
-        .tempdir_in("/tmp")
+        .tempdir_in(ergane_platform::testing::short_tmp())
         .unwrap();
     let base = tmp.path().to_path_buf();
     let old = base.join(name);
     std::fs::create_dir_all(&old).unwrap();
-    let old = std::fs::canonicalize(&old).unwrap();
+    let old = ergane_platform::path::real(&old).unwrap();
     let r = c
         .request(
             "host.workspaces.set",
@@ -473,7 +471,7 @@ async fn registered_then_moved(
     .unwrap();
     let new = base.join(format!("{name}-renamed"));
     std::fs::rename(&old, &new).unwrap();
-    (id, old, std::fs::canonicalize(&new).unwrap(), tmp)
+    (id, old, ergane_platform::path::real(&new).unwrap(), tmp)
 }
 
 // 잡는 결함(검토 2-1): 이어받기가 옛 id의 쓰기 줄을 잡지 않아, 옛 id에 쓰던 작업이 끝나기 전에 폴더가 옮겨지고
@@ -622,7 +620,7 @@ async fn chained_moves_keep_one_record() {
     .unwrap();
     let cdir = tmp.path().join("proj-c");
     std::fs::rename(&b, &cdir).unwrap();
-    let cdir = std::fs::canonicalize(&cdir).unwrap();
+    let cdir = ergane_platform::path::real(&cdir).unwrap();
     let r = c
         .request(
             "host.workspaces.set",

@@ -55,7 +55,7 @@ pub fn find_blocked_global_cli_config_dir(p: &Path, home: &Path) -> Option<Strin
 
 /// 입력 경로와 심링크를 푼 경로 중 하나라도 막힌 폴더면 사유.
 pub fn blocked_reason(raw: &Path, canonical: &Path, home: &Path) -> Option<String> {
-    let canonical_home = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    let canonical_home = ergane_platform::path::real(home).unwrap_or_else(|_| home.to_path_buf());
     find_blocked_global_cli_config_dir(raw, home)
         .or_else(|| find_blocked_global_cli_config_dir(canonical, &canonical_home))
 }

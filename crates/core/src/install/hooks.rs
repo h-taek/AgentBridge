@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 
-use super::{hermes, opencode};
+use super::{hermes, imp, opencode};
 use crate::error::CoreError;
 use crate::fsutil::{atomic_write_preserving, exclusive_write};
 use crate::harness::Harness;
@@ -43,27 +43,63 @@ pub fn codex_rules_path(home: &HomeEnv) -> PathBuf {
     home.codex_dir().join("rules").join("ergane.rules")
 }
 
-/// 훅 커맨드 문자열(spec/03 10.1절):
-/// `if [ -x <CLI 경로> ]; then <CLI 경로> hook --agent <하니스> --event <이벤트>; fi`
-pub fn hook_command(home: &HomeEnv, harness: Harness, event: &str) -> String {
-    let cli = shell::quote(&home.installed_exe().to_string_lossy());
-    let agent = shell::quote(harness.as_str());
-    let ev = shell::quote(event);
-    format!("if [ -x {cli} ]; then {cli} hook --agent {agent} --event {ev}; fi")
+/// 하니스가 훅 커맨드를 넘기는 셸(spec/03 15.5절). 운영체제마다 쓰는 것이 다르다.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HookShell {
+    /// 셸 없이 `command`와 `args`로 바로 띄운다.
+    None,
+    Posix,
+    PowerShell,
+    Cmd,
 }
 
-/// claude `permissions.allow`에 넣는 허용 규칙(`Bash(<CLI 경로> *)`, spec/03 12.2절).
+/// 훅 하나(spec/03 10.1절). 실행 파일이 없으면 조용히 지나간다.
+pub fn hook_entry(home: &HomeEnv, harness: Harness, event: &str) -> Value {
+    hook_entry_for(imp::hook_shell(harness), home, harness, event)
+}
+
+fn hook_entry_for(shell: HookShell, home: &HomeEnv, harness: Harness, event: &str) -> Value {
+    let exe = ergane_platform::path::native(&home.installed_exe());
+    let exe = exe.to_string_lossy();
+    let args = ["hook", "--agent", harness.as_str(), "--event", event];
+    let run = args.join(" ");
+    let command = match shell {
+        HookShell::None => {
+            return json!({ "type": "command", "command": exe, "args": args });
+        }
+        HookShell::Posix => {
+            let exe = shell::quote(&exe);
+            format!("if [ -x {exe} ]; then {exe} {run}; fi")
+        }
+        HookShell::PowerShell => {
+            let exe = shell::quote_powershell(&exe);
+            format!("if (Test-Path -LiteralPath {exe}) {{ & {exe} {run} }}")
+        }
+        HookShell::Cmd => format!("if exist \"{exe}\" \"{exe}\" {run}"),
+    };
+    json!({ "type": "command", "command": command })
+}
+
+/// 설정에 적힌 훅이 우리가 적을 것과 같은가.
+fn is_same_hook(found: &Value, want: &Value) -> bool {
+    ["command", "args"]
+        .iter()
+        .all(|key| found.get(key) == want.get(key))
+}
+
+/// claude `permissions.allow`에 넣는 허용 규칙(`Bash(<CLI 경로> *)`, spec/03 12.2절). 에이전트의 셸 도구마다 하나다.
 /// 스킬 본문의 실행 줄 `<run>`과 글자 단위로 같다.
-pub fn claude_allow_rule(home: &HomeEnv) -> String {
+pub fn claude_allow_rules(home: &HomeEnv) -> Vec<String> {
     let run = templates::render_run_command(&home.installed_exe());
-    format!("Bash({run} *)")
+    let rule = |tool: &&str| format!("{tool}({run} *)");
+    imp::CLAUDE_SHELL_TOOLS.iter().map(rule).collect()
 }
 
 /// codex `~/.codex/rules/ergane.rules`의 허용 규칙 한 줄(spec/03 12.2절).
 pub fn codex_allow_rule_line(home: &HomeEnv) -> String {
-    let cli_json =
-        serde_json::to_string(&home.installed_exe().to_string_lossy()).expect("string serializes");
-    format!("prefix_rule(pattern=[{cli_json}], decision=\"allow\")")
+    let word = json!(templates::run_word(&home.installed_exe()));
+    format!("prefix_rule(pattern=[{word}], decision=\"allow\")")
 }
 
 /// 하니스 하나의 훅·규칙 설치 결과.
@@ -149,13 +185,16 @@ fn read_or_backup_json_object(
         ))
         .with_text(
             "hook.backup-exists",
-            [("path", backup_path.display().to_string())],
+            [("path", ergane_platform::path::stored(&backup_path))],
         )),
         Err(e) => Err(CoreError::failed(format!(
             "깨진 설정 {}을 백업하지 못해 설치를 멈춘다: {e}",
             path.display()
         ))
-        .with_text("hook.backup-failed", [("path", path.display().to_string())])),
+        .with_text(
+            "hook.backup-failed",
+            [("path", ergane_platform::path::stored(path))],
+        )),
     }
 }
 
@@ -170,9 +209,10 @@ pub(super) enum Which {
 
 // ─── claude ───
 
-/// claude 훅 항목의 커맨드가 우리 것(`ergane hook` 또는 옛 이름의 훅)인가.
+/// claude 훅 항목의 커맨드(`args`가 있으면 이어 붙인 글)가 우리 것(`ergane hook` 또는 옛 이름의 훅)인가.
 pub fn is_our_claude_hook_command(cmd: &str) -> bool {
-    cmd.contains("ergane hook") || cmd.contains("ergane' hook") || is_old_claude_hook_command(cmd)
+    let plain = cmd.replace(['\'', '"'], "").replace("ergane.exe", "ergane");
+    plain.contains("ergane hook") || is_old_claude_hook_command(cmd)
 }
 
 fn is_old_claude_hook_command(cmd: &str) -> bool {
@@ -180,13 +220,17 @@ fn is_old_claude_hook_command(cmd: &str) -> bool {
 }
 
 fn is_our_claude_hook_entry(hook: &Value, which: Which) -> bool {
-    hook.as_object()
-        .and_then(|ho| ho.get("command"))
-        .and_then(Value::as_str)
-        .is_some_and(|cmd| match which {
-            Which::All => is_our_claude_hook_command(cmd),
-            Which::Old => is_old_claude_hook_command(cmd),
-        })
+    let Some(command) = hook.get("command").and_then(Value::as_str) else {
+        return false;
+    };
+    let args = hook.get("args").and_then(Value::as_array);
+    let words = args.into_iter().flatten().filter_map(Value::as_str);
+    let line = [command].into_iter().chain(words).collect::<Vec<_>>();
+    let line = line.join(" ");
+    match which {
+        Which::All => is_our_claude_hook_command(&line),
+        Which::Old => is_old_claude_hook_command(&line),
+    }
 }
 
 /// 매처 항목에서 우리 훅만 걸러 낸다. 남은 훅과 매처 속성(`matcher` 등)은 그대로 둔다.
@@ -218,15 +262,18 @@ fn strip_our_claude_hooks_from_matcher(entry: &Value, which: Which) -> (Option<V
     (Some(next), true)
 }
 
-/// 허용 규칙 `Bash(<명령> *)`의 명령(닫는 따옴표를 뗀 것).
+/// 허용 규칙 `Bash(<명령> *)` · `PowerShell(<명령> *)`의 명령(닫는 따옴표와 `.exe`를 뗀 것).
 fn allow_rule_command(entry: &str) -> Option<&str> {
-    let inner = entry.strip_prefix("Bash(")?.strip_suffix(" *)")?;
-    Some(inner.strip_suffix('\'').unwrap_or(inner))
+    let inner = entry
+        .strip_prefix("Bash(")
+        .or_else(|| entry.strip_prefix("PowerShell("))?
+        .strip_suffix(" *)")?;
+    let inner = inner.strip_suffix('\'').unwrap_or(inner);
+    Some(inner.strip_suffix(".exe").unwrap_or(inner))
 }
 
-fn is_our_claude_allow_rule(entry: &str, current_rule: &str) -> bool {
-    entry == current_rule
-        || allow_rule_command(entry).is_some_and(|c| c.ends_with("/ergane/bin/ergane"))
+fn is_our_claude_allow_rule(entry: &str) -> bool {
+    allow_rule_command(entry).is_some_and(|c| c.ends_with("/ergane/bin/ergane"))
         || is_old_claude_allow_rule(entry)
 }
 
@@ -237,12 +284,7 @@ fn is_old_claude_allow_rule(entry: &str) -> bool {
 
 fn claude_matcher_value(home: &HomeEnv, event: &str) -> Value {
     json!({
-        "hooks": [
-            {
-                "type": "command",
-                "command": hook_command(home, Harness::Claude, event),
-            }
-        ]
+        "hooks": [hook_entry(home, Harness::Claude, event)]
     })
 }
 
@@ -284,8 +326,8 @@ fn merge_claude_settings(home: &HomeEnv, existing: &Map<String, Value>) -> Map<S
     }
     merged.insert("hooks".into(), Value::Object(next_hooks));
 
-    // permissions.allow 병합: 옛 우리 규칙은 걷고 현재 규칙 하나만 둔다.
-    let current_rule = claude_allow_rule(home);
+    // permissions.allow 병합: 옛 우리 규칙은 걷고 지금 규칙만 둔다.
+    let current = claude_allow_rules(home);
     let mut permissions = merged
         .get("permissions")
         .and_then(Value::as_object)
@@ -298,18 +340,17 @@ fn merge_claude_settings(home: &HomeEnv, existing: &Map<String, Value>) -> Map<S
             arr.iter()
                 .filter(|v| {
                     v.as_str().is_none_or(|s| {
-                        s == current_rule || !is_our_claude_allow_rule(s, &current_rule)
+                        current.iter().any(|rule| rule == s) || !is_our_claude_allow_rule(s)
                     })
                 })
                 .cloned()
                 .collect()
         })
         .unwrap_or_default();
-    if !allow
-        .iter()
-        .any(|v| v.as_str() == Some(current_rule.as_str()))
-    {
-        allow.push(Value::String(current_rule));
+    for rule in current {
+        if !allow.iter().any(|v| v.as_str() == Some(rule.as_str())) {
+            allow.push(Value::String(rule));
+        }
     }
     permissions.insert("allow".into(), Value::Array(allow));
     merged.insert("permissions".into(), Value::Object(permissions));
@@ -346,12 +387,7 @@ fn has_flag(v: &Value, flag: &str) -> bool {
 
 fn codex_entry_value(home: &HomeEnv, event: &str) -> Value {
     json!({
-        "hooks": [
-            {
-                "type": "command",
-                "command": hook_command(home, Harness::Codex, event),
-            }
-        ],
+        "hooks": [hook_entry(home, Harness::Codex, event)],
         "_ergane_managed": true,
     })
 }
@@ -733,18 +769,8 @@ fn merge_agy_hooks(home: &HomeEnv, existing: &Map<String, Value>) -> Map<String,
         AGY_GROUP.into(),
         json!({
             "enabled": true,
-            "PreInvocation": [
-                {
-                    "type": "command",
-                    "command": hook_command(home, Harness::Agy, "PreInvocation"),
-                }
-            ],
-            "Stop": [
-                {
-                    "type": "command",
-                    "command": hook_command(home, Harness::Agy, "Stop"),
-                }
-            ],
+            "PreInvocation": [hook_entry(home, Harness::Agy, "PreInvocation")],
+            "Stop": [hook_entry(home, Harness::Agy, "Stop")],
             "_ergane_managed": true,
         }),
     );
@@ -800,7 +826,7 @@ pub fn install_hooks_with_clock(
 fn find_codex_managed_hook_index(
     root: &Map<String, Value>,
     event: &str,
-    expected_cmd: &str,
+    expected: &Value,
 ) -> Option<usize> {
     let arr = root
         .get("hooks")
@@ -814,10 +840,7 @@ fn find_codex_managed_hook_index(
                 .and_then(|o| o.get("hooks"))
                 .and_then(Value::as_array)
                 .and_then(|h| h.first())
-                .and_then(Value::as_object)
-                .and_then(|ho| ho.get("command"))
-                .and_then(Value::as_str)
-                == Some(expected_cmd)
+                .is_some_and(|hook| is_same_hook(hook, expected))
     })
 }
 
@@ -901,9 +924,9 @@ pub fn is_codex_hooks_trusted(home: &HomeEnv) -> bool {
     let Some(root) = read_json_object_quiet(&hooks_file) else {
         return false;
     };
-    let ups_cmd = hook_command(home, Harness::Codex, "UserPromptSubmit");
-    let stop_cmd = hook_command(home, Harness::Codex, "Stop");
-    let interrupt_cmd = hook_command(home, Harness::Codex, "Interrupt");
+    let ups_cmd = hook_entry(home, Harness::Codex, "UserPromptSubmit");
+    let stop_cmd = hook_entry(home, Harness::Codex, "Stop");
+    let interrupt_cmd = hook_entry(home, Harness::Codex, "Interrupt");
     let (Some(ups_idx), Some(stop_idx), Some(interrupt_idx)) = (
         find_codex_managed_hook_index(&root, "UserPromptSubmit", &ups_cmd),
         find_codex_managed_hook_index(&root, "Stop", &stop_cmd),
@@ -915,10 +938,20 @@ pub fn is_codex_hooks_trusted(home: &HomeEnv) -> bool {
     let Ok(toml) = std::fs::read_to_string(codex_config_toml_path(home)) else {
         return false;
     };
-    let trusted_keys = trusted_hooks_state_keys(&toml);
-    let mut candidate_paths = vec![hooks_file.to_string_lossy().into_owned()];
-    if let Ok(canon) = std::fs::canonicalize(&hooks_file) {
-        let s = canon.to_string_lossy().into_owned();
+    // 키는 `<훅 파일>:<이벤트>:<순번>:0`이고 훅 파일은 codex가 쓰는 운영체제의 모양이다.
+    let same_shape = |key: String| {
+        let at = key
+            .rmatch_indices(':')
+            .nth(2)
+            .map_or(key.len(), |(at, _)| at);
+        let (file, rest) = key.split_at(at);
+        format!("{}{rest}", ergane_platform::path::stored(Path::new(file)))
+    };
+    let trusted_keys = trusted_hooks_state_keys(&toml).into_iter().map(same_shape);
+    let trusted_keys: Vec<String> = trusted_keys.collect();
+    let mut candidate_paths = vec![ergane_platform::path::stored(&hooks_file)];
+    if let Ok(canon) = ergane_platform::path::real(&hooks_file) {
+        let s = ergane_platform::path::stored(&canon);
         if !candidate_paths.contains(&s) {
             candidate_paths.push(s);
         }
@@ -978,7 +1011,7 @@ fn remove_agy_groups(root: &mut Map<String, Value>, which: Which) -> bool {
 // ─── 상태 조회 (install.status) ───
 
 fn claude_event_installed(home: &HomeEnv, hooks: &Map<String, Value>, event: &str) -> bool {
-    let expected = hook_command(home, Harness::Claude, event);
+    let expected = hook_entry(home, Harness::Claude, event);
     hooks
         .get(event)
         .and_then(Value::as_array)
@@ -987,14 +1020,7 @@ fn claude_event_installed(home: &HomeEnv, hooks: &Map<String, Value>, event: &st
                 m.as_object()
                     .and_then(|o| o.get("hooks"))
                     .and_then(Value::as_array)
-                    .is_some_and(|inner| {
-                        inner.iter().any(|h| {
-                            h.as_object()
-                                .and_then(|ho| ho.get("command"))
-                                .and_then(Value::as_str)
-                                == Some(expected.as_str())
-                        })
-                    })
+                    .is_some_and(|inner| inner.iter().any(|h| is_same_hook(h, &expected)))
             })
         })
 }
@@ -1020,9 +1046,9 @@ pub fn is_hook_installed(home: &HomeEnv, harness: Harness) -> bool {
                 .all(|ev| claude_event_installed(home, hooks, ev))
         }
         Harness::Codex => {
-            let ups = hook_command(home, Harness::Codex, "UserPromptSubmit");
-            let stop = hook_command(home, Harness::Codex, "Stop");
-            let interrupt = hook_command(home, Harness::Codex, "Interrupt");
+            let ups = hook_entry(home, Harness::Codex, "UserPromptSubmit");
+            let stop = hook_entry(home, Harness::Codex, "Stop");
+            let interrupt = hook_entry(home, Harness::Codex, "Interrupt");
             let json_ok = find_codex_managed_hook_index(&root, "UserPromptSubmit", &ups).is_some()
                 && find_codex_managed_hook_index(&root, "Stop", &stop).is_some()
                 && find_codex_managed_hook_index(&root, "Interrupt", &interrupt).is_some();
@@ -1041,18 +1067,11 @@ pub fn is_hook_installed(home: &HomeEnv, harness: Harness) -> bool {
                 return false;
             }
             let has_cmd = |event: &str| {
-                let expected = hook_command(home, Harness::Agy, event);
+                let expected = hook_entry(home, Harness::Agy, event);
                 group
                     .get(event)
                     .and_then(Value::as_array)
-                    .is_some_and(|arr| {
-                        arr.iter().any(|h| {
-                            h.as_object()
-                                .and_then(|ho| ho.get("command"))
-                                .and_then(Value::as_str)
-                                == Some(expected.as_str())
-                        })
-                    })
+                    .is_some_and(|arr| arr.iter().any(|h| is_same_hook(h, &expected)))
             };
             has_cmd("PreInvocation") && has_cmd("Stop")
         }
@@ -1065,7 +1084,7 @@ pub fn inspect_hooks(home: &HomeEnv) -> Vec<InstallItem> {
         .into_iter()
         .map(|harness| InstallItem {
             harness,
-            path: hook_file_path(home, harness).to_string_lossy().into_owned(),
+            path: ergane_platform::path::stored(&hook_file_path(home, harness)),
             installed: is_hook_installed(home, harness),
             version: None,
         })
@@ -1077,12 +1096,15 @@ pub fn is_claude_allow_rule_installed(home: &HomeEnv) -> bool {
     let Some(root) = read_json_object_quiet(&path) else {
         return false;
     };
-    let expected = claude_allow_rule(home);
+    let expected = claude_allow_rules(home);
     root.get("permissions")
         .and_then(Value::as_object)
         .and_then(|p| p.get("allow"))
         .and_then(Value::as_array)
-        .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some(expected.as_str())))
+        .is_some_and(|arr| {
+            let has = |rule: &String| arr.iter().any(|v| v.as_str() == Some(rule.as_str()));
+            expected.iter().all(has)
+        })
 }
 
 pub fn is_codex_allow_rule_installed(home: &HomeEnv) -> bool {
@@ -1097,15 +1119,13 @@ pub fn inspect_allow_rules(home: &HomeEnv) -> Vec<InstallItem> {
     vec![
         InstallItem {
             harness: Harness::Claude,
-            path: hook_file_path(home, Harness::Claude)
-                .to_string_lossy()
-                .into_owned(),
+            path: ergane_platform::path::stored(&hook_file_path(home, Harness::Claude)),
             installed: is_claude_allow_rule_installed(home),
             version: None,
         },
         InstallItem {
             harness: Harness::Codex,
-            path: codex_rules_path(home).to_string_lossy().into_owned(),
+            path: ergane_platform::path::stored(&codex_rules_path(home)),
             installed: is_codex_allow_rule_installed(home),
             version: None,
         },
@@ -1114,7 +1134,7 @@ pub fn inspect_allow_rules(home: &HomeEnv) -> Vec<InstallItem> {
 
 // ─── 제거 (uninstall) ───
 
-fn strip_claude_settings(home: &HomeEnv, root: &mut Map<String, Value>, which: Which) -> bool {
+fn strip_claude_settings(root: &mut Map<String, Value>, which: Which) -> bool {
     let mut changed = false;
 
     if let Some(prev_hooks) = root.get("hooks").and_then(Value::as_object).cloned() {
@@ -1145,7 +1165,6 @@ fn strip_claude_settings(home: &HomeEnv, root: &mut Map<String, Value>, which: W
         }
     }
 
-    let current_rule = claude_allow_rule(home);
     if let Some(mut perms) = root.get("permissions").and_then(Value::as_object).cloned()
         && let Some(arr) = perms.get("allow").and_then(Value::as_array)
     {
@@ -1153,7 +1172,7 @@ fn strip_claude_settings(home: &HomeEnv, root: &mut Map<String, Value>, which: W
             .iter()
             .filter(|v| {
                 v.as_str().is_none_or(|s| match which {
-                    Which::All => !is_our_claude_allow_rule(s, &current_rule),
+                    Which::All => !is_our_claude_allow_rule(s),
                     Which::Old => !is_old_claude_allow_rule(s),
                 })
             })
@@ -1238,7 +1257,7 @@ pub(super) fn remove_hooks_and_rules(home: &HomeEnv, which: Which) -> (Vec<PathB
     };
 
     let claude = hook_file_path(home, Harness::Claude);
-    let done = modify_json_if_changed(&claude, |root| strip_claude_settings(home, root, which));
+    let done = modify_json_if_changed(&claude, |root| strip_claude_settings(root, which));
     note(claude, done);
 
     let codex_hooks = hook_file_path(home, Harness::Codex);

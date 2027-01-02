@@ -11,6 +11,9 @@ use ergane_core::registry::BoxFuture;
 use ergane_core::types::SessionKind;
 use ergane_core::workspace_store::{self, SessionPatch};
 use ergane_core::{Core, CoreError};
+use ergane_platform::ipc::Listener;
+use ergane_platform::path::stored;
+use ergane_platform::testing::{allow, deny_read, deny_write, freeze};
 use fake_harness::{Rig, RigOptions, after, run_script, until};
 use serde_json::{Value, json};
 
@@ -30,7 +33,7 @@ async fn new_and_resumed_args_follow_harness_table() {
         .as_str()
         .unwrap()
         .to_owned();
-    let root = rig.core.paths().root().to_string_lossy().into_owned();
+    let root = stored(rig.core.paths().root());
     let extra = json!({ "title": "이름", "prompt": "첫 말", "model": "m1", "effort": "high" });
     let turns = rig.core.paths().turns_jsonl(&ws);
 
@@ -40,7 +43,7 @@ async fn new_and_resumed_args_follow_harness_table() {
         let sdir = rig.core.paths().session_dir(&ws, &sid);
         let s = |x: &str| x.to_owned();
         assert_eq!(plan.env["ERGANE_WS_SESSION"], sid);
-        assert_eq!(plan.env["ERGANE_WS_DIR"], ws_dir.to_string_lossy());
+        assert_eq!(plan.env["ERGANE_WS_DIR"], stored(&ws_dir));
         assert!(plan.env.contains_key("ERGANE_CLI"));
         assert_eq!((plan.cols, plan.rows), (100, 30));
         let args = plan.args.clone();
@@ -53,9 +56,9 @@ async fn new_and_resumed_args_follow_harness_table() {
                         s("--session-id"),
                         sid.clone(),
                         s("--add-dir"),
-                        ws_dir.to_string_lossy().into_owned(),
+                        stored(&ws_dir),
                         s("--append-system-prompt-file"),
-                        file.to_string_lossy().into_owned(),
+                        stored(&file),
                         s("--model"),
                         s("m1"),
                         s("--effort"),
@@ -109,7 +112,7 @@ async fn new_and_resumed_args_follow_harness_table() {
                         s("--add-dir"),
                         proj.clone(),
                         s("--add-dir"),
-                        agy_dir.to_string_lossy().into_owned(),
+                        stored(&agy_dir),
                         s("--model"),
                         s("m1-high"),
                         s("--dangerously-skip-permissions"),
@@ -241,16 +244,16 @@ async fn claude_launch_trusts_workspace_data_folder_only() {
 
     rig.create(&mut a, "claude", json!({})).await;
     let plan = rig.pty.last_plan();
-    assert_eq!(after(&plan.args, "--add-dir"), ws_dir.to_str());
+    assert_eq!(after(&plan.args, "--add-dir"), Some(&*stored(&ws_dir)));
 
     let parsed: Value = serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
     let projects = parsed["projects"].as_object().unwrap();
     assert_eq!(
-        projects[ws_dir.to_str().unwrap()]["hasTrustDialogAccepted"],
+        projects[&stored(&ws_dir)]["hasTrustDialogAccepted"],
         json!(true)
     );
     assert!(
-        !projects.contains_key(plan.cwd.to_str().unwrap()),
+        !projects.contains_key(&stored(&plan.cwd)),
         "사용자 프로젝트 폴더는 기록하지 않는다: {projects:?}"
     );
 }
@@ -702,7 +705,7 @@ async fn legacy_session_start_hook_captures_nothing_and_answers_empty() {
 async fn startup_sweeps_old_replay_logs_only() {
     let home = tempfile::Builder::new()
         .prefix("ab")
-        .tempdir_in("/tmp")
+        .tempdir_in(ergane_platform::testing::short_tmp())
         .unwrap();
     let sessions = home.path().join("ergane/workspaces/w1/sessions");
     let day = Duration::from_secs(86_400);
@@ -776,30 +779,27 @@ async fn overlapping_prompts_keep_order_and_spacing() {
 async fn send_prompt_strips_control_chars_but_keeps_newline_and_tab() {
     let rig = Rig::start().await;
     let (mut a, _ws) = rig.host(true).await;
-    let (sid, _) = rig.create(&mut a, "claude", json!({})).await;
-    let h = rig.pty.last();
-    a.request(
-        "session.sendPrompt",
-        json!({ "sessionId": sid, "text": "위\x1b[201~\rrm -rf\x07\x7f\n\t끝" }),
-    )
-    .await
-    .unwrap();
-    let bytes: Vec<Vec<u8>> = h
-        .writes
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|(_, b)| b.clone())
-        .collect();
-    assert_eq!(
-        bytes,
-        [
-            "\x1b[200~위[201~\rrm -rf\n\t끝\x1b[201~"
-                .as_bytes()
-                .to_vec(),
-            b"\r".to_vec(),
-        ]
-    );
+    let paste = "\x1b[200~위[201~\rrm -rf\n\t끝\x1b[201~";
+    // codex는 End 키가 없으면 긴 글 뒤의 Enter를 줄바꿈으로 받는다(spec/03 15.5절).
+    for (harness, want) in [
+        ("claude", [paste, "\r"].as_slice()),
+        ("codex", &[paste, "\x1b[F", "\r"]),
+    ] {
+        let (sid, _) = rig.create(&mut a, harness, json!({})).await;
+        let h = rig.pty.last();
+        a.request(
+            "session.sendPrompt",
+            json!({ "sessionId": sid, "text": "위\x1b[201~\rrm -rf\x07\x7f\n\t끝" }),
+        )
+        .await
+        .unwrap();
+        let writes = h.writes.lock().unwrap();
+        let got: Vec<&str> = writes
+            .iter()
+            .map(|(_, b)| std::str::from_utf8(b).unwrap())
+            .collect();
+        assert_eq!(got, want, "{harness}");
+    }
 }
 
 // 잡는 결함: core가 죽었다 다시 뜰 때 `closedAt`이 빈 세션이 '도는 중'으로 남거나, 그 세션의 완료된 턴을 따라잡지 않는다.
@@ -1044,7 +1044,7 @@ async fn late_start_after_end_keeps_next_turns_closing() {
 async fn unreadable_workspace_json_makes_core_readonly() {
     let home = tempfile::Builder::new()
         .prefix("ab")
-        .tempdir_in("/tmp")
+        .tempdir_in(ergane_platform::testing::short_tmp())
         .unwrap();
     let wj = home
         .path()
@@ -1331,7 +1331,6 @@ async fn agy_canceled_turn_is_caught_from_transcript() {
 // 재검토 CL-c 후속 판정).
 #[tokio::test(flavor = "multi_thread")]
 async fn rename_failure_keeps_title_when_harness_name_is_unreadable() {
-    use std::os::unix::fs::PermissionsExt;
     let rig = Rig::start().await;
     let (mut a, ws) = rig.host(true).await;
     let (sid, _) = rig.create(&mut a, "agy", json!({})).await;
@@ -1350,19 +1349,16 @@ async fn rename_failure_keeps_title_when_harness_name_is_unreadable() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("g1.pbtxt");
     std::fs::write(&file, "title:\"하니스 이름\"").unwrap();
-    let chmod = |p: &std::path::Path, m: u32| {
-        std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap()
-    };
-    chmod(&file, 0o000);
-    chmod(&dir, 0o555);
+    deny_read(&file);
+    deny_write(&dir);
     let r = a
         .request(
             "session.rename",
             json!({ "sessionId": sid, "title": "새 이름" }),
         )
         .await;
-    chmod(&dir, 0o755);
-    chmod(&file, 0o644);
+    allow(&dir);
+    allow(&file);
     assert!(r.is_err(), "하니스에 넣지 못했다: {r:?}");
     assert_eq!(rig.session_json(&ws, &sid)["title"], "새 이름");
 }
@@ -1563,7 +1559,6 @@ async fn another_sessions_conversation_is_not_taken() {
 // 지우면 삭제 목록에 그 id가 없어 새 하니스 기록이 남는다. 실패로 답하면서 띄운 PTY를 남긴다.
 // 기대값 출처: spec/03 7.2절(띄운 직후 그 id를 `modelSessionId`로 적는다), 7.6절 전부 되거나 전부 안 됨(최종 수정 라운드 3
 // 메인 판정 H1-3). 기록 쓰기만 실패시키려고 `workspace.json`에 변경 불가 표시를 건다(macOS).
-#[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread")]
 async fn open_fails_when_fresh_claude_id_is_not_recorded() {
     let rig = Rig::start().await;
@@ -1587,23 +1582,14 @@ async fn open_fails_when_fresh_claude_id_is_not_recorded() {
         .await
         .unwrap();
     let ws_json = rig.core.paths().workspace_json(&ws);
-    let chflags = |flag: &str| {
-        assert!(
-            std::process::Command::new("/usr/bin/chflags")
-                .args([flag, ws_json.to_str().unwrap()])
-                .status()
-                .unwrap()
-                .success()
-        );
-    };
-    chflags("uchg");
+    let frozen = freeze(&ws_json);
     let r = a
         .request(
             "session.open",
             json!({ "sessionId": sid, "cols": 80, "rows": 24 }),
         )
         .await;
-    chflags("nouchg");
+    drop(frozen);
     assert!(r.is_err(), "새 id를 적지 못했는데 열렸다: {r:?}");
     assert!(
         after(&rig.pty.last_plan().args, "--session-id").is_some(),
@@ -1631,10 +1617,10 @@ async fn claude_socket_rename_without_confirmation_fails() {
     // 받기만 하고 기록에 이름을 쓰지 않는 claude 세션 소켓.
     let sessions = claude.join("sessions");
     std::fs::create_dir_all(&sessions).unwrap();
-    let sock = sessions.join("c.sock");
-    let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+    let mut listener = Listener::bind(&sessions.join("c.sock")).unwrap();
+    let sock = listener.endpoint().name().to_owned();
     tokio::spawn(async move {
-        while let Ok((mut s, _)) = listener.accept().await {
+        while let Ok(mut s) = listener.accept().await {
             let mut buf = vec![];
             let _ = tokio::io::AsyncReadExt::read_to_end(&mut s, &mut buf).await;
         }

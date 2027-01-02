@@ -3,16 +3,17 @@
 
 mod common;
 
+use ergane_platform::fs::stat;
+use ergane_platform::testing::write_fake;
 use std::collections::BTreeMap;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Barrier};
 use std::time::{Duration, SystemTime};
 
 use ergane_core::harness::Harness;
 use ergane_core::install::{
-    SelfInstallOutcome, codex_config_toml_path, codex_rules_path, hook_command, hook_file_path,
-    install_harness, install_hooks, install_hooks_with_clock, prepare_for_session, self_install,
+    SelfInstallOutcome, codex_config_toml_path, codex_rules_path, hook_entry, hook_file_path,
+    install_harness, install_hooks_with_clock, prepare_for_session, self_install,
     server_plugin_path, skill_file_path, skill_root_dir, tui_plugin_path, uninstall,
 };
 use ergane_core::launch_args::filter_launch_args;
@@ -20,7 +21,7 @@ use ergane_core::paths::HomeEnv;
 use ergane_core::templates::{
     CLEANUP_SKILL_DIR_NAME, COORDINATOR_SKILL_DIR_NAME, GUIDE_SKILL_DIR_NAME, InstructionsInput,
     ORCHESTRATION_SKILL_DIR_NAME, SKILL_DIR_NAME, SKILL_INSTALL_ORDER, SKILL_VERSION,
-    render_instructions, render_run_command, render_skill_files, render_skill_md,
+    render_instructions, render_run_command, render_skill_files_for, render_skill_md,
 };
 use ergane_core::trust::{trust_agy_workspace, trust_claude_folder};
 use ergane_core::types::Seat;
@@ -94,19 +95,20 @@ fn collect_tree_snapshots(root: &Path) -> BTreeMap<PathBuf, (Vec<u8>, SystemTime
 }
 
 fn write_fake_exe(path: &Path, version: &str, sleep_ms: u64, payload_tag: &str) {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).unwrap();
-    }
-    let delay = if sleep_ms > 0 {
-        format!("sleep 0.{sleep_ms:03}\n")
-    } else {
-        String::new()
-    };
-    let script = format!(
-        "#!/bin/sh\n# tag:{payload_tag}\n{delay}if [ \"$1\" = \"--version\" ]; then\n  echo '{version}'\n  exit 0\nfi\nexit 0\n"
+    let ms = sleep_ms.to_string();
+    write_fake(
+        path,
+        &[&["tag", payload_tag], &["sleep", &ms], &["out", version]],
     );
-    std::fs::write(path, script).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// `write_fake_exe`가 그 표지로 만든 것인가.
+fn has_tag(exe: &Path, payload_tag: &str) -> bool {
+    let tag = format!("tag\t{payload_tag}\0");
+    std::fs::read(exe)
+        .unwrap()
+        .windows(tag.len())
+        .any(|w| w == tag.as_bytes())
 }
 
 // 잡는 결함: launchArgs 필터·지시문·스킬 본문이 TS 기준 구현 또는 spec/04·05 원문 코드 블록에서 한 글자라도 어긋난다.
@@ -135,33 +137,29 @@ fn golden_pure_and_spec_blocks_match() {
     let spec = golden_json("spec_blocks.json");
     let cli_path = Path::new("/Users/O'Brien/my home/ergane/bin/ergane");
     let run = render_run_command(cli_path);
+    #[cfg(unix)]
     assert_eq!(run, "'/Users/O'\"'\"'Brien/my home/ergane/bin/ergane'");
     let skills = spec["skills"].as_object().unwrap();
     assert_eq!(skills.len(), SKILL_INSTALL_ORDER.len());
-    // 코디네이터를 껐을 때는 켰을 때와 다른 파일만 따로 적혀 있다(spec/04 1절).
-    let without = spec["skillsWithoutCoordinator"].as_object().unwrap();
-    for (dir, expected, on) in skills
-        .iter()
-        .map(|(dir, files)| (dir, files.clone(), true))
-        .chain(
-            skills
-                .iter()
-                .filter(|(dir, _)| *dir != COORDINATOR_SKILL_DIR_NAME)
-                .map(|(dir, files)| {
-                    let mut files = files.clone();
-                    for (path, body) in without
-                        .get(dir)
-                        .and_then(Value::as_object)
-                        .into_iter()
-                        .flatten()
-                    {
-                        files[path] = body.clone();
-                    }
-                    (dir, files, false)
-                }),
-        )
-    {
-        let actual: BTreeMap<String, String> = render_skill_files(dir, cli_path, on)
+    // 코디네이터를 껐을 때와 윈도우의 글은 다른 파일만 따로 적혀 있다(spec/04 1절).
+    let with = |changed: &str, dir: &str| {
+        let mut files = skills[dir].clone();
+        let changed = spec[changed].get(dir).and_then(Value::as_object);
+        for (path, body) in changed.into_iter().flatten() {
+            files[path] = body.clone();
+        }
+        files
+    };
+    let mut cases = vec![];
+    for (dir, files) in skills {
+        cases.push((dir, files.clone(), true, false));
+        cases.push((dir, with("skillsOnWindows", dir), true, true));
+        if dir != COORDINATOR_SKILL_DIR_NAME {
+            cases.push((dir, with("skillsWithoutCoordinator", dir), false, false));
+        }
+    }
+    for (dir, expected, on, windows) in cases {
+        let actual: BTreeMap<String, String> = render_skill_files_for(dir, cli_path, on, windows)
             .unwrap()
             .into_iter()
             .map(|f| (f.path.to_owned(), f.content))
@@ -179,7 +177,7 @@ fn golden_pure_and_spec_blocks_match() {
                 (path.clone(), body)
             })
             .collect();
-        assert_eq!(actual, expected, "{dir} {on}");
+        assert_eq!(actual, expected, "{dir} 코디네이터 {on} 윈도우 {windows}");
     }
 
     let g_idx = Path::new("/Users/a/ergane/global/profiles/default/index.md");
@@ -475,16 +473,21 @@ fn full_lifecycle_idempotence_foreign_preservation_legacy_cleanup_and_uninstall(
         claude_json["hooks"]["UserPromptSubmit"],
         json!([
             { "hooks": [{ "type": "command", "command": "echo user-ups" }] },
-            { "hooks": [{ "type": "command", "command": hook_command(&home, Harness::Claude, "UserPromptSubmit") }] }
+            { "hooks": [hook_entry(&home, Harness::Claude, "UserPromptSubmit")] }
         ])
     );
-    assert_eq!(
-        claude_json["permissions"]["allow"],
-        json!([
-            "Bash(git status)",
-            format!("Bash({} *)", home.installed_exe().display())
-        ])
-    );
+    #[cfg(unix)]
+    let allowed = json!([
+        "Bash(git status)",
+        format!("Bash({} *)", home.installed_exe().display())
+    ]);
+    #[cfg(windows)]
+    let allowed = json!([
+        "Bash(git status)",
+        "Bash(~/ergane/bin/ergane.exe *)",
+        "PowerShell(~/ergane/bin/ergane.exe *)"
+    ]);
+    assert_eq!(claude_json["permissions"]["allow"], allowed);
 
     let codex_json: Value = serde_json::from_str(
         &std::fs::read_to_string(hook_file_path(&home, Harness::Codex)).unwrap(),
@@ -502,7 +505,11 @@ fn full_lifecycle_idempotence_foreign_preservation_legacy_cleanup_and_uninstall(
         std::fs::read_to_string(codex_rules_path(&home)).unwrap(),
         format!(
             "prefix_rule(pattern=[\"{}\"], decision=\"allow\")\n",
-            home.installed_exe().display()
+            if cfg!(windows) {
+                "~/ergane/bin/ergane.exe".to_owned()
+            } else {
+                home.installed_exe().display().to_string()
+            }
         )
     );
 
@@ -698,15 +705,12 @@ fn self_install_concurrency_version_guards_and_legacy_bin_cleanup() {
 
     // 같은 버전으로 다시 돌리면 Unchanged이고 inode가 그대로다(재복사 없음).
     let installed_path = home.installed_exe();
-    let ino_before = std::fs::metadata(&installed_path).unwrap().ino();
+    let ino_before = stat(&installed_path).unwrap().id;
     assert_eq!(
         self_install(&home, &exe_a).unwrap(),
         SelfInstallOutcome::Unchanged
     );
-    assert_eq!(
-        std::fs::metadata(&installed_path).unwrap().ino(),
-        ino_before
-    );
+    assert_eq!(stat(&installed_path).unwrap().id, ino_before);
 
     // 더 새 버전(0.13.0)이면 덮어쓴다.
     let exe_newer = bundle_dir.join("ergane-0.13.0");
@@ -715,14 +719,10 @@ fn self_install_concurrency_version_guards_and_legacy_bin_cleanup() {
         self_install(&home, &exe_newer).unwrap(),
         SelfInstallOutcome::Installed
     );
-    assert!(
-        std::fs::read_to_string(&installed_path)
-            .unwrap()
-            .contains("tag:v0.13.0")
-    );
+    assert!(has_tag(&installed_path, "v0.13.0"));
 
     // 이미 더 새 버전(0.13.0)이 깔려 있으면 옛 버전(0.12.2, 0.12.9+dev...)은 newer-installed로 거절된다.
-    let ino_newer = std::fs::metadata(&installed_path).unwrap().ino();
+    let ino_newer = stat(&installed_path).unwrap().id;
     assert_eq!(
         self_install(&home, &exe_a).unwrap(),
         SelfInstallOutcome::NewerInstalled
@@ -738,7 +738,7 @@ fn self_install_concurrency_version_guards_and_legacy_bin_cleanup() {
         self_install(&home, &exe_old_dev).unwrap(),
         SelfInstallOutcome::NewerInstalled
     );
-    assert_eq!(std::fs::metadata(&installed_path).unwrap().ino(), ino_newer);
+    assert_eq!(stat(&installed_path).unwrap().id, ino_newer);
 }
 
 // 잡는 결함: 훅 설치 실패가 install.status·hooks.changed·hook-failed 알림으로 드러나지 않거나,
@@ -877,14 +877,14 @@ fn skill_uninstall_skips_symlinked_skill_dirs_and_files() {
     let outside_dir = tmp.path().join("outside_dir");
     std::fs::create_dir_all(&outside_dir).unwrap();
     std::fs::write(outside_dir.join("SKILL.md"), "outside dir skill").unwrap();
-    std::os::unix::fs::symlink(&outside_dir, root.join(SKILL_DIR_NAME)).unwrap();
+    ergane_platform::testing::symlink(&outside_dir, root.join(SKILL_DIR_NAME)).unwrap();
 
     // 실제 폴더 안의 SKILL.md가 바깥 파일로 가는 심링크.
     let outside_file = tmp.path().join("outside.md");
     std::fs::write(&outside_file, "outside file skill").unwrap();
     let orch = root.join(ORCHESTRATION_SKILL_DIR_NAME);
     std::fs::create_dir_all(&orch).unwrap();
-    std::os::unix::fs::symlink(&outside_file, orch.join("SKILL.md")).unwrap();
+    ergane_platform::testing::symlink(&outside_file, orch.join("SKILL.md")).unwrap();
 
     let removed = ergane_core::install::uninstall_skills(&home);
     assert!(removed.is_empty(), "심링크는 건너뛴다: {removed:?}");
@@ -898,10 +898,6 @@ fn skill_uninstall_skips_symlinked_skill_dirs_and_files() {
     );
     assert!(is_symlink(&root.join(SKILL_DIR_NAME)));
     assert!(is_symlink(&orch.join("SKILL.md")));
-}
-
-fn claude_hook_cmd(home: &HomeEnv, event: &str) -> String {
-    hook_command(home, Harness::Claude, event)
 }
 
 // 잡는 결함: 우리 훅과 사용자 훅이 한 매처에 섞여 있을 때 설치가 매처 전체(사용자 훅 포함)를 지운다.
@@ -935,7 +931,7 @@ fn claude_install_keeps_user_hooks_in_mixed_matchers() {
         after_install["hooks"]["Stop"],
         json!([
             { "matcher": "Bash", "timeout": 5, "hooks": [user_hook] },
-            { "hooks": [{ "type": "command", "command": claude_hook_cmd(&home, "Stop") }] }
+            { "hooks": [hook_entry(&home, Harness::Claude, "Stop")] }
         ])
     );
 }
@@ -949,7 +945,7 @@ fn claude_uninstall_keeps_user_hooks_in_mixed_matchers() {
     let path = hook_file_path(&home, Harness::Claude);
     let user_one = json!({"type": "command", "command": "echo user-one"});
     let user_two = json!({"type": "command", "command": "echo user-two"});
-    let ours = json!({"type": "command", "command": claude_hook_cmd(&home, "Stop")});
+    let ours = hook_entry(&home, Harness::Claude, "Stop");
     std::fs::write(
         &path,
         serde_json::to_string_pretty(&json!({
@@ -1114,9 +1110,7 @@ async fn prepare_and_repair_do_not_wait_for_a_hanging_installed_exe_version() {
     let t = TestCore::start().await;
     let mut host = t.host().await;
     let exe = t.core.home().installed_exe();
-    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
-    std::fs::write(&exe, "#!/bin/sh\nexec sleep 30\n").unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_fake(&exe, &[&["sleep", "30000"]]);
 
     tokio::time::timeout(
         Duration::from_secs(3),
@@ -1193,7 +1187,9 @@ fn cleanup_skill_is_rewritten_when_the_cli_path_changes() {
     ergane_core::install::install_skills(&home, Harness::Claude, true).unwrap();
 
     let body = std::fs::read_to_string(&path).unwrap();
-    assert!(body.contains(&*home.installed_root().join("global").to_string_lossy()));
+    assert!(body.contains(&ergane_platform::path::stored(
+        &home.installed_root().join("global")
+    )));
     assert!(!body.contains("/old/place"));
 }
 
@@ -1237,7 +1233,7 @@ fn install_removes_only_our_references_that_are_no_longer_shipped() {
     std::fs::write(&outside, marked).unwrap();
     std::fs::write(refs.join("dropped.md"), marked).unwrap();
     std::fs::write(refs.join("mine.md"), "# mine\n").unwrap();
-    std::os::unix::fs::symlink(&outside, refs.join("linked.md")).unwrap();
+    ergane_platform::testing::symlink(&outside, refs.join("linked.md")).unwrap();
 
     ergane_core::install::install_skills(&home, Harness::Claude, true).unwrap();
 
@@ -1248,6 +1244,7 @@ fn install_removes_only_our_references_that_are_no_longer_shipped() {
 }
 
 /// 발행된 AgentBridge 0.12.2가 남긴 모양의 저장 루트와 전역 설정을 만든다(태그 `v0.12.2`의 windowMarker·sessionOwner·hookInstaller).
+#[cfg(unix)]
 fn agentbridge_fixture(home: &HomeEnv, repo: &Path) -> PathBuf {
     let old = home.installed_root().with_file_name("agentbridge");
     let ws = old.join("workspaces/app-1a2b");
@@ -1270,6 +1267,7 @@ fn agentbridge_fixture(home: &HomeEnv, repo: &Path) -> PathBuf {
     old
 }
 
+#[cfg(unix)]
 fn sh_git(dir: &Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@t"])
@@ -1287,6 +1285,7 @@ fn sh_git(dir: &Path, args: &[&str]) -> String {
 
 // 잡는 결함: 옛 이름에서 넘어온 뒤 요약이 없어진 첨부 경로를 가리키거나, 격리 서브의 worktree·브랜치가 끊기거나, 옛 훅·규칙·스킬이
 // 새것과 함께 남거나 남의 훅까지 지워진다. 옮긴 직후 끊기면(표시만 남은 상태) 남은 단계를 건너뛴다.
+#[cfg(unix)]
 #[test]
 fn self_install_moves_agentbridge_data_and_resumes_after_interruption() {
     for interrupted in [false, true] {
@@ -1386,6 +1385,7 @@ fn self_install_moves_agentbridge_data_and_resumes_after_interruption() {
 
 // 잡는 결함: 아직 다시 불러오지 않은 창이 옛 폴더에 쓰는 중에 옮겨 대화가 둘로 갈라진다. 반대로 끝난 창의 pid를 남이 다시 쓰면
 // 영영 옮기지 못한다. 새 루트가 이미 있는데 덮거나 막는다.
+#[cfg(unix)]
 #[test]
 fn self_install_waits_for_live_agentbridge_windows_and_keeps_existing_root() {
     let me = std::process::id();
@@ -1446,6 +1446,7 @@ fn self_install_waits_for_live_agentbridge_windows_and_keeps_existing_root() {
 
 // 잡는 결함: `~/agentbridge`를 다른 자리에 두고 링크로 쓰던 사람이 알림 없이 빈 상태로 시작한다. 링크가 가리키는 디스크가 빠져
 // 있을 때 새로 시작해, 디스크를 다시 꽂아도 옮기지 않는다.
+#[cfg(unix)]
 #[test]
 fn self_install_moves_a_linked_agentbridge_root_and_stops_when_its_target_is_missing() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1455,7 +1456,7 @@ fn self_install_moves_a_linked_agentbridge_root_and_stops_when_its_target_is_mis
     let unplugged = tmp.path().join("unplugged");
     std::fs::create_dir(tmp.path().join("disk")).unwrap();
     std::fs::rename(&old, &elsewhere).unwrap();
-    std::os::unix::fs::symlink("disk/data", &old).unwrap();
+    ergane_platform::testing::symlink("disk/data", &old).unwrap();
     let exe = tmp.path().join("bundle/ergane");
     write_fake_exe(&exe, "0.13.0", 0, "new");
 
@@ -1479,6 +1480,7 @@ fn self_install_moves_a_linked_agentbridge_root_and_stops_when_its_target_is_mis
 
 // 잡는 결함: 하니스 설정 파일 하나를 고치지 못하면 나머지 하니스의 옛 훅이 남고 다시 시도하지 않는다. 다시 할 때 그사이
 // 설치한 새 훅까지 걷는다.
+#[cfg(unix)]
 #[test]
 fn self_install_cleans_the_other_harnesses_when_one_fails_and_retries_only_old_names() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1497,24 +1499,17 @@ fn self_install_cleans_the_other_harnesses_when_one_fails_and_retries_only_old_n
     let exe = tmp.path().join("bundle/ergane");
     write_fake_exe(&exe, "0.13.0", 0, "new");
 
-    let lock = |mode| {
-        std::fs::set_permissions(
-            claude.parent().unwrap(),
-            std::fs::Permissions::from_mode(mode),
-        )
-        .unwrap();
-    };
-    lock(0o555);
+    ergane_platform::testing::deny_write(claude.parent().unwrap());
     assert_eq!(
         self_install(&home, &exe).unwrap(),
         SelfInstallOutcome::Installed
     );
-    lock(0o755);
+    ergane_platform::testing::allow(claude.parent().unwrap());
     assert_eq!(std::fs::read_to_string(&agy).unwrap(), "{}");
     let log = std::fs::read_to_string(home.installed_root().join("logs/core.log")).unwrap();
     assert!(log.contains(&*claude.to_string_lossy()), "{log}");
 
-    install_hooks(&home, Harness::Agy).unwrap();
+    ergane_core::install::install_hooks(&home, Harness::Agy).unwrap();
     let installed = std::fs::read_to_string(&agy).unwrap();
     assert_eq!(
         self_install(&home, &exe).unwrap(),

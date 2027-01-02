@@ -11,13 +11,15 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ergane_platform::env::Program;
+
 use crate::cli_dispatch::valid_session_id;
 use crate::contracts::SpawnPlan;
 use crate::core::{Core, NewNotice, NoticeTarget};
 use crate::error::CoreError;
 use crate::harness::Harness;
 use crate::paths::HomeEnv;
-use crate::protocol::{NoticeKind, Text};
+use crate::protocol::{NoticeKind, TerminalShell, TerminalShellsResult, Text, methods};
 use crate::registry::{BoxFuture, Registry};
 use crate::types::{Seat, SessionKind};
 
@@ -30,8 +32,8 @@ pub const REMOTE_CONTROL_COMMAND: &str = "/remote-control";
 
 /// 하니스 실행 파일과 자식 환경을 얻는 자리.
 pub trait HarnessLocator: Send + Sync {
-    /// 하니스 실행 파일 절대 경로. 없으면 `None`.
-    fn resolve(&self, harness: Harness) -> BoxFuture<'static, Option<PathBuf>>;
+    /// 하니스를 띄울 실행 파일과 먼저 줄 인자. 없으면 `None`.
+    fn resolve(&self, harness: Harness) -> BoxFuture<'static, Option<Program>>;
     /// 자식 환경(로그인 셸 환경에서 API 키 넷을 뺀 것).
     fn env(&self) -> BoxFuture<'static, BTreeMap<String, String>>;
 }
@@ -40,7 +42,7 @@ pub trait HarnessLocator: Send + Sync {
 pub struct LoginShellLocator;
 
 impl HarnessLocator for LoginShellLocator {
-    fn resolve(&self, harness: Harness) -> BoxFuture<'static, Option<PathBuf>> {
+    fn resolve(&self, harness: Harness) -> BoxFuture<'static, Option<Program>> {
         Box::pin(crate::env_probe::resolve(harness))
     }
     fn env(&self) -> BoxFuture<'static, BTreeMap<String, String>> {
@@ -100,6 +102,8 @@ pub struct Launch {
     pub agy_csrf_token: Option<String>,
     /// 화면이 대화를 연 뒤 서버 API로 보낼 지시(opencode).
     pub api_prompt: Option<ApiPrompt>,
+    /// 명령줄에 다 들어가지 않아 화면이 뜬 뒤 붙여넣을 첫 지시(spec/03 15.4절).
+    pub late_prompt: Option<String>,
 }
 
 /// 서버 API로 보낼 첫 지시와, 내용까지 실을 파일의 `file://` 주소.
@@ -109,17 +113,11 @@ pub struct ApiPrompt {
     pub files: Vec<String>,
 }
 
-/// 셸 세션의 셸: 요청의 셸, 없으면 `$SHELL`, 그것도 없으면 `/bin/zsh`(spec/03 7.1절).
+/// 셸 세션의 셸: 요청의 셸, 없으면 그 운영체제의 기본 셸(spec/03 7.1 · 15.4절).
 pub fn shell_program(requested: Option<&str>, env: &BTreeMap<String, String>) -> PathBuf {
     requested
         .filter(|s| !s.is_empty())
-        .or_else(|| {
-            env.get("SHELL")
-                .map(String::as_str)
-                .filter(|s| !s.is_empty())
-        })
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/bin/zsh"))
+        .map_or_else(|| ergane_platform::shell::default_shell(env), PathBuf::from)
 }
 
 fn base_env(mut env: BTreeMap<String, String>) -> BTreeMap<String, String> {
@@ -164,6 +162,7 @@ pub async fn plan(
             command_after_turn_start: None,
             agy_csrf_token: None,
             api_prompt: None,
+            late_prompt: None,
         });
     };
     let Some(program) = locator.resolve(harness).await else {
@@ -188,9 +187,9 @@ pub async fn plan(
     env.insert("ERGANE_WS_SESSION".into(), req.session_id.clone());
     env.insert(
         "ERGANE_WS_DIR".into(),
-        ws_dir.to_string_lossy().into_owned(),
+        ergane_platform::path::stored(&ws_dir),
     );
-    env.insert("ERGANE_CLI".into(), cli.to_string_lossy().into_owned());
+    env.insert("ERGANE_CLI".into(), ergane_platform::path::stored(&cli));
 
     let mut user = crate::launch_args::filter_for_session(core, harness, &req.launch_args);
     let prior = req.model_session_id.clone();
@@ -208,17 +207,26 @@ pub async fn plan(
     let req = &req;
     let instructions = instruction_args(core, harness, req, &ws_dir, &cli).await;
 
-    let built = build_args(
-        core.home(),
-        harness,
-        &ArgsInput {
+    let build = |req: &LaunchReq| {
+        let input = ArgsInput {
             req,
             user: &user,
             instructions: &instructions,
             ws_dir: &ws_dir,
             storage_root: core.paths().root(),
-        },
-    );
+        };
+        build_args(core.home(), harness, &input)
+    };
+    let mut built = build(req);
+    let mut late_prompt = None;
+    if harness != Harness::Opencode
+        && req.prompt.is_some()
+        && !core.pty_host().fits(&program, &built.args)
+    {
+        let mut without = req.clone();
+        late_prompt = without.prompt.take();
+        built = build(&without);
+    }
     // claude는 `--add-dir`로 넘기는 워크스페이스 데이터 폴더를 처음 보면 세션마다 추가 여부를 묻는다. 미리 신뢰로 기록한다.
     // 사용자 프로젝트 폴더(cwd)는 기록하지 않는다. 실패해도 로그만 남기고 띄운다(spec/03 7.2절).
     if harness == Harness::Claude
@@ -235,11 +243,13 @@ pub async fn plan(
         continued = opencode::prepare(core, &program, &outer_env, req).await?;
         opencode::disable_own_tabs(&mut env);
     }
-    let mut args = built.args;
+    let mut args = program.lead.clone();
+    let lead = args.len();
+    args.extend(built.args);
     if let Some(home) = &hermes_home {
         let (key, value) = crate::hermes_gateway::home_env(home);
         env.insert(key.into(), value);
-        args.splice(0..0, crate::hermes_gateway::profile_args(home));
+        args.splice(lead..lead, crate::hermes_gateway::profile_args(home));
     }
     let mut agy_csrf_token = None;
     if harness == Harness::Agy {
@@ -249,7 +259,7 @@ pub async fn plan(
     }
     Ok(Launch {
         plan: SpawnPlan {
-            program,
+            program: program.exe,
             args,
             env,
             cwd: req.cwd.clone(),
@@ -276,6 +286,7 @@ pub async fn plan(
                     .map(String::from)
                     .collect(),
             }),
+        late_prompt,
     })
 }
 
@@ -410,7 +421,7 @@ pub fn build_args(home: &HomeEnv, harness: Harness, i: &ArgsInput<'_>) -> BuiltA
                 None => ["--resume".into(), claude_id.into()],
                 Some(id) => ["--session-id".into(), id],
             });
-            a.extend(["--add-dir".into(), i.ws_dir.to_string_lossy().into_owned()]);
+            a.extend(["--add-dir".into(), ergane_platform::path::stored(i.ws_dir)]);
             a.extend(i.instructions.iter().cloned());
             a.extend(model);
             if fresh && let Some(t) = req.title.as_deref().filter(|t| !t.is_empty()) {
@@ -465,7 +476,7 @@ pub fn build_args(home: &HomeEnv, harness: Harness, i: &ArgsInput<'_>) -> BuiltA
                     .cloned(),
             );
             if !req.cwd.as_os_str().is_empty() {
-                a.extend(["--add-dir".into(), req.cwd.to_string_lossy().into_owned()]);
+                a.extend(["--add-dir".into(), ergane_platform::path::stored(&req.cwd)]);
             }
             a.extend(i.instructions.iter().cloned());
             a.extend(model);
@@ -579,14 +590,13 @@ pub fn parse_writable_roots(toml: &str) -> Vec<String> {
     let Some(body) = array_re.captures(&joined).map(|c| c[1].to_owned()) else {
         return vec![];
     };
-    let string_re = regex::Regex::new(r#""([^"]*)"|'([^']*)'"#).expect("regex");
+    let string_re = regex::Regex::new(r#"("(?:[^"\\]|\\.)*")|'([^']*)'"#).expect("regex");
     string_re
         .captures_iter(&body)
-        .map(|c| {
-            c.get(1)
-                .or_else(|| c.get(2))
-                .map_or("", |m| m.as_str())
-                .to_owned()
+        .map(|c| match (c.get(1), c.get(2)) {
+            // 큰따옴표 안의 이스케이프는 JSON과 같다.
+            (Some(s), _) => serde_json::from_str(s.as_str()).unwrap_or_default(),
+            (_, literal) => literal.map_or("", |m| m.as_str()).to_owned(),
         })
         .filter(|s| !s.is_empty())
         .collect()
@@ -594,7 +604,7 @@ pub fn parse_writable_roots(toml: &str) -> Vec<String> {
 
 /// `-c sandbox_workspace_write.writable_roots=[...]` 한 쌍. `-c`는 배열을 덮어쓰므로 기존 값에 저장소 루트를 합친다.
 pub fn writable_roots_args(storage_root: &Path, existing: &[String]) -> Vec<String> {
-    let root = storage_root.to_string_lossy().into_owned();
+    let root = ergane_platform::path::stored(storage_root);
     let mut roots = existing.to_vec();
     if !roots.contains(&root) {
         roots.push(root);
@@ -609,7 +619,27 @@ pub fn writable_roots_args(storage_root: &Path, existing: &[String]) -> Vec<Stri
 }
 
 /// 처리기는 `sessions::register`가 공유 상태와 함께 건다.
-pub fn register(_r: &mut Registry) {}
+/// 이 기기에서 고를 수 있는 셸.
+async fn terminal_shells() -> TerminalShellsResult {
+    let env = ergane_platform::env::user_env().await;
+    let text = |path: &Path| ergane_platform::path::stored(path);
+    TerminalShellsResult {
+        shells: ergane_platform::shell::shells(&env)
+            .into_iter()
+            .map(|s| TerminalShell {
+                path: text(&s.path),
+                name: s.name,
+            })
+            .collect(),
+        default: text(&ergane_platform::shell::default_shell(&env)),
+    }
+}
+
+pub fn register(r: &mut Registry) {
+    r.handle::<methods::TerminalShells, _, _>(
+        |_ctx, _p| async move { Ok(terminal_shells().await) },
+    );
+}
 
 #[cfg(test)]
 mod tests {
@@ -658,6 +688,13 @@ mod tests {
         assert_eq!(
             parse_writable_roots("sandbox_workspace_write.writable_roots = [\"/d\"]\n"),
             ["/d"]
+        );
+        // `\\`는 `\` 한 글자다. 풀지 않으면 `-c`에 다시 적을 때 겹으로 늘어 없는 폴더가 된다.
+        assert_eq!(
+            parse_writable_roots(
+                "sandbox_workspace_write.writable_roots = [\"C:\\\\a\", 'D:\\b']\n"
+            ),
+            ["C:\\a", "D:\\b"]
         );
     }
 

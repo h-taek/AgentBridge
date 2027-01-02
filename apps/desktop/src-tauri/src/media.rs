@@ -18,7 +18,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use crate::error::{AppError, AppResult};
 use crate::remote::host::Hosts;
-use crate::remote::{Remotes, random_hex, wire};
+use crate::remote::{Remotes, wire};
 
 pub const SCHEME: &str = "abmedia";
 /// 범위 요청 하나에 주는 상한. 웹 엔진이 이어서 다시 부른다.
@@ -33,7 +33,7 @@ const SVG_POLICY: &str =
 struct Key(String);
 
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
-    app.manage(Key(random_hex(32)));
+    app.manage(Key(ergane_platform::random::hex(32)?));
     Ok(())
 }
 

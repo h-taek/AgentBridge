@@ -1,5 +1,7 @@
 //! 모니터 항목 검증 경계값, 보관, 명령 출력.
 
+use std::sync::LazyLock;
+
 use serde_json::{Value, json};
 
 use super::*;
@@ -244,7 +246,7 @@ async fn desktop_only_gate() {
     .unwrap();
     attach_screen(&fx_w.core, &fx_w.viewers, Some(App::Vscode), "main");
     let r = fx_w
-        .run(&["monitor", "watch", "c", "--every", "1", "--cmd", COUNTER])
+        .run(&["monitor", "watch", "c", "--every", "1", "--cmd", &COUNTER])
         .await;
     assert_eq!(r.exit_code, 2, "{}", r.stderr);
     assert_eq!(
@@ -547,14 +549,9 @@ fn colors_take_only_hex() {
     assert_eq!(series[0].color.as_deref(), Some("#123456"));
 }
 
-fn alive(pid: i32) -> bool {
-    // SAFETY: 신호 0은 존재만 본다.
-    unsafe { libc::kill(pid, 0) == 0 }
-}
-
-async fn gone(pid: i32) -> bool {
+async fn gone(pid: u32) -> bool {
     for _ in 0..40 {
-        if !alive(pid) {
+        if !ergane_platform::process::alive(pid) {
             return true;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -566,43 +563,43 @@ async fn gone(pid: i32) -> bool {
 #[tokio::test]
 async fn run_once_reads_the_item_and_leaves_no_process_behind() {
     use std::time::Duration;
+    // 차례로: 자식을 남기고 항목을 내는 명령, 자식과 함께 끝나지 않는 명령, 오류 글을 내고 3으로 끝나는 명령, 그것들의 시한(초).
+    let (leaves, hangs, fails, secs) = if cfg!(windows) {
+        (
+            r#"$p = Start-Process ping '-n 30 127.0.0.1' -PassThru -WindowStyle Hidden; Set-Content bg $p.Id; '{"kind":"text","title":"t","text":"ok"}'"#,
+            "$p = Start-Process ping '-n 30 127.0.0.1' -PassThru -WindowStyle Hidden; Set-Content slow $p.Id; Start-Sleep 30",
+            "[Console]::Error.WriteLine('nope'); exit 3",
+            5,
+        )
+    } else {
+        (
+            r#"sleep 30 >/dev/null 2>&1 & echo $! > bg; echo '{"kind":"text","title":"t","text":"ok"}'"#,
+            "sleep 30 & echo $! > slow; wait",
+            "echo nope >&2; exit 3",
+            1,
+        )
+    };
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path();
-    let item = watch::run_once(
-        r#"sleep 30 >/dev/null 2>&1 & echo $! > bg; echo '{"kind":"text","title":"t","text":"ok"}'"#,
-        cwd,
-        "k",
-        Duration::from_secs(5),
-    )
-    .await
-    .unwrap();
-    assert!(matches!(item.body, MonitorBody::Text { ref text } if text == "ok"));
-    let bg: i32 = std::fs::read_to_string(cwd.join("bg"))
-        .unwrap()
-        .trim()
-        .parse()
+    let left = |file: &str| -> u32 {
+        let pid = std::fs::read_to_string(cwd.join(file)).unwrap();
+        pid.trim().parse().unwrap()
+    };
+    let item = watch::run_once(leaves, cwd, "k", Duration::from_secs(5))
+        .await
         .unwrap();
-    assert!(gone(bg).await, "명령이 끝난 뒤 남은 자식");
+    assert!(matches!(item.body, MonitorBody::Text { ref text } if text == "ok"));
+    assert!(gone(left("bg")).await, "명령이 끝난 뒤 남은 자식");
 
     let started = std::time::Instant::now();
-    let e = watch::run_once(
-        "sleep 30 & echo $! > slow; wait",
-        cwd,
-        "k",
-        Duration::from_secs(1),
-    )
-    .await
-    .unwrap_err();
-    assert!(e.contains("1초 안에 끝나지 않았다"), "{e}");
-    assert!(started.elapsed() < Duration::from_secs(5));
-    let slow: i32 = std::fs::read_to_string(cwd.join("slow"))
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    assert!(gone(slow).await, "시간을 넘긴 명령의 자식");
+    let e = watch::run_once(hangs, cwd, "k", Duration::from_secs(secs))
+        .await
+        .unwrap_err();
+    assert!(e.contains(&format!("{secs}초 안에 끝나지 않았다")), "{e}");
+    assert!(started.elapsed() < Duration::from_secs(secs + 4));
+    assert!(gone(left("slow")).await, "시간을 넘긴 명령의 자식");
 
-    let e = watch::run_once("echo nope >&2; exit 3", cwd, "k", Duration::from_secs(5))
+    let e = watch::run_once(fails, cwd, "k", Duration::from_secs(5))
         .await
         .unwrap_err();
     assert_eq!(e, "명령이 3로 끝났다: nope");
@@ -625,7 +622,11 @@ fn fx_with_folder() -> (Fx, tempfile::TempDir) {
 }
 
 /// 한 번 돌 때마다 폴더의 `n`을 하나 올리고 그 수를 글 항목으로 낸다.
-const COUNTER: &str = r#"n=$(cat n 2>/dev/null || echo 0); n=$((n+1)); echo $n > n; printf '{"kind":"text","title":"t","text":"%s"}' $n"#;
+/// 작업 폴더의 `n`을 하나 올리고 그 수를 글로 내는 명령.
+static COUNTER: LazyLock<String> = LazyLock::new(|| {
+    let exe = ergane_platform::testing::fake_exe();
+    format!("{} count --", crate::templates::render_run_command(&exe))
+});
 
 fn count(folder: &std::path::Path) -> u32 {
     std::fs::read_to_string(folder.join("n"))
@@ -639,7 +640,7 @@ fn count(folder: &std::path::Path) -> u32 {
 async fn watch_command_runs_once_and_set_drops_it() {
     let (fx, folder) = fx_with_folder();
     let r = fx
-        .run(&["monitor", "watch", "c", "--every", "2", "--cmd", COUNTER])
+        .run(&["monitor", "watch", "c", "--every", "2", "--cmd", &COUNTER])
         .await;
     assert_eq!(
         (r.exit_code, r.stdout.as_str()),
@@ -652,7 +653,7 @@ async fn watch_command_runs_once_and_set_drops_it() {
     assert_eq!(
         items[0].watch,
         Some(MonitorWatch {
-            cmd: COUNTER.into(),
+            cmd: COUNTER.clone(),
             every: 2
         })
     );
@@ -680,10 +681,10 @@ async fn watch_command_runs_once_and_set_drops_it() {
 #[tokio::test]
 async fn apply_watch_keeps_value_on_failure_and_skips_replaced_items() {
     let (fx, _folder) = fx_with_folder();
-    fx.run(&["monitor", "watch", "c", "--every", "5", "--cmd", COUNTER])
+    fx.run(&["monitor", "watch", "c", "--every", "5", "--cmd", &COUNTER])
         .await;
     let w = MonitorWatch {
-        cmd: COUNTER.into(),
+        cmd: COUNTER.clone(),
         every: 5,
     };
     assert!(apply_watch(&fx.core, "w1", "c", &w, Err("끊김".into())));
@@ -763,7 +764,7 @@ async fn watches_run_only_while_a_host_has_the_monitor_open() {
     use std::sync::Arc;
     let (fx, folder) = fx_with_folder();
     let dir = folder.path();
-    fx.run(&["monitor", "watch", "c", "--every", "1", "--cmd", COUNTER])
+    fx.run(&["monitor", "watch", "c", "--every", "1", "--cmd", &COUNTER])
         .await;
     assert!(stays_still(dir, 1500).await, "연 화면이 없으면 돌지 않는다");
 

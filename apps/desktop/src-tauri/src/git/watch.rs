@@ -66,7 +66,7 @@ pub fn relevant(rel: &Path) -> bool {
 }
 
 fn real(p: &Path) -> PathBuf {
-    p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
+    ergane_platform::path::real(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
 /// 추적 목록을 다시 읽는 함수. 오래 걸릴 수 있어 알림과 따로 다른 스레드에서 돈다.

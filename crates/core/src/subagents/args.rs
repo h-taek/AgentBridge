@@ -53,7 +53,7 @@ pub fn parse(args: &[String], shape: &Shape) -> Result<Parsed, CoreError> {
             let own = |v: &str| shape.flags.contains(&v) || shape.values.contains(&v);
             match args.get(i) {
                 Some(v) if !v.starts_with("--") || (tok == "--args" && !own(v)) => {
-                    p.values.insert(tok.to_owned(), v.clone());
+                    p.values.insert(tok.to_owned(), crate::cli::args::value(v));
                     i += 1;
                 }
                 _ => return Err(CoreError::invalid(format!("{tok}에 값이 없다"))),

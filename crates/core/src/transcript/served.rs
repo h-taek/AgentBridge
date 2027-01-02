@@ -288,7 +288,7 @@ mod tests {
     async fn turns_after_an_undo_are_recorded_once() {
         let home = tempfile::Builder::new()
             .prefix("ab")
-            .tempdir_in("/tmp")
+            .tempdir_in(ergane_platform::testing::short_tmp())
             .unwrap();
         let (core, rows, _, target) = rig(home.path()).await;
         let chatted = default_last_chatted();
@@ -311,7 +311,7 @@ mod tests {
     async fn a_turn_not_written_yet_is_read_again() {
         let home = tempfile::Builder::new()
             .prefix("ab")
-            .tempdir_in("/tmp")
+            .tempdir_in(ergane_platform::testing::short_tmp())
             .unwrap();
         let (core, rows, _, target) = rig(home.path()).await;
         let chatted = default_last_chatted();
@@ -331,7 +331,7 @@ mod tests {
     async fn a_read_overtaken_by_another_is_thrown_away() {
         let home = tempfile::Builder::new()
             .prefix("ab")
-            .tempdir_in("/tmp")
+            .tempdir_in(ergane_platform::testing::short_tmp())
             .unwrap();
         let (core, rows, meanwhile, target) = rig(home.path()).await;
         rows.lock().unwrap().insert("ses_a".into(), turn("1"));

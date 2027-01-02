@@ -12,6 +12,7 @@ import type {
   ErrorKind,
   Event,
   HelloResult,
+  Platform,
   HostWorkspace,
   HostWorkspacesSetResult,
   MethodName,
@@ -84,7 +85,7 @@ const DEFAULT_TIMING: Timing = {
 };
 
 export interface CoreClientOptions {
-  sockPath: string;
+  sockPath: string | (() => string | null);
   app: App;
   /** 익스텐션 버전(hello `appVersion`, spec/03 5.2절). 업데이트 안내 문서를 고르는 데 쓴다. */
   appVersion: string;
@@ -112,6 +113,7 @@ export type CoreClientState = 'idle' | 'connecting' | 'waiting' | 'ready' | 'upd
 export interface ConnectedInfo {
   hostId: string;
   coreVersion: string;
+  platform?: Platform;
   /** host.workspaces.set 답. 폴더가 없으면 빈 배열. */
   workspaces: HostWorkspace[];
   /** 끊겼다가 다시 붙었으면 참. */
@@ -588,8 +590,10 @@ export class CoreClient {
 
   private async open(): Promise<Connection | null> {
     if (this.disposed) return null;
+    const path = typeof this.opts.sockPath === 'function' ? this.opts.sockPath() : this.opts.sockPath;
+    if (!path) return null;
     const c = await Connection.open(
-      this.opts.sockPath,
+      path,
       this.dispatch,
       (s) => {
         this.connecting = s;
@@ -754,6 +758,7 @@ export class CoreClient {
     const info: ConnectedInfo = {
       hostId: hello.hostId ?? '',
       coreVersion: hello.coreVersion,
+      platform: hello.platform,
       workspaces,
       reconnect: this.everConnected,
     };

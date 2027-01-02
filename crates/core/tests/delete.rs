@@ -1,14 +1,13 @@
 //! 세션 삭제와 하니스 쪽 대화 데이터 삭제, 뜰 때 복구(spec/03 7.6절, spec/02 2.1절).
 //!
-//! 하니스 쪽 명령(codex `delete --force <id>`, agy `conversations clean -y <id>`)은 이 파일이 임시 HOME에 쓰는 가짜 스크립트다.
-//! 스크립트는 `$HOME/fake-delete`의 줄(`sleep=<초>`, `fail=1`, `noise=1`)을 읽는다. core가 죽은 것은 시험 전용 멈춤 지점
+//! 하니스 쪽 명령(codex `delete --force <id>`, agy `conversations clean -y <id>`)은 가짜 프로그램(`tests/fake`)이 한다.
+//! 가짜는 임시 HOME의 `fake-delete`의 줄(`sleep=<초>`, `fail=1`, `noise=1`)을 읽는다. core가 죽은 것은 시험 전용 멈춤 지점
 //! (`harness_delete::set_crash_point`)에서 삭제가 손을 놓은 뒤 core를 내리고 같은 HOME으로 다시 띄워 흉내 낸다.
 
 mod common;
 mod fake_harness;
 
 use std::collections::BTreeMap;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -26,50 +25,27 @@ use ergane_core::harness_delete::{self, CrashPoint};
 use ergane_core::protocol::CloseReason;
 use ergane_core::registry::BoxFuture;
 use ergane_core::workspace_store::{self, SessionPatch};
+use ergane_platform::testing::{allow, deny_read, deny_write, fake};
 use fake_harness::{Rig, RigOptions, until};
 use serde_json::{Value, json};
 
-const CODEX: &str = r#"#!/bin/sh
-# 가짜 codex: delete --force <id>
-[ "$1" = delete ] || exit 64
-mode="$(cat "$HOME/fake-delete" 2>/dev/null)"
-s="$(printf '%s\n' "$mode" | sed -n 's/^sleep=//p')"
-[ -n "$s" ] && sleep "$s"
-if printf '%s\n' "$mode" | grep -q '^noise=1'; then head -c 300000 /dev/zero | tr '\000' x >&2; fi
-if printf '%s\n' "$mode" | grep -q '^fail=1'; then echo "codex: 지우지 못했다" >&2; exit 1; fi
-find "$HOME/.codex/sessions" -name "rollout-*-$3.jsonl" -exec rm -f {} +
-echo "Deleted session $3."
-"#;
-
-const AGY: &str = r#"#!/bin/sh
-# 가짜 agy: conversations clean -y <id>. 실제 agy 1.5.31처럼 대화 파일(.db·옛 형식 .pb)이 없으면 not found로 실패하고,
-# 있으면 둘 다와 presence를 지운다(research/01 '하니스 삭제 명령 실측').
-[ "$1 $2" = "conversations clean" ] || exit 64
-mode="$(cat "$HOME/fake-delete" 2>/dev/null)"
-if printf '%s\n' "$mode" | grep -q '^fail=1'; then echo "agy: 지우지 못했다" >&2; exit 1; fi
-d="$HOME/.gemini/antigravity-cli"
-if [ ! -e "$d/conversations/$4.db" ] && [ ! -e "$d/conversations/$4.pb" ]; then
-  echo "Error: conversation \"$4\" not found" >&2; exit 1
-fi
-rm -f "$d/conversations/$4.db" "$d/conversations/$4.pb" "$d/presence/$4.lock"
-echo "Deleted 1 conversation(s)"
-"#;
-
 struct DeleteLocator {
-    bin: PathBuf,
     home: PathBuf,
 }
 
 impl HarnessLocator for DeleteLocator {
-    fn resolve(&self, harness: Harness) -> BoxFuture<'static, Option<PathBuf>> {
-        let p = self.bin.join(harness.as_str());
+    fn resolve(
+        &self,
+        harness: Harness,
+    ) -> BoxFuture<'static, Option<ergane_platform::env::Program>> {
+        let p = fake(&[&[&format!("delete-{harness}")]]);
         Box::pin(async move { Some(p) })
     }
     fn env(&self) -> BoxFuture<'static, BTreeMap<String, String>> {
-        let env = BTreeMap::from([
-            ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
-            ("HOME".to_owned(), self.home.to_string_lossy().into_owned()),
-        ]);
+        let env = BTreeMap::from([(
+            ergane_platform::env::HOME_VAR.to_owned(),
+            self.home.to_string_lossy().into_owned(),
+        )]);
         Box::pin(async move { env })
     }
 }
@@ -84,17 +60,9 @@ async fn rig_with(home: Option<tempfile::TempDir>, o: RigOptions) -> Rig {
         Some(h) => Rig::start_in(h, o).await,
         None => Rig::start_with(o).await,
     };
-    let bin = rig.home.path().join("fake-bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    for (name, body) in [("codex", CODEX), ("agy", AGY)] {
-        let f = bin.join(name);
-        std::fs::write(&f, body).unwrap();
-        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
     harness_delete::set_locator(
         &rig.core,
         Arc::new(DeleteLocator {
-            bin,
             home: rig.home.path().to_path_buf(),
         }),
     );
@@ -308,7 +276,7 @@ async fn failures_change_nothing() {
         .path()
         .join(format!(".claude/projects/-c/{sid}.jsonl"));
     std::fs::create_dir_all(link.parent().unwrap()).unwrap();
-    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    ergane_platform::testing::symlink(&outside, &link).unwrap();
     let e = delete(&mut host, &sid).await.unwrap_err();
     assert_eq!(kind(&e), "failed");
     assert_kept(&rig, &ws, &sid, &h);
@@ -317,9 +285,9 @@ async fn failures_change_nothing() {
 
     // 이동 실패: 둘째 폴더를 읽기 전용으로. 첫 폴더에서 옮긴 것이 되돌아온다.
     let ro = rig.home.path().join(".claude/projects/-b");
-    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+    deny_write(&ro);
     let e = delete(&mut host, &sid).await.unwrap_err();
-    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
+    allow(&ro);
     assert_eq!(kind(&e), "failed");
     assert_kept(&rig, &ws, &sid, &h);
 
@@ -368,7 +336,7 @@ async fn agy_presence_lock_is_busy() {
 
     // 이 core가 돌리는 세션인데 다른 프로세스가 잠금을 쥐었다: 세션을 끝낸 뒤 busy.
     let holder = std::fs::File::open(&lock).unwrap();
-    rustix::fs::flock(&holder, rustix::fs::FlockOperation::LockExclusive).unwrap();
+    holder.lock().unwrap();
     let e = delete(&mut host, &sid).await.unwrap_err();
     assert_eq!(
         (kind(&e), e["message"].as_str().unwrap()),
@@ -723,10 +691,6 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
-fn chmod(p: &Path, mode: u32) {
-    std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
-}
-
 fn read_record(rig: &Rig, sid: &str) -> Value {
     serde_json::from_slice(&std::fs::read(rig.core.paths().trash_delete_json(sid)).unwrap())
         .unwrap()
@@ -837,9 +801,9 @@ async fn unreadable_harness_dirs_are_errors() {
     let (sid, _) = rig.create(&mut host, "claude", json!({})).await;
     let h = Harn::claude(rig.home.path(), &sid);
     let projects = rig.home.path().join(".claude/projects");
-    chmod(&projects, 0o000);
+    deny_read(&projects);
     let e = delete(&mut host, &sid).await;
-    chmod(&projects, 0o755);
+    allow(&projects);
     assert_eq!(kind(&e.unwrap_err()), "failed");
     assert_kept(&rig, &ws, &sid, &h);
 
@@ -849,9 +813,9 @@ async fn unreadable_harness_dirs_are_errors() {
     set_msid(&rig, &ws, &csid, Some(id)).await;
     let c = Harn::codex(rig.home.path(), id);
     let month = rig.home.path().join(".codex/sessions/2026/12");
-    chmod(&month, 0o000);
+    deny_read(&month);
     let e = delete(&mut host, &csid).await;
-    chmod(&month, 0o755);
+    allow(&month);
     assert!(e.is_err(), "rollout을 못 읽었는데 지웠다고 본다");
     assert!(has_session(&rig, &ws, &csid) && c.all_present());
     let rig = restart(rig).await;
@@ -864,10 +828,10 @@ async fn unreadable_harness_dirs_are_errors() {
     Harn::claude(rig.home.path(), &tsid);
     let trash_dir = rig.core.paths().trash_dir();
     let rig = crash_then_restart_with(rig, &mut host, &tsid, CrashPoint::AfterMoves, |_| {
-        chmod(&trash_dir, 0o000);
+        deny_read(&trash_dir);
     })
     .await;
-    chmod(&trash_dir, 0o755);
+    allow(&trash_dir);
     assert!(rig.core.readonly_reason().is_some());
 }
 
@@ -985,7 +949,7 @@ async fn session_dir_failure_keeps_record() {
         .unwrap();
     let dir = rig.core.paths().session_dir(&ws, &sid);
     put(&dir.join("keep"), "x");
-    chmod(&dir, 0o555);
+    deny_write(&dir);
     let e = delete(&mut host, &sid).await;
     assert!(e.is_err());
     assert!(has_session(&rig, &ws, &sid) && trash(&rig, &sid).exists());
@@ -997,7 +961,7 @@ async fn session_dir_failure_keeps_record() {
         rig.core.readonly_reason()
     );
     assert!(has_session(&rig, &ws, &sid) && trash(&rig, &sid).exists());
-    chmod(&dir, 0o755);
+    allow(&dir);
     let rig = restart(rig).await;
     assert!(!has_session(&rig, &ws, &sid) && !dir.exists() && !trash(&rig, &sid).exists());
 }
@@ -1263,7 +1227,7 @@ async fn trash_cleanup_failure_keeps_record() {
                         .find(|p| p.join("sub.jsonl").is_file())
                         .unwrap()
                 };
-                chmod(&target, 0o555);
+                deny_write(&target);
                 *locked.borrow_mut() = Some(target);
             })
             .await;
@@ -1276,7 +1240,7 @@ async fn trash_cleanup_failure_keeps_record() {
             assert!(trash(&rig, &sid).exists());
             rig = restart(rig).await;
         }
-        chmod(locked.borrow().as_ref().unwrap(), 0o755);
+        allow(locked.borrow().as_ref().unwrap());
         let rig = restart(rig).await;
         assert_deleted(&rig, &ws, &sid, &h);
     }

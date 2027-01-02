@@ -1,62 +1,19 @@
 //! 진단(spec/02 6.8절 '진단' 페이지): 실행 중인 앱의 버전 · 켜 둔 시간, 로그 파일과 폴더, 웹 인스펙터 허용.
 
-use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
+use ergane_shared::log::{MAX_BYTES, RotatingLog};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime, State, ipc::Invoke};
 
 use crate::core_link::CoreLink;
 use crate::error::{AppError, AppResult, IO, NOT_FOUND};
 
-const MAX_LOG_BYTES: u64 = 1024 * 1024;
-
 static STARTED: OnceLock<Instant> = OnceLock::new();
 static LOG: Mutex<Log> = Mutex::new(Log::Waiting(Vec::new()));
-
-/// 로그 파일. 한도를 넘으면 `<이름>.1`로 옮기고 새로 쓴다(core.log와 같은 규칙).
-struct RotatingLog {
-    path: PathBuf,
-    max: u64,
-    file: File,
-    size: u64,
-}
-
-impl RotatingLog {
-    fn open(path: PathBuf, max: u64) -> std::io::Result<Self> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let file = append(&path)?;
-        let size = file.metadata()?.len();
-        Ok(Self {
-            path,
-            max,
-            file,
-            size,
-        })
-    }
-
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<()> {
-        if self.size > 0 && self.size + buf.len() as u64 > self.max {
-            let mut old = self.path.clone().into_os_string();
-            old.push(".1");
-            std::fs::rename(&self.path, old)?;
-            self.file = append(&self.path)?;
-            self.size = 0;
-        }
-        self.file.write_all(buf)?;
-        self.size += buf.len() as u64;
-        Ok(())
-    }
-}
-
-fn append(path: &Path) -> std::io::Result<File> {
-    OpenOptions::new().create(true).append(true).open(path)
-}
 
 /// 로그 파일의 상태. 저장 루트가 생기기 전(첫 실행)의 기록은 들고 있다가 파일을 열 때 먼저 쓴다.
 enum Log {
@@ -75,7 +32,7 @@ impl Log {
         if !root.is_dir() {
             return Ok(());
         }
-        let opened = RotatingLog::open(root.join("logs").join("desktop.log"), MAX_LOG_BYTES)
+        let opened = RotatingLog::open(&root.join("logs").join("desktop.log"), MAX_BYTES)
             .and_then(|mut file| file.write(kept).map(|()| file));
         match opened {
             Ok(file) => {
@@ -91,7 +48,7 @@ impl Log {
 
     fn write(&mut self, buf: &[u8]) {
         match self {
-            Log::Waiting(kept) if kept.len() + buf.len() <= MAX_LOG_BYTES as usize => {
+            Log::Waiting(kept) if kept.len() + buf.len() <= MAX_BYTES as usize => {
                 kept.extend_from_slice(buf);
             }
             Log::Open(file) => {
@@ -218,23 +175,6 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // 잡는 결함: 로그가 끝없이 자라거나, 넘길 때 앞 기록을 잃는다. 앱을 다시 켜면 앞 기록을 지우고 새로 쓴다.
-    #[test]
-    fn the_log_rolls_over_and_continues_after_a_restart() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("logs/desktop.log");
-        RotatingLog::open(path.clone(), 100)
-            .unwrap()
-            .write(&[b'a'; 60])
-            .unwrap();
-        let mut log = RotatingLog::open(path.clone(), 100).unwrap();
-        log.write(&[b'b'; 30]).unwrap();
-        log.write(&[b'c'; 60]).unwrap();
-        let old = std::fs::read(dir.path().join("logs/desktop.log.1")).unwrap();
-        assert_eq!(old, [vec![b'a'; 60], vec![b'b'; 30]].concat());
-        assert_eq!(std::fs::read(&path).unwrap(), vec![b'c'; 60]);
-    }
 
     // 잡는 결함: 앱이 저장 루트를 core보다 먼저 만들어 core가 AgentBridge 데이터를 옮기지 않는다. 첫 실행에서 루트가 생기기 전의
     // 기록이 사라진다.

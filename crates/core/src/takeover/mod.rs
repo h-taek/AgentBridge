@@ -15,7 +15,7 @@ use crate::memory::store::Side;
 use crate::paths::Paths;
 use crate::registry::{BoxFuture, Registry};
 use crate::types::FolderMark;
-use crate::workspace_id::{canonical_workspace_path, resolve_lexical, workspace_id};
+use crate::workspace_id::{canonical_workspace_path, workspace_id};
 use crate::workspace_store::{
     WorkspaceListEntry, list_workspaces, read_folder_mark, read_raw, write_raw,
 };
@@ -136,11 +136,9 @@ impl TakeoverDeps for SystemDeps {
     ) -> BoxFuture<'_, Result<(), String>> {
         let repo = repo.to_path_buf();
         Box::pin(async move {
-            let mut cmd = tokio::process::Command::new("git");
+            let mut cmd = tokio::process::Command::from(crate::git::command(&repo));
             cmd.args(["worktree", "repair"])
                 .args(&trees)
-                .current_dir(&repo)
-                .stdin(std::process::Stdio::null())
                 .kill_on_drop(true);
             let out = tokio::time::timeout(GIT_WRITE_TIMEOUT, cmd.output())
                 .await
@@ -174,16 +172,16 @@ fn same_mark(a: &Option<FolderMark>, b: &FolderMark) -> bool {
 /// 옛 경로는 이미 옮겨져 마지막 조각이 없으므로, 남아 있는 상위 폴더까지 실경로를 풀어 옮기기 전
 /// `canonical_workspace_path`(예: macOS `/var` → `/private/var`)와 맞춘다.
 fn canonicalize_moved_path(p: &Path) -> PathBuf {
-    use unicode_normalization::UnicodeNormalization;
+    use ergane_platform::path::stored;
     let mut tail: Vec<std::ffi::OsString> = vec![];
-    let mut cur = resolve_lexical(p);
+    let mut cur = ergane_platform::path::normal(p);
     loop {
-        if let Ok(real) = std::fs::canonicalize(&cur) {
+        if let Ok(real) = ergane_platform::path::real(&cur) {
             let mut out = real;
             for t in tail.iter().rev() {
                 out.push(t);
             }
-            return PathBuf::from(out.to_string_lossy().nfc().collect::<String>());
+            return stored(&out).into();
         }
         match (
             cur.parent().map(Path::to_path_buf),
@@ -194,12 +192,7 @@ fn canonicalize_moved_path(p: &Path) -> PathBuf {
                 cur = parent;
             }
             _ => {
-                return PathBuf::from(
-                    resolve_lexical(p)
-                        .to_string_lossy()
-                        .nfc()
-                        .collect::<String>(),
-                );
+                return stored(&ergane_platform::path::normal(p)).into();
             }
         }
     }
@@ -293,7 +286,7 @@ async fn finish(f: Finish<'_>) -> TakeoverResult {
                         );
                         return Ok(());
                     }
-                    std::fs::rename(&from, &to).map_err(|e| e.to_string())?;
+                    ergane_platform::fs::replace(&from, &to).map_err(|e| e.to_string())?;
                     // 줄 밖에서 키를 조회한 기억 작업이 줄 안에서 다시 조회하게 한다.
                     crate::memory::note_project_dir_changed();
                     // 끝나지 않은 기억 이전 저널이 옛 키를 가리키면 새 자리로 돌린다(같은 기억 줄 안). 실패해도 이동은 끝났으니 이어간다.
@@ -430,7 +423,7 @@ pub async fn take_over_renamed_workspace(
     folder: &Path,
     deps: &dyn TakeoverDeps,
 ) -> TakeoverResult {
-    let folder_str = folder.to_string_lossy().into_owned();
+    let folder_str = ergane_platform::path::stored(folder);
     let new_id = workspace_id(folder);
     let Some(mark) = deps.read_folder_mark(folder) else {
         return TakeoverResult::None;
@@ -498,7 +491,7 @@ pub async fn take_over_renamed_workspace(
                 if !still || new_dir.exists() {
                     return TakeoverResult::None;
                 }
-                match std::fs::rename(&old_dir, &new_dir) {
+                match ergane_platform::fs::replace(&old_dir, &new_dir) {
                     Ok(()) => TakeoverResult::TookOver {
                         from_id: old_id.clone(),
                         to_id: new_id.clone(),

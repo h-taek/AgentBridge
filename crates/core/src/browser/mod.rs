@@ -145,7 +145,7 @@ async fn command(ctx: CliCtx, args: Vec<String>, table: Table) -> CliRunResult {
             request_id: id,
             session_id: session.to_owned(),
             workspace_id: ctx.session.workspace_id.clone(),
-            argv: args,
+            argv: args.iter().map(|a| crate::cli::args::value(a)).collect(),
         }),
     ) {
         return disconnected();

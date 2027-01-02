@@ -16,11 +16,13 @@
 //! 방식으로 잠그는지는 재지 않았다(메인 List B). 이 core가 그 세션을 돌리고 있으면 잠금을 쥔 것이 우리 agy 자신이므로
 //! 3단계에서 끝낸 뒤에 본다.
 
+use std::fs::TryLockError;
 use std::io::ErrorKind as IoKind;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
+use ergane_platform::process;
 use serde::{Deserialize, Serialize};
 
 use crate::adapter::HarnessLocator;
@@ -248,10 +250,10 @@ fn check_inside(root: &Path, p: &Path) -> Result<(), String> {
     if meta.file_type().is_symlink() {
         return Err(format!("심링크다: {}", p.display()));
     }
-    let root = std::fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let root = ergane_platform::path::real(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let parent = p
         .parent()
-        .and_then(|d| std::fs::canonicalize(d).ok())
+        .and_then(|d| ergane_platform::path::real(d).ok())
         .ok_or_else(|| format!("상위 폴더를 못 읽었다: {}", p.display()))?;
     if !parent.starts_with(&root) {
         return Err(format!("하니스 폴더 밖이다: {}", p.display()));
@@ -308,10 +310,10 @@ pub fn agy_presence_held(home: &HomeEnv, id: &str) -> Result<bool, CoreError> {
         Err(e) => return Err(unreadable(&path, e)),
     };
     // 잡았으면 파일을 닫을 때 풀린다.
-    match rustix::fs::flock(&f, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+    match f.try_lock() {
         Ok(()) => Ok(false),
-        Err(e) if e == rustix::io::Errno::WOULDBLOCK => Ok(true),
-        Err(e) => Err(CoreError::failed(format!(
+        Err(TryLockError::WouldBlock) => Ok(true),
+        Err(TryLockError::Error(e)) => Err(CoreError::failed(format!(
             "{}을 잠가 보지 못했다: {e}",
             path.display()
         ))),
@@ -332,21 +334,6 @@ fn busy_agy() -> CoreError {
 }
 
 // ─── 프로세스 ───
-
-/// 커널이 기록한 그 프로세스의 시작 시각(epoch ms). 없거나 좀비면 `None`.
-pub(crate) fn process_start_ms(pid: u32) -> Option<u64> {
-    let pid = i32::try_from(pid).ok()?;
-    // SAFETY: zeroed는 이 C 구조체의 유효한 값이고, 크기를 넘겨 커널이 그 안에만 쓴다.
-    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-    // SAFETY: info는 size 바이트의 쓰기 가능한 버퍼다.
-    let n =
-        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
-    if n != size || info.pbi_status == libc::SZOMB {
-        return None;
-    }
-    Some(info.pbi_start_tvsec * 1000 + info.pbi_start_tvusec / 1000)
-}
 
 fn now_ms() -> u64 {
     crate::sessions::list::now_ms()
@@ -369,16 +356,12 @@ async fn wait_recorded_command(mark: &CommandMark) {
         tokio::time::sleep(Duration::from_millis(left)).await;
         return;
     };
-    let same = || process_start_ms(pid) == Some(mark.started_at);
+    let same = || process::started_ms(pid) == Some(mark.started_at);
     let deadline = tokio::time::Instant::now() + COMMAND_LIMIT;
     while same() {
         if tokio::time::Instant::now() >= deadline {
-            tracing::warn!(
-                pid,
-                "남은 삭제 명령이 60초 안에 끝나지 않아 SIGKILL을 보낸다"
-            );
-            // SAFETY: 같은 시작 시각을 확인한 pid다.
-            unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+            tracing::warn!(pid, "남은 삭제 명령이 60초 안에 끝나지 않아 강제로 끝낸다");
+            process::kill(pid);
             for _ in 0..50 {
                 if !same() {
                     break;
@@ -440,7 +423,7 @@ async fn run_command(
     if let Err(e) = write_record(rec_path, rec) {
         return Ran::NotStarted(e);
     }
-    let mut cmd = tokio::process::Command::new(&program);
+    let mut cmd = tokio::process::Command::from(program.command());
     cmd.args(&args).env_clear().envs(loc.env().await);
     // 세션 신원 변수는 넘기지 않는다(core가 세션 안에서 떴으면 로그인 셸 환경에 실려 온다). R2a의 env_probe 헤드리스 목록
     // (HEADLESS_DROP)과 같은 다섯이다 — 머지 뒤 그 함수로 합칠 수 있다.
@@ -459,7 +442,7 @@ async fn run_command(
         Err(e) => {
             return Ran::NotStarted(CoreError::failed(format!(
                 "{} 을 띄우지 못했다: {e}",
-                program.display()
+                program.exe.display()
             )));
         }
     };
@@ -469,7 +452,7 @@ async fn run_command(
     if let Some(pid) = child.id() {
         rec.command = Some(CommandMark {
             pid: Some(pid),
-            started_at: process_start_ms(pid).unwrap_or(0),
+            started_at: process::started_ms(pid).unwrap_or(0),
         });
         if let Err(e) = write_record(rec_path, rec) {
             return Ran::Abandoned(e);
@@ -526,7 +509,7 @@ fn rename(from: &Path, to: &Path) -> Result<(), CoreError> {
     if let Some(d) = to.parent() {
         std::fs::create_dir_all(d)?;
     }
-    std::fs::rename(from, to)
+    ergane_platform::fs::replace(from, to)
         .map_err(|e| CoreError::failed(format!("{}을 옮기지 못했다: {e}", from.display())))
 }
 
@@ -560,7 +543,7 @@ fn restore_and_drop(trash: &Path, moves: &[Move]) -> Result<(), CoreError> {
 fn plain_absolute(p: &Path) -> bool {
     p.is_absolute()
         && p.components()
-            .all(|c| matches!(c, Component::RootDir | Component::Normal(_)))
+            .all(|c| !matches!(c, Component::ParentDir | Component::CurDir))
 }
 
 /// 그 하니스·대화에서 파일로 지울 수 있는 자리(4단계 목록과 같은 모양). claude의 프로젝트 폴더는 `projects/` 바로 아래 아무
@@ -1206,14 +1189,14 @@ mod tests {
         std::fs::write(root.join("projects/p/a.jsonl"), "x").unwrap();
         std::fs::write(outside.join("a.jsonl"), "x").unwrap();
         check_inside(&root, &root.join("projects/p/a.jsonl")).unwrap();
-        std::os::unix::fs::symlink(outside.join("a.jsonl"), root.join("projects/p/b.jsonl"))
+        ergane_platform::testing::symlink(outside.join("a.jsonl"), root.join("projects/p/b.jsonl"))
             .unwrap();
         assert!(
             check_inside(&root, &root.join("projects/p/b.jsonl"))
                 .unwrap_err()
                 .contains("심링크")
         );
-        std::os::unix::fs::symlink(&outside, root.join("projects/q")).unwrap();
+        ergane_platform::testing::symlink(&outside, root.join("projects/q")).unwrap();
         assert!(
             check_inside(&root, &root.join("projects/q/a.jsonl"))
                 .unwrap_err()

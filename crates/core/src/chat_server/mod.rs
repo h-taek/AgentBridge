@@ -260,12 +260,7 @@ mod tests {
         reply: impl Fn(&Value) -> Value + Send + Sync + 'static,
     ) -> (tempfile::TempDir, ChatServer) {
         let dir = tempfile::tempdir().unwrap();
-        serve(
-            &dir.path().join("gateway.sock"),
-            &[dir.path()],
-            move |call| json!({ "result": reply(call) }),
-        )
-        .await;
+        serve(&[dir.path()], move |call| json!({ "result": reply(call) })).await;
         let gateway = hermes_gateway::connected(dir.path()).await.unwrap();
         (dir, ChatServer::Hermes(Box::new(gateway)))
     }

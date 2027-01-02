@@ -214,6 +214,48 @@ pub struct HelloResult {
     #[ts(optional)]
     pub scratchpad_path: Option<String>,
     pub running_sessions: u32,
+    /// core가 도는 기기(spec/03 5.2절). `host` 연결에만 있다. 이 칸이 없는 옛 core는 macOS다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub platform: Option<Platform>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Platform {
+    #[ts(type = "\"macos\" | \"windows\"")]
+    pub os: String,
+    /// Windows 빌드 번호.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub build: Option<u32>,
+}
+
+impl Platform {
+    /// 이 core가 도는 기기.
+    pub fn here() -> Platform {
+        use ergane_platform::os;
+        Platform {
+            os: os::NAME.to_owned(),
+            build: os::build(),
+        }
+    }
+}
+
+/// 셸 세션에서 고를 수 있는 셸(spec/03 5.3 · 15.4절).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalShellsResult {
+    pub shells: Vec<TerminalShell>,
+    /// 고르지 않았을 때의 셸. 목록에 없을 수 있다.
+    pub default: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalShell {
+    pub path: String,
+    pub name: String,
 }
 
 // ─── 화면 ───
@@ -1329,6 +1371,10 @@ pub struct CoreInfo {
     pub version: String,
     pub protocol: u32,
     pub started_at: String,
+    /// 붙을 pipe 이름(spec/03 15.3절). macOS는 소켓 경로가 정해져 있어 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub endpoint: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

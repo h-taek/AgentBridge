@@ -21,6 +21,10 @@
       "require": "./dist/viewerNav.cjs",
       "default": "./src/viewerNav/index.ts"
     },
+    "./platform": {
+      "require": "./dist/platform.cjs",
+      "default": "./src/platform/index.ts"
+    },
     "./scratchpad": {
       "require": "./dist/scratchpad.cjs",
       "default": "./src/scratchpad/index.ts"

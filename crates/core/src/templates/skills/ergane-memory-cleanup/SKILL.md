@@ -104,7 +104,11 @@ The memory folder is `<globalDir>`.
 
 1. Look for backups an earlier cleanup left behind: folders named
    `ergane-memory-backup-*` (and `ergane-memory-staging-*`) under
+<!-- if windows -->
+   `$env:TEMP`. If there are any,
+<!-- if not windows -->
    `$TMPDIR` and `/tmp`. If there are any,
+<!-- end -->
    say they are left from a cleanup that did not finish and ask whether to
    delete them. A run whose restore could not be confirmed keeps its backup on
    purpose, so do not delete one without the user's answer, and do not restore
@@ -115,8 +119,13 @@ The memory folder is `<globalDir>`.
    inside the memory folder and write to a temporary folder. If any of these is
    blocked, change nothing and report what is blocked.
 4. Back up. Copy `profiles/` and `projects/` of the memory folder into a new
+<!-- if windows -->
+   folder of this run, `$env:TEMP/ergane-memory-backup-<date-time>/`. Confirm
+   the copy has the same
+<!-- if not windows -->
    folder of this run, `$TMPDIR/ergane-memory-backup-<date-time>/` (use
    `/tmp` if `TMPDIR` is unset or not writable). Confirm the copy has the same
+<!-- end -->
    files with the same contents. Keep it outside the memory folder, where the
    panel's recursive file watch does not reach. Tell the user the path. This
    backup is the starting state you verify against and the place you restore

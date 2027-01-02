@@ -178,14 +178,18 @@ mod tests {
         };
         // 1) 워크스페이스 폴더가 심링크 2) sessions가 심링크 3) 세션 폴더가 심링크
         let a = log_in(&outside.path().join("wa/sessions/s1"));
-        std::os::unix::fs::symlink(outside.path().join("wa"), root.path().join("wa")).unwrap();
+        ergane_platform::testing::symlink(outside.path().join("wa"), root.path().join("wa"))
+            .unwrap();
         let b = log_in(&outside.path().join("sb/s2"));
         std::fs::create_dir_all(root.path().join("wb")).unwrap();
-        std::os::unix::fs::symlink(outside.path().join("sb"), root.path().join("wb/sessions"))
-            .unwrap();
+        ergane_platform::testing::symlink(
+            outside.path().join("sb"),
+            root.path().join("wb/sessions"),
+        )
+        .unwrap();
         let c = log_in(&outside.path().join("s3"));
         std::fs::create_dir_all(root.path().join("wc/sessions")).unwrap();
-        std::os::unix::fs::symlink(
+        ergane_platform::testing::symlink(
             outside.path().join("s3"),
             root.path().join("wc/sessions/s3"),
         )

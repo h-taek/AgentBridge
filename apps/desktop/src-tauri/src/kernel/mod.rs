@@ -20,6 +20,8 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ergane_platform::process::{Group, Launch, Prepare, alive};
+use ergane_platform::random;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::io::AsyncReadExt;
@@ -133,15 +135,6 @@ impl Drop for Live {
     }
 }
 
-fn random_hex(n: usize) -> String {
-    let mut buf = vec![0u8; n];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        use std::io::Read;
-        let _ = f.read_exact(&mut buf);
-    }
-    wire::hex(&buf)
-}
-
 /// 지금 UTC 시각(ISO 8601, 메시지 header의 date).
 fn now_iso() -> String {
     let secs = std::time::SystemTime::now()
@@ -215,8 +208,8 @@ fn options() -> SocketOptions {
 /// 커널을 띄우고 붙는다. 준비될 때까지(iopub이 닿을 때까지) 기다린다.
 async fn launch(k: &Arc<Kernel>) -> AppResult<Live> {
     let ports = free_ports()?;
-    let key = random_hex(16);
-    let conn_file = std::env::temp_dir().join(format!("ergane-kernel-{}.json", random_hex(6)));
+    let key = random::hex(16)?;
+    let conn_file = std::env::temp_dir().join(format!("ergane-kernel-{}.json", random::hex(6)?));
     let conn = json!({
         "shell_port": ports[0], "iopub_port": ports[1], "stdin_port": ports[2],
         "control_port": ports[3], "hb_port": ports[4], "ip": "127.0.0.1", "key": key,
@@ -231,20 +224,19 @@ async fn launch(k: &Arc<Kernel>) -> AppResult<Live> {
         .iter()
         .map(|a| a.replace("{connection_file}", &conn_file.to_string_lossy()))
         .collect();
-    let program = if Path::new(&argv[0]).is_absolute() {
-        PathBuf::from(&argv[0])
+    let mut command = if Path::new(&argv[0]).is_absolute() {
+        let mut command = tokio::process::Command::new(&argv[0]);
+        command.env_clear().envs(env.iter());
+        command
     } else {
-        crate::env::find_in_path(&argv[0], env.get("PATH").map_or("", String::as_str))
-            .ok_or_else(|| AppError::tool_missing(&argv[0]))?
+        crate::env::command(&argv[0], &env)?
     };
-    let mut child = tokio::process::Command::new(program)
+    let mut child = command
         .args(&argv[1..])
-        .env_clear()
-        .envs(env.iter())
         // ipykernel은 이 값이 있으면 부모(이 앱)가 죽었을 때 스스로 끝난다 — 끝내기 훅이 돌지 못한 경우(강제 종료)의 대비다.
         .env("JPY_PARENT_PID", std::process::id().to_string())
         .current_dir(&k.cwd)
-        .process_group(0)
+        .prepare(Launch::Group)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -302,7 +294,7 @@ async fn launch(k: &Arc<Kernel>) -> AppResult<Live> {
     };
 
     let key_bytes = key.into_bytes();
-    let session = random_hex(8);
+    let session = random::hex(8)?;
     let mut iopub = SubSocket::with_options(options());
     let mut shell = DealerSocket::with_options(options());
     let mut control = DealerSocket::with_options(options());
@@ -328,7 +320,7 @@ async fn launch(k: &Arc<Kernel>) -> AppResult<Live> {
     // 알림을 놓친다 — ZeroMQ PUB/SUB의 늦은 합류).
     let ready = async {
         loop {
-            let id = random_hex(8);
+            let id = random::hex(8)?;
             let frames = wire::encode(
                 &key_bytes,
                 &session,
@@ -401,25 +393,25 @@ async fn launch(k: &Arc<Kernel>) -> AppResult<Live> {
 
 /// 커널을 끈다: control로 shutdown_request, 시한 안에 안 끝나면 SIGKILL.
 async fn stop(mut live: Live) {
-    let frames = wire::encode(
-        &live.key,
-        &live.session,
-        &random_hex(8),
-        "shutdown_request",
-        &json!({ "restart": false }),
-        &now_iso(),
-    );
-    if let Ok(m) = to_zmq(frames) {
+    let request = random::hex(8).map_err(AppError::from).and_then(|id| {
+        to_zmq(wire::encode(
+            &live.key,
+            &live.session,
+            &id,
+            "shutdown_request",
+            &json!({ "restart": false }),
+            &now_iso(),
+        ))
+    });
+    if let Ok(m) = request {
         let _ = tokio::time::timeout(Duration::from_millis(500), live.control.send(m)).await;
     }
-    let pid = live.pid as i32;
-    let gone = || unsafe { libc::kill(pid, 0) } != 0;
     let deadline = tokio::time::Instant::now() + SHUTDOWN_GRACE;
-    while !gone() && tokio::time::Instant::now() < deadline {
+    while alive(live.pid) && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    if !gone() && pid > 0 {
-        unsafe { libc::kill(-pid, libc::SIGKILL) };
+    if alive(live.pid) {
+        Group::of(live.pid).kill();
     }
 }
 
@@ -447,7 +439,7 @@ impl Kernels {
             k.generation.fetch_add(1, Ordering::SeqCst);
             let pid = k.pid.load(Ordering::SeqCst);
             if pid > 0 {
-                unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+                Group::of(pid).kill();
             }
         }
     }
@@ -497,7 +489,7 @@ async fn kernel_start(
     cwd: String,
     on_event: Sink,
 ) -> AppResult<String> {
-    let id = random_hex(8);
+    let id = random::hex(8)?;
     let k = Arc::new(Kernel {
         spec,
         cwd: PathBuf::from(cwd),
@@ -518,7 +510,7 @@ async fn kernel_execute(kernels: &Kernels, id: String, code: String) -> AppResul
     let live = live
         .as_mut()
         .ok_or_else(|| AppError::new(NOT_FOUND, "커널이 꺼져 있다").with_text("kernel.off", []))?;
-    let msg_id = random_hex(8);
+    let msg_id = random::hex(8)?;
     let content = json!({
         "code": code, "silent": false, "store_history": true, "user_expressions": {},
         "allow_stdin": false, "stop_on_error": true,

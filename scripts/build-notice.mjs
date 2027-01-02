@@ -27,6 +27,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { XTERM_VENDOR } from '../apps/extension/vendor.mjs';
+import { windows, rustTarget } from './platform/win.mjs';
 
 const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const wantDesktop = process.argv.includes('--desktop');
@@ -103,7 +104,7 @@ function licenseFiles(dir, declared) {
 // ─── 1. Rust 크레이트 ───
 
 /** 데스크톱 앱의 대상. 이 플랫폼의 의존만 내려받고 읽는다(필요 없는 플랫폼 의존 때문에 오프라인 개발 실행이 깨지지 않게). */
-const DESKTOP_TARGET = 'aarch64-apple-darwin';
+const DESKTOP_TARGET = rustTarget;
 
 /**
  * `rootName` 크레이트(manifest가 가리키는 워크스페이스의 멤버)에 링크되는 Rust 크레이트. manifest가 없으면 저장소 루트 워크스페이스다.
@@ -135,10 +136,11 @@ function rustEntries(rootName, manifest, target) {
       stack.push(dep.pkg);
     }
   }
-  // 우리 크레이트(워크스페이스 멤버)는 고지 대상이 아니다. 경로 의존인 벤더 crates/vt100은 멤버가 아니라 들어간다.
+  // 우리 크레이트는 고지 대상이 아니다. 데스크톱 워크스페이스에서는 crates/platform · shared가 멤버가 아니라 이름으로 가린다.
+  // 경로 의존인 벤더 crates/vt100은 들어간다.
   return [...seen]
-    .filter((id) => !members.has(id))
     .map((id) => packages.get(id))
+    .filter((p) => !members.has(p.id) && !(p.source === null && p.name.startsWith('ergane')))
     .map((p) => ({
       name: p.name,
       version: p.version,
@@ -153,6 +155,7 @@ function rustEntries(rootName, manifest, target) {
 
 /** 파일 경로가 속한 npm 패키지 폴더. node_modules 안이 아니면 null(우리 코드). */
 function packageDirOf(file) {
+  file = file.replaceAll('\\', '/');
   const m = [...file.matchAll(/node_modules\/((?:@[^/]+\/)?[^/]+)\//g)].at(-1);
   return m ? file.slice(0, m.index + 'node_modules/'.length + m[1].length) : null;
 }
@@ -289,7 +292,7 @@ function compose({ title, product, rustTitle, npmTitle, rust, npm, portedTitle, 
 
 const sortByName = (a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version);
 
-const rust = rustEntries('ergane');
+const rust = rustEntries('ergane', undefined, windows ? rustTarget : undefined);
 const reported = new Set();
 let missingCount = 0;
 function reportMissing(entries, kind) {

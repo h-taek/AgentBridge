@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { dirname } from 'path';
+import { path } from '@ergane/ui/platform';
 import type { MemoryEntry, MemoryScope } from '@ergane/ui/protocol';
 import type { CoreApi } from '../core/coreApi';
 import * as output from '../log/output';
@@ -12,7 +13,7 @@ import { toMemoryRow, orderMemoryRows, isProfileDocPath } from './memoryPanelMod
 //
 // 목록은 core의 memory.list로 받고 memory.changed 이벤트가 오면 다시 받는다(파일 감시는 core가 한다).
 // 편집기로 여는 것만 화면이 직접 한다(core가 준 경로, spec/03 13.1절).
-const EMPTY_SIDE = { docs: [], profileDir: '' };
+const EMPTY_SIDE = { docs: [], profileDir: '', profileName: '' };
 
 export class ProfileSection {
   private view: vscode.WebviewView | undefined;
@@ -75,6 +76,7 @@ export class ProfileSection {
         docs: orderMemoryRows(this.entries[scope].map(toMemoryRow)),
         // 웹뷰는 이 경로의 마지막 마디(프로필 이름)만 보인다. 기억 폴더(docs/)의 위 폴더다.
         profileDir: this.docsDirs[scope] ? dirname(this.docsDirs[scope]) : '',
+        profileName: this.docsDirs[scope] ? path.name(path.read(dirname(this.docsDirs[scope]))) : '',
       });
       this.postMessage({ type: 'ltm:data', global: side('global'), project: side('project') });
     } catch (err) {
@@ -372,7 +374,7 @@ export class ProfileSection {
         b.setAttribute('aria-pressed', String(s === scope));
       });
       const side = sides[scope] || { docs: [], profileDir: '' };
-      const dirName = side.profileDir ? side.profileDir.split('/').filter(Boolean).pop() : '';
+      const dirName = side.profileName || '';
       locNameEl.textContent = dirName || '—';
       openFolderBtn.disabled = !side.profileDir;
       render(side.docs);

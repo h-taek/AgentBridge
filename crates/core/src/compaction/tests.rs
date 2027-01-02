@@ -15,12 +15,8 @@ pub(super) fn core() -> (tempfile::TempDir, Core) {
     let tmp = tempfile::tempdir().unwrap();
     let home = HomeEnv::isolated(tmp.path());
     let paths = Paths::new(&home, false);
-    workspace_store::write_workspace(
-        &paths,
-        WS,
-        &workspace_store::new_doc(WS, "/golden/project", T),
-    )
-    .unwrap();
+    workspace_store::write_workspace(&paths, WS, &workspace_store::new_doc(WS, &project(), T))
+        .unwrap();
     let core = Core::new(
         home,
         paths,
@@ -48,15 +44,16 @@ pub(super) fn record(id: usize) -> TurnRecord {
     }
 }
 
+/// 워크스페이스의 폴더. 두 운영체제에서 모두 절대 경로인 글이다.
+fn project() -> String {
+    ergane_platform::path::stored(&std::env::temp_dir().join("golden-project"))
+}
+
 pub(super) fn make_ir(goal: &str) -> Ir {
     let json = serde_json::json!({"intent":{"goal":goal}});
-    ir::parse_output(&json.to_string()).unwrap().assemble(
-        WS,
-        "/golden/project",
-        Harness::Claude,
-        None,
-        T,
-    )
+    ir::parse_output(&json.to_string())
+        .unwrap()
+        .assemble(WS, &project(), Harness::Claude, None, T)
 }
 
 #[derive(Default)]

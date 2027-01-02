@@ -4,8 +4,9 @@
 //! 공백을 `-`로 바꾸고 앞의 `.`·`-`와 뒤의 `-`를 떼며 UTF-16 단위 64개로 자르고, 비면 `workspace`다.
 //! 지금 TS(`packages/core/src/workspaceId.ts`)와 같은 값이 나와야 한다(golden).
 
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 
+use ergane_platform::path;
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
@@ -59,32 +60,10 @@ pub fn is_safe_segment(v: &str) -> bool {
     !v.is_empty() && v != "." && v != ".." && !v.contains(['\\', '/', '\0'])
 }
 
-/// Node `path.resolve`와 같이 절대 경로로 만들고 `.`·`..`·겹슬래시를 정리한다(심링크는 풀지 않는다).
-pub fn resolve_lexical(p: &Path) -> PathBuf {
-    let abs = if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .unwrap_or_else(|_| PathBuf::from("/"))
-            .join(p)
-    };
-    let mut out = PathBuf::from("/");
-    for c in abs.components() {
-        match c {
-            Component::Normal(n) => out.push(n),
-            Component::ParentDir => {
-                out.pop();
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
-/// 심링크를 풀고 NFC로 맞춘 경로. 폴더가 없으면 `resolve_lexical`만 한다(생성 전 호출 대비).
+/// 링크를 풀어 저장하고 메시지에 싣는 모양으로 맞춘 경로. 폴더가 없으면 글자로만 정리한다(생성 전 호출 대비).
 pub fn canonical_workspace_path(p: &Path) -> String {
-    let canonical = std::fs::canonicalize(p).unwrap_or_else(|_| resolve_lexical(p));
-    canonical.to_string_lossy().nfc().collect()
+    let canonical = path::real(p).unwrap_or_else(|_| path::normal(p));
+    path::stored(&canonical)
 }
 
 fn base_name(canonical: &str) -> &str {
@@ -96,7 +75,8 @@ fn base_name(canonical: &str) -> &str {
 }
 
 fn safe_name(canonical: &str) -> String {
-    let raw = base_name(canonical);
+    // 드라이브 뿌리는 이름이 `C:`다.
+    let raw = path::clean_name(base_name(canonical));
     let replaced: String = raw
         .chars()
         .map(|c| {
@@ -139,14 +119,19 @@ pub(crate) fn digest_hex(canonical: &str, n: usize) -> String {
     s
 }
 
+/// id를 계산하는 글. 풀어 쓴 한글과 합친 한글이 같은 id가 되게 NFC로 맞춘다.
+fn id_text(folder: &Path) -> String {
+    canonical_workspace_path(folder).nfc().collect()
+}
+
 /// 경로 다이제스트 4자. 워크스페이스 id의 접미사이고 첨부 파일 이름이 프로젝트를 가르는 표식이다.
 pub fn workspace_path_digest(folder: &Path) -> String {
-    digest_hex(&canonical_workspace_path(folder), DIGEST_LEN)
+    digest_hex(&id_text(folder), DIGEST_LEN)
 }
 
 /// 폴더 경로의 워크스페이스 id.
 pub fn workspace_id(folder: &Path) -> String {
-    let canonical = canonical_workspace_path(folder);
+    let canonical = id_text(folder);
     format!(
         "{}-{}",
         safe_name(&canonical),
@@ -166,7 +151,8 @@ mod tests {
         assert!(id("/nonexistent-zz/.hidden--").starts_with("hidden-"));
         assert!(id("/nonexistent-zz/a\u{3000}\u{3000}b").starts_with("a-b-"));
         // 이름이 다 벗겨지면 workspace.
-        assert!(id("/nonexistent-zz/...").starts_with("workspace-"));
+        assert!(id("/nonexistent-zz/-.-").starts_with("workspace-"));
+        #[cfg(unix)]
         assert!(id("/").starts_with("workspace-"));
         assert_eq!(id("/nonexistent-zz/x").len(), "x-".len() + 4);
     }
@@ -199,7 +185,7 @@ mod tests {
         let real = d.path().join("real");
         std::fs::create_dir(&real).unwrap();
         let link = d.path().join("link");
-        std::os::unix::fs::symlink(&real, &link).unwrap();
+        ergane_platform::testing::symlink(&real, &link).unwrap();
         assert_eq!(workspace_id(&real), workspace_id(&link));
     }
 

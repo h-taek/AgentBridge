@@ -5,6 +5,12 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use ergane_platform::env;
+
+#[cfg_attr(windows, path = "win.rs")]
+#[cfg_attr(not(windows), path = "mac.rs")]
+mod imp;
+
 use crate::error::CoreError;
 use crate::harness::Harness;
 use crate::registry::Registry;
@@ -18,19 +24,17 @@ pub struct HomeEnv {
 }
 
 impl HomeEnv {
-    /// 프로세스 환경에서 읽는다. `HOME`이 없으면 실패한다.
+    /// 프로세스 환경에서 읽는다. 홈을 모르면 실패한다.
     pub fn from_env() -> Result<HomeEnv, CoreError> {
-        let home = std::env::var_os("HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .ok_or_else(|| CoreError::failed("HOME이 없다"))?;
+        let home =
+            env::home().ok_or_else(|| CoreError::failed(format!("{}이 없다", env::HOME_VAR)))?;
         let nonempty = |k: &str| {
             std::env::var_os(k)
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from)
         };
         Ok(HomeEnv {
-            home,
+            home: ergane_platform::path::normal(&home),
             codex_home: nonempty("CODEX_HOME"),
             claude_config_dir: nonempty("CLAUDE_CONFIG_DIR"),
         })
@@ -39,7 +43,7 @@ impl HomeEnv {
     /// `HOME`만 주고 하니스 폴더 덮어쓰기는 없는 환경.
     pub fn isolated(home: &Path) -> HomeEnv {
         HomeEnv {
-            home: home.to_path_buf(),
+            home: ergane_platform::path::normal(home),
             codex_home: None,
             claude_config_dir: None,
         }
@@ -75,11 +79,11 @@ impl HomeEnv {
             .collect()
     }
 
-    /// 지금 쓰는 Hermes 홈. 아직 설치한 적이 없으면 `~/.hermes`다.
+    /// 지금 쓰는 Hermes 홈. 아직 설치한 적이 없으면 Hermes의 기본 자리다.
     pub fn hermes_dir(&self) -> PathBuf {
         self.hermes_homes()
             .pop()
-            .unwrap_or_else(|| self.home.join(".hermes"))
+            .unwrap_or_else(|| imp::hermes_home(&self.home))
     }
 
     /// opencode의 전역 설정 폴더 `~/.config/opencode`.
@@ -113,9 +117,10 @@ impl HomeEnv {
         self.installed_root().join("dev")
     }
 
-    /// 설치본 실행 파일 `~/ergane/bin/ergane`. 전역 훅·스킬·허용 규칙이 가리킨다(개발 core도 같다).
+    /// 설치본 실행 파일 `~/ergane/bin/ergane`(Windows는 `ergane.exe`). 전역 훅·스킬·허용 규칙이 가리킨다(개발 core도 같다).
     pub fn installed_exe(&self) -> PathBuf {
-        self.installed_root().join("bin").join("ergane")
+        let name = format!("ergane{}", std::env::consts::EXE_SUFFIX);
+        self.installed_root().join("bin").join(name)
     }
 }
 
@@ -147,7 +152,7 @@ impl Paths {
         let root = workspaces.parent()?;
         // 양쪽을 실경로로 맞춘다(macOS `/tmp` → `/private/tmp`). 없는 경로면 글자 그대로 비교한다.
         let norm = |p: &Path| {
-            std::fs::canonicalize(p).unwrap_or_else(|_| p.components().collect::<PathBuf>())
+            ergane_platform::path::real(p).unwrap_or_else(|_| p.components().collect::<PathBuf>())
         };
         let root = norm(root);
         let dev = if root == norm(&home.installed_root()) {
@@ -391,15 +396,15 @@ mod tests {
     #[test]
     fn ws_dir_must_be_workspace_under_a_root() {
         let home = HomeEnv::isolated(Path::new("/h"));
-        let (p, id) =
-            Paths::from_ws_dir(&home, Path::new("/h/ergane/workspaces/app-1a2b")).unwrap();
+        // Windows에서는 드라이브가 붙는다.
+        let under = |rel: &str| home.home.join(rel);
+        let (p, id) = Paths::from_ws_dir(&home, &under("ergane/workspaces/app-1a2b")).unwrap();
         assert_eq!((p.is_dev(), id.as_str()), (false, "app-1a2b"));
-        assert_eq!(p.core_sock(), Path::new("/h/ergane/core.sock"));
-        let (p, _) =
-            Paths::from_ws_dir(&home, Path::new("/h/ergane/dev/workspaces/app-1a2b")).unwrap();
-        assert_eq!(p.core_sock(), Path::new("/h/ergane/dev/core.sock"));
+        assert_eq!(p.core_sock(), under("ergane/core.sock"));
+        let (p, _) = Paths::from_ws_dir(&home, &under("ergane/dev/workspaces/app-1a2b")).unwrap();
+        assert_eq!(p.core_sock(), under("ergane/dev/core.sock"));
         assert!(Paths::from_ws_dir(&home, Path::new("/elsewhere/ergane/workspaces/x")).is_none());
-        assert!(Paths::from_ws_dir(&home, Path::new("/h/ergane/workspaces/x/sessions")).is_none());
-        assert!(Paths::from_ws_dir(&home, Path::new("/h/ergane/workspaces/..")).is_none());
+        assert!(Paths::from_ws_dir(&home, &under("ergane/workspaces/x/sessions")).is_none());
+        assert!(Paths::from_ws_dir(&home, &under("ergane/workspaces/..")).is_none());
     }
 }

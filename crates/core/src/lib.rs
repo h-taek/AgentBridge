@@ -81,6 +81,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
+use ergane_platform::process::{Launch, Prepare as _};
+
 pub use crate::core::{
     Core, HostId, HostInfo, NewNotice, NoticeTarget, OpGuard, Phase, RunningGuard,
     SpawnReservation, WeakCore,
@@ -263,7 +265,9 @@ pub async fn start_with(
     run_startup_steps(&core, recoveries).await;
 
     let listener = server::bind(core.paths())?;
-    if let Err(e) = single_instance::write_core_json(core.paths(), core.version()) {
+    let written =
+        single_instance::write_core_json(core.paths(), core.version(), listener.endpoint());
+    if let Err(e) = written {
         drop(listener);
         let _ = std::fs::remove_file(core.paths().core_sock());
         let _ = std::fs::remove_file(core.paths().core_json());
@@ -291,8 +295,8 @@ pub async fn start_with(
 fn check_installed(home: &HomeEnv, exe: &Path) -> Result<(), String> {
     let installed = home.installed_exe();
     let same = match (
-        std::fs::canonicalize(exe),
-        std::fs::canonicalize(&installed),
+        ergane_platform::path::real(exe),
+        ergane_platform::path::real(&installed),
     ) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
@@ -306,6 +310,7 @@ fn check_installed(home: &HomeEnv, exe: &Path) -> Result<(), String> {
     }
     let out = std::process::Command::new(&installed)
         .arg("--version")
+        .prepare(Launch::Child)
         .output()
         .map_err(|e| format!("설치본 --version을 부르지 못했다: {e}"))?;
     let v = String::from_utf8_lossy(&out.stdout).trim().to_owned();
@@ -398,14 +403,11 @@ pub(crate) async fn run_startup_steps(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
-    /// 설치본 자리에 `--version`으로 `version`을 내는 스크립트를 둔다.
+    /// 설치본 자리에 `version`을 내는 가짜 프로그램을 둔다.
     fn fake_installed(home: &Path, version: &str) -> std::path::PathBuf {
         let exe = HomeEnv::isolated(home).installed_exe();
-        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
-        std::fs::write(&exe, format!("#!/bin/sh\necho '{version}'\n")).unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ergane_platform::testing::write_fake(&exe, &[&["out", version]]);
         exe
     }
 

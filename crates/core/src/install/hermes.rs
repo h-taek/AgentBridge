@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use ergane_platform::env::Program;
+
 use serde_json::{Value, json};
 
 use super::hooks::{is_real_file, write_if_changed};
@@ -39,7 +41,8 @@ pub fn plugin_path(home: &HomeEnv) -> PathBuf {
 fn bodies(home: &HomeEnv, hermes: &Path) -> [(PathBuf, String); 2] {
     // JSON 문자열과 배열은 그대로 Python 표현이다.
     let py = |v: Value| v.to_string();
-    let roots = [home.installed_root(), home.dev_root()].map(|r| r.join("workspaces"));
+    let roots = [home.installed_root(), home.dev_root()]
+        .map(|r| ergane_platform::path::stored(&r.join("workspaces")));
     let dir = plugin_dir(hermes);
     [
         (dir.join("plugin.yaml"), PLUGIN_YAML.to_owned()),
@@ -47,7 +50,10 @@ fn bodies(home: &HomeEnv, hermes: &Path) -> [(PathBuf, String); 2] {
             dir.join("__init__.py"),
             PLUGIN_PY
                 .replace("__ROOTS__", &py(json!(roots)))
-                .replace("__CLI__", &py(json!(home.installed_exe())))
+                .replace(
+                    "__CLI__",
+                    &py(json!(ergane_platform::path::stored(&home.installed_exe()))),
+                )
                 .replace("__REFINE_PREFIX__", &py(json!(REFINE_PREFIX)))
                 .replace("__REFINE_SYSTEM__", &py(json!(SYSTEM_PROMPT))),
         ),
@@ -64,7 +70,10 @@ pub(super) fn write_plugin(home: &HomeEnv, hermes: &Path) -> Result<bool, CoreEr
                 "Ergane가 만들지 않은 플러그인이 있다: {}",
                 path.display()
             ))
-            .with_text("hook.plugin-exists", [("path", path.display().to_string())]));
+            .with_text(
+                "hook.plugin-exists",
+                [("path", ergane_platform::path::stored(path))],
+            ));
         }
     }
     let mut changed = false;
@@ -105,14 +114,17 @@ pub(super) fn remember_home(home: &HomeEnv, hermes: &Path, current: bool) -> std
         }
         homes.insert(homes.len().saturating_sub(1), hermes.to_path_buf());
     }
-    let lines: String = homes.iter().map(|h| format!("{}\n", h.display())).collect();
+    let lines: String = homes
+        .iter()
+        .map(|h| format!("{}\n", ergane_platform::path::stored(h)))
+        .collect();
     atomic_write(&home.hermes_homes_file(), lines.as_bytes())
 }
 
 /// 설정의 목록 하나. 정해지지 않았으면 빈 목록이다. 값을 믿을 수 없으면 오류다.
 async fn read_list(
     hermes: &Path,
-    exe: &Path,
+    exe: &Program,
     env: &ShellEnv,
     key: &str,
 ) -> Result<Vec<Value>, CoreError> {
@@ -139,7 +151,7 @@ async fn read_list(
 
 async fn write_list(
     hermes: &Path,
-    exe: &Path,
+    exe: &Program,
     env: &ShellEnv,
     key: &str,
     list: Vec<Value>,
@@ -157,7 +169,11 @@ async fn write_list(
 }
 
 /// 플러그인을 켜고 우리 환경 변수를 통과시킨다. 이미 그렇게 되어 있으면 쓰지 않는다. 바꿨으면 참이다.
-pub(super) async fn enable(hermes: &Path, exe: &Path, env: &ShellEnv) -> Result<bool, CoreError> {
+pub(super) async fn enable(
+    hermes: &Path,
+    exe: &Program,
+    env: &ShellEnv,
+) -> Result<bool, CoreError> {
     let read = |key| read_list(hermes, exe, env, key);
     let (enabled, disabled, passed) =
         tokio::join!(read(ENABLED), read(DISABLED), read(PASSTHROUGH));
@@ -187,7 +203,7 @@ pub(super) async fn enable(hermes: &Path, exe: &Path, env: &ShellEnv) -> Result<
 }
 
 /// 설정에서 우리 항목만 뺀다.
-async fn disable(hermes: &Path, exe: &Path, env: &ShellEnv) -> Result<(), CoreError> {
+async fn disable(hermes: &Path, exe: &Program, env: &ShellEnv) -> Result<(), CoreError> {
     for (key, ours) in [(ENABLED, &[NAME][..]), (PASSTHROUGH, &PASSED_ENV[..])] {
         let now = read_list(hermes, exe, env, key).await?;
         let mut next = now.clone();
@@ -260,8 +276,6 @@ fn disable_all(homes: &[PathBuf]) {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
     use super::*;
 
     // 잡는 결함: `--args`의 `-p`로 띄운 세션이 지금 쓰는 프로필을 바꾸거나, 그 홈이 목록에 남지 않아 제거가 걷지 못한다.
@@ -279,22 +293,6 @@ mod tests {
         assert_eq!(home.hermes_homes(), [caged, default, work]);
     }
 
-    /// 키마다 파일 하나를 설정으로 쓰는 가짜 `hermes`.
-    fn fake(dir: &Path) -> PathBuf {
-        let exe = dir.join("hermes");
-        let body = r#"#!/bin/sh
-f="$HERMES_HOME/$5"
-case "$4" in
-get) [ -f "$HERMES_HOME/broken" ] && echo "Your settings file has a formatting error" >&2
-     if [ -f "$f" ]; then cat "$f"; else echo "Config key not set: $5" >&2; exit 1; fi ;;
-set) printf '%s' "$6" > "$f" ;;
-esac
-"#;
-        std::fs::write(&exe, body).unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        exe
-    }
-
     // 잡는 결함: `set`은 목록을 통째로 바꾸므로 사용자가 켜 둔 다른 플러그인과 변수 이름이 사라진다. 설정 파일이 깨진 동안
     // Hermes가 준 옛 값을 되써서 사용자가 고치던 내용을 덮는다.
     #[tokio::test]
@@ -302,8 +300,9 @@ esac
         let tmp = tempfile::tempdir().unwrap();
         let hermes = tmp.path().join("home");
         std::fs::create_dir(&hermes).unwrap();
-        let exe = fake(tmp.path());
-        let env = ShellEnv::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())]);
+        // 키마다 파일 하나를 설정으로 쓰는 가짜 `hermes`.
+        let exe = ergane_platform::testing::fake(&[&["hermes-config"]]);
+        let env = ShellEnv::new();
         let value = |key: &str| -> Value {
             serde_json::from_str(&std::fs::read_to_string(hermes.join(key)).unwrap()).unwrap()
         };

@@ -275,7 +275,11 @@ async fn real_ssh_asks_forwards_and_reconnects() {
     let mut rig = Rig::new();
     let _hub = rig.remote_app().await;
     let app = std::env::current_exe().unwrap();
-    let app = app.ancestors().nth(2).unwrap().join("ergane-desktop");
+    let app = app
+        .ancestors()
+        .map(|dir| dir.join("ergane-desktop"))
+        .find(|p| p.is_file())
+        .expect("먼저 앱을 빌드한다");
     rig.hosts = Hosts::new(Settings {
         me: hello("laptop"),
         program: Program {

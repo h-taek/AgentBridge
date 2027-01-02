@@ -32,7 +32,7 @@ fn js(text: &str) -> String {
 }
 
 fn bodies(home: &HomeEnv) -> [(PathBuf, String); 2] {
-    let tabs = js(&home.opencode_tabs_dir().to_string_lossy());
+    let tabs = js(&ergane_platform::path::stored(&home.opencode_tabs_dir()));
     let exe = home.installed_exe();
     [
         (
@@ -40,6 +40,7 @@ fn bodies(home: &HomeEnv) -> [(PathBuf, String); 2] {
             SERVER_JS
                 .replace("__TABS__", &tabs)
                 .replace("__RUN__", &js(&templates::render_run_command(&exe)))
+                .replace("__UNSAFE__", &js(super::imp::OPENCODE_UNSAFE))
                 .replace("__REFINE_PREFIX__", &js(REFINE_ID_PREFIX))
                 .replace("__REFINE_SYSTEM__", &js(SYSTEM_PROMPT)),
         ),
@@ -47,7 +48,7 @@ fn bodies(home: &HomeEnv) -> [(PathBuf, String); 2] {
             tui_plugin_path(home),
             TUI_JS
                 .replace("__TABS__", &tabs)
-                .replace("__CLI__", &js(&exe.to_string_lossy())),
+                .replace("__CLI__", &js(&ergane_platform::path::stored(&exe))),
         ),
     ]
 }
@@ -61,7 +62,10 @@ pub(super) fn install(home: &HomeEnv) -> Result<bool, CoreError> {
                 "Ergane가 만들지 않은 플러그인이 있다: {}",
                 path.display()
             ))
-            .with_text("hook.plugin-exists", [("path", path.display().to_string())]));
+            .with_text(
+                "hook.plugin-exists",
+                [("path", ergane_platform::path::stored(path))],
+            ));
         }
     }
     let mut changed = false;

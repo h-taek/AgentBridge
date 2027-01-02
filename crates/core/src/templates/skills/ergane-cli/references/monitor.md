@@ -10,6 +10,10 @@
     monitor remove <key>          take an item off
     monitor list                  the items now on it
 
+<!-- if windows -->
+The command runs in Windows PowerShell.
+
+<!-- end -->
 Use the monitor when the user wants to watch something change while you work
 — a download, a long job, a remote server's load — or when a chart would make
 your answer clearer. `<key>` is lowercase letters, digits and hyphens, up to

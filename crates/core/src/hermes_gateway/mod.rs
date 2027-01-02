@@ -6,15 +6,19 @@
 //! 없는 대화는 `ErrorKind::NotFound`, 붙지 못한 것과 그 밖의 오류는 `ErrorKind::Failed`다. gateway가 준 사유는 글에 그대로
 //! 싣는다. 접속표는 오류와 로그에 넣지 않는다.
 
+#[cfg_attr(windows, path = "win.rs")]
+#[cfg_attr(not(windows), path = "mac.rs")]
+mod imp;
 mod launch;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use ergane_platform::ipc;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{TcpStream, UnixStream};
+use tokio::net::TcpStream;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
@@ -126,13 +130,13 @@ pub async fn reload_plugins(home: &Path) -> Result<(), CoreError> {
 /// 없다.
 async fn find(home: &Path) -> Result<Found, CoreError> {
     for control_home in [Some(home), launch::default_of(home)].into_iter().flatten() {
-        let Some(socket) = control_socket(control_home) else {
+        let Some(socket) = imp::control_socket(control_home) else {
             continue;
         };
         let Ok(about) = control(&socket, "identify", json!({})).await else {
             continue;
         };
-        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let real = |p: &Path| ergane_platform::path::real(p).unwrap_or_else(|_| p.to_path_buf());
         let served = about["served_profiles"]
             .as_array()
             .into_iter()
@@ -167,22 +171,11 @@ async fn find(home: &Path) -> Result<Found, CoreError> {
     Ok(Found::Absent)
 }
 
-/// 제어 소켓 경로. 홈 경로가 길면 Hermes가 다른 곳에 만들고 그 경로를 `gateway.sock.path`에 적는다.
-fn control_socket(home: &Path) -> Option<PathBuf> {
-    let direct = home.join("gateway.sock");
-    if direct.exists() {
-        return Some(direct);
-    }
-    let pointer = std::fs::read_to_string(home.join("gateway.sock.path")).ok()?;
-    Some(PathBuf::from(pointer.trim())).filter(|p| p.is_absolute())
-}
-
 /// 제어 소켓에 한 줄을 보내고 한 줄을 받는다.
 async fn control(socket: &Path, verb: &str, params: Value) -> Result<Value, CoreError> {
     let work = async {
-        let mut stream = UnixStream::connect(socket).await?;
-        // SAFETY: getuid는 실패하지 않는다.
-        if stream.peer_cred()?.uid() != unsafe { libc::getuid() } {
+        let mut stream = ipc::connect(&ipc::Endpoint::named(socket)).await?;
+        if !stream.peer_is_me()? {
             return Err(unreachable("제어 소켓의 주인이 다른 사용자다"));
         }
         let request = json!({ "protocol": 1, "id": 1, "verb": verb, "params": params });
@@ -275,7 +268,7 @@ impl Gateway {
         let mut params = json!({
             "request_id": chat.request_id,
             "source": chat.source,
-            "cwd": chat.cwd,
+            "cwd": ergane_platform::path::native(chat.cwd),
             "client_env": chat.env,
         });
         if let Some(title) = chat.title {
@@ -376,7 +369,12 @@ impl Gateway {
     }
 
     pub async fn move_to(&mut self, id: &str, cwd: &Path) -> Result<(), CoreError> {
-        self.mutate(id, "workspace", json!({ "cwd": cwd })).await
+        self.mutate(
+            id,
+            "workspace",
+            json!({ "cwd": ergane_platform::path::native(cwd) }),
+        )
+        .await
     }
 
     pub async fn delete(&mut self, id: &str) -> Result<(), CoreError> {

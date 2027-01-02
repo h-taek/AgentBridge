@@ -86,6 +86,19 @@ When a fact comes from long-term memory and you did not verify it this turn,
 say so. It is a record from an earlier time — do not state it as though it is
 still true today.
 
+<!-- if windows -->
+## Passing text
+
+PowerShell drops double quotes and empty values from arguments. When a text
+has a double quote or ends with a backslash, write it to a UTF-8 file in your
+temporary folder and pass the path instead: `--prompt-file` for `--prompt`,
+`--body-file` for `--body`, `--json-file` for `--json`, `--cmd-file` for
+`--cmd`. Ergane reads the file and uses its text as if you had typed it, so a
+sub still gets the instruction itself and not a path. Other options, such as
+`--title` and `--description`, have no file form: leave double quotes out of
+them. Run the command by itself, without a pipe or a leading `&`.
+
+<!-- end -->
 ## Commands
 
 Each line is the part after the run command.

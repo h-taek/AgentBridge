@@ -106,13 +106,18 @@ pub(super) async fn command(ctx: CliCtx, args: Vec<String>) -> CliRunResult {
         return reject("색인할 워크스페이스 폴더가 없다");
     };
     // 옵션은 모두 값을 하나씩 받는다(`check_args`). 폴더 아래의 절대 경로는 폴더 기준으로 바꾼다.
-    let root = format!("{}/", t.root.display());
+    let root = format!("{}/", ergane_platform::path::stored(&t.root));
     let mut words = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if a.starts_with("--") {
             it.next();
         } else {
+            let path = std::path::Path::new(a);
+            let whole = path
+                .is_absolute()
+                .then(|| ergane_platform::path::stored(path));
+            let a = whole.as_ref().unwrap_or(a);
             words.push(a.strip_prefix(&root).unwrap_or(a).to_owned());
         }
     }

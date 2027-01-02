@@ -322,7 +322,11 @@ pub async fn on_workspace_registered(core: Core, w: WorkspaceRegistered) -> Resu
         || Some(w.workspace_path.clone()),
         |paths, side| async move {
             let side = side.ok_or_else(|| CoreError::failed("프로젝트 자리를 정하지 못했다"))?;
-            store::record_project_workspace(&paths, &side.profile_id, &path.to_string_lossy())?;
+            store::record_project_workspace(
+                &paths,
+                &side.profile_id,
+                &ergane_platform::path::stored(&path),
+            )?;
             Ok::<(), CoreError>(())
         },
     )
@@ -451,11 +455,8 @@ pub fn register(r: &mut Registry) {
         in_lane(&ctx.core, &dir, |paths, project| async move {
             let project = project.ok_or_else(no_project)?;
             Ok(MemoryPathsResult {
-                global: Side::global()
-                    .docs_dir(&paths)
-                    .to_string_lossy()
-                    .into_owned(),
-                project: project.docs_dir(&paths).to_string_lossy().into_owned(),
+                global: ergane_platform::path::stored(&Side::global().docs_dir(&paths)),
+                project: ergane_platform::path::stored(&project.docs_dir(&paths)),
             })
         })
         .await?

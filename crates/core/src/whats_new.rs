@@ -97,7 +97,7 @@ pub fn take(
         }
         result = WhatsNewTakeResult {
             version: Some(version.to_owned()),
-            path: Some(dir.join(name).to_string_lossy().into_owned()),
+            path: Some(ergane_platform::path::stored(&dir.join(name))),
         };
     }
     record.insert(app.to_owned(), version.to_owned());

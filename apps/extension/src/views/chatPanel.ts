@@ -10,6 +10,7 @@ import { randomBytes } from 'crypto';
 import type {
   AttachmentUpload,
   Harness,
+  Platform,
   SessionExitParams,
   SessionListItem,
   SessionOutputParams,
@@ -22,6 +23,7 @@ import { insertion } from '@ergane/ui/mention';
 import * as output from '../log/output';
 import type { CoreApi } from '../core/coreApi';
 import { CoreRequestError, type Disposable } from '../core/coreClient';
+import { terminalFonts } from '../core/platform';
 import { assetRootUri } from '../core/assetRoot';
 import { sentence } from '../core/language';
 import { syncIsolatedTrees } from '../core/scmView';
@@ -74,6 +76,7 @@ export interface RestoreState {
 
 /** 호스트 → 웹뷰. `data`가 base64면 PTY 바이트다. */
 export type ToWebview =
+  | { type: 'platform'; platform: Platform }
   | { type: 'snapshot'; cols: number; rows: number; seq: number; data: string }
   | { type: 'output'; data: string }
   | { type: 'text'; data: string }
@@ -274,6 +277,7 @@ export class SessionTab {
   /** 웹뷰가 섰다. 그 사이 세션이 지워졌으면 로딩 화면을 남기지 않고 닫는다. */
   attachView(view: TabView): void {
     this.view = view;
+    if (this.hub.platform) view.post({ type: 'platform', platform: this.hub.platform });
     if (this.removed || this.closeOrdered) view.close();
   }
 
@@ -282,6 +286,10 @@ export class SessionTab {
     this.view = null;
     this.drawn = false;
     this.stopRetry();
+  }
+
+  setPlatform(platform: Platform): void {
+    this.view?.post({ type: 'platform', platform });
   }
 
   private stopRetry(): void {
@@ -593,6 +601,7 @@ export class TabHub {
   retryDelay: (attempt: number) => number = openRetryDelay;
   /** 연결이 붙어 있다고 보는가. 연결이 끝나거나(onDisconnected) 요청이 끊김·closing으로 실패하면 거짓, 붙으면 참. 다시 열기 재시도는 참일 때만 보낸다. */
   connected = true;
+  platform: Platform | undefined;
 
   constructor(readonly api: CoreApi) {}
 
@@ -651,6 +660,8 @@ export class TabHub {
       }),
       api.onConnected((info) => {
         this.connected = true;
+        this.platform = info.platform;
+        if (info.platform) for (const tab of this.all()) tab.setPlatform(info.platform);
         // 다시 붙었으면 열린 탭을 다시 연다 — 끊긴 사이의 출력은 snapshot에 담겨 온다(spec/03 2.3절).
         if (info.reconnect) for (const tab of this.all()) void tab.open();
         void this.refresh(h);
@@ -1853,7 +1864,8 @@ export class ChatPanel implements TabView {
     }
 
     const term = new Terminal({
-      fontFamily: 'Menlo, Monaco, "Courier New", monospace',
+      fontFamily: ${JSON.stringify(terminalFonts)}[ErganeTerminal.hostOs],
+      ...ErganeTerminal.xtermPtyOptions(${JSON.stringify(env!.hub.platform ?? null)}),
       fontSize: 13,
       lineHeight: 1.2,
       theme: buildTheme(),
@@ -1891,7 +1903,8 @@ export class ChatPanel implements TabView {
 
     // 입력 규칙(Shift+Enter → ESC CR, 한글 조합 중 Shift+Enter는 조합 글자가 나간 직후)은 데스크톱 앱과 같은 코드다
     // (packages/ui/src/terminal/input.ts → out/terminal/terminalWebview.js).
-    ErganeTerminal.attachInputRules(term, (data) => vscode.postMessage({ type: 'input', data }));
+    const clipboard = ErganeTerminal.hostOs === 'windows' ? ErganeTerminal.attachWindowsClipboard(term, undefined, { vscode: true }) : null;
+    ErganeTerminal.attachInputRules(term, (data) => vscode.postMessage({ type: 'input', data }), (event) => clipboard ? clipboard.onKey(event) : true);
 
     // 키보드 포커스 위치를 확장에 알린다 — 서브 칸을 끼운 뒤 포커스를 돌려줄 탭을 고르는 데 쓴다.
     // 포커스를 받았는데 쥔 요소가 없으면 터미널에 넘긴다. IDE가 탭에 포커스를 줘도 웹뷰 안에서는
@@ -1954,10 +1967,7 @@ export class ChatPanel implements TabView {
     function decodeFileUri(s) {
       const t = (s || '').trim();
       if (!t || t.startsWith('#')) return '';
-      if (t.startsWith('file://')) {
-        try { return decodeURIComponent(t.slice(7)); } catch { return t.slice(7); }
-      }
-      return t.startsWith('/') ? t : '';
+      return ErganeTerminal.fromFileUrl(t) || (ErganeTerminal.isAbsolute(t) ? ErganeTerminal.readPath(t) : '');
     }
     function hasFileLikeType(types) {
       if (!types) return false;
@@ -2267,7 +2277,9 @@ export class ChatPanel implements TabView {
 
     window.addEventListener('message', (e) => {
       const msg = e.data;
-      if (msg.type === 'snapshot') {
+      if (msg.type === 'platform') {
+        term.options.windowsPty = ErganeTerminal.xtermPtyOptions(msg.platform).windowsPty;
+      } else if (msg.type === 'snapshot') {
         // snapshot은 그 시점 화면 전체다. 앞 출력이 다 해석된 뒤 지우고 snapshot의 크기로 맞춘 다음 그린다.
         // 출력이 있었던 세션이면 부팅 대기 화면을 거둔다.
         const bytes = b64ToBytes(msg.data);

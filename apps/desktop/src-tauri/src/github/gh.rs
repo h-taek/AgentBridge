@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
+use ergane_platform::process::{Launch, Prepare};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
@@ -118,7 +119,7 @@ impl Gh {
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             // 새 프로세스 그룹: 앱을 끝낼 때 `gh`가 띄운 git까지 그룹째 끝낸다(`procs`).
-            .process_group(0);
+            .prepare(Launch::Group);
         let mut child = cmd.spawn().map_err(AppError::from)?;
         let _tracked = crate::procs::PROCS.track(child.id(), crate::procs::gh_writes(args));
         if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {

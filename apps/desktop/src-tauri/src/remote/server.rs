@@ -8,10 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use ergane_platform::ipc::{self, Endpoint, Listener};
+use ergane_platform::net;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Notify, mpsc};
 
 use super::wire::{self, Hello, NOT_ALLOWED, Request, VERSION_MISMATCH, line, read_json, reply};
@@ -56,22 +57,25 @@ impl Hub {
     /// 저장 루트에 `desktop.sock`과 `desktop.json`을 두고 받기 시작한다. 이미 다른 앱이 열어 두었으면 건드리지 않는다.
     pub async fn open(self: &Arc<Self>, root: &Path, home: &Path) -> AppResult<()> {
         let (sock, info) = (root.join("desktop.sock"), root.join("desktop.json"));
-        if UnixStream::connect(&sock).await.is_ok() {
+        let open = async || ipc::connect(&Endpoint::find(&sock, &info)?).await;
+        if open().await.is_ok() {
             return Err(AppError::new(CONFLICT, "다른 앱이 이미 열어 두었다"));
         }
         let _ = std::fs::remove_file(&sock);
-        let listener = UnixListener::bind(&sock)?;
-        std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600))?;
-        let body = json!({
+        let mut listener = Listener::bind(&sock)?;
+        let mut body = json!({
             "pid": std::process::id(), "version": self.me.version, "home": home, "clientId": self.me.client_id,
         });
+        if let Some(endpoint) = listener.endpoint().published() {
+            body["endpoint"] = json!(endpoint);
+        }
         std::fs::write(&info, body.to_string())?;
         *self.files.lock().expect("files") = vec![sock, info];
         let hub = self.clone();
         tokio::spawn(async move {
             loop {
                 match listener.accept().await {
-                    Ok((s, _)) => {
+                    Ok(s) => {
                         tokio::spawn(hub.clone().serve(s));
                     }
                     Err(_) => tokio::time::sleep(std::time::Duration::from_millis(100)).await,
@@ -99,7 +103,7 @@ impl Hub {
             .with_data(json!({ "version": self.me.version })))
     }
 
-    async fn serve(self: Arc<Self>, stream: UnixStream) {
+    async fn serve(self: Arc<Self>, stream: ipc::Stream) {
         let mut s = BufReader::new(stream);
         let Ok(Some(first)) = read_json(&mut s).await else {
             return;
@@ -117,7 +121,7 @@ impl Hub {
 
     // ─── 명령 연결 ───
 
-    async fn commands(self: Arc<Self>, s: BufReader<UnixStream>, first: Value) {
+    async fn commands(self: Arc<Self>, s: BufReader<ipc::Stream>, first: Value) {
         let (mut rd, mut wr) = tokio::io::split(s);
         let hello: AppResult<Hello> = serde_json::from_value(first["params"].clone())
             .map_err(AppError::from)
@@ -200,7 +204,7 @@ impl Hub {
 
     // ─── 바이트 연결 ───
 
-    async fn bytes(&self, s: &mut BufReader<UnixStream>, first: Value) -> AppResult<()> {
+    async fn bytes(&self, s: &mut BufReader<ipc::Stream>, first: Value) -> AppResult<()> {
         let hello: Hello = serde_json::from_value(first.clone())?;
         self.check(&hello)?;
         let params = first["params"].clone();
@@ -278,17 +282,11 @@ async fn remove_part(params: &Value) -> AppResult<Value> {
 
 /// 이 계정의 프로세스가 듣는 1024 이상의 TCP 포트.
 async fn listening() -> AppResult<Vec<u16>> {
-    let uid = unsafe { libc::getuid() }.to_string();
-    let out = tokio::process::Command::new("/usr/sbin/lsof")
-        .args(["-nP", "-a", "-u", &uid, "-iTCP", "-sTCP:LISTEN", "-Fn"])
-        .stdin(std::process::Stdio::null())
-        .output()
-        .await?;
-    // 줄은 `n127.0.0.1:3000` · `n*:3000` · `n[::1]:3000` 꼴이다.
-    let mut ports: Vec<u16> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|l| l.strip_prefix('n')?.rsplit_once(':')?.1.parse().ok())
-        .filter(|p| *p >= 1024)
+    let mut ports: Vec<u16> = net::tcp(net::Scope::Mine)
+        .await?
+        .into_iter()
+        .filter(|t| t.listening && t.local_port >= 1024)
+        .map(|t| t.local_port)
         .collect();
     ports.sort_unstable();
     ports.dedup();
@@ -308,7 +306,7 @@ struct Read {
     end: Option<u64>,
 }
 
-async fn read_file(s: &mut BufReader<UnixStream>, p: Read) -> AppResult<()> {
+async fn read_file(s: &mut BufReader<ipc::Stream>, p: Read) -> AppResult<()> {
     let real = crate::fs::resolve(&p.path, Op::File)?;
     let mut f = tokio::fs::File::open(&real).await?;
     let meta = f.metadata().await?;
@@ -348,7 +346,7 @@ impl Drop for Partial {
     }
 }
 
-async fn write_file(s: &mut BufReader<UnixStream>, p: Write) -> AppResult<()> {
+async fn write_file(s: &mut BufReader<ipc::Stream>, p: Write) -> AppResult<()> {
     let to = match (&p.path, &p.name) {
         (Some(path), _) => crate::fs::resolve(path, Op::Entry)?,
         (None, Some(name))
@@ -356,7 +354,10 @@ async fn write_file(s: &mut BufReader<UnixStream>, p: Write) -> AppResult<()> {
                 .file_name()
                 .is_some_and(|n| n == name.as_str()) =>
         {
-            let dir = std::env::temp_dir().join(format!("ergane-upload-{}", super::random_hex(8)));
+            let dir = std::env::temp_dir().join(format!(
+                "ergane-upload-{}",
+                ergane_platform::random::hex(8)?
+            ));
             std::fs::create_dir_all(&dir)?;
             dir.join(name)
         }
@@ -372,7 +373,7 @@ async fn write_file(s: &mut BufReader<UnixStream>, p: Write) -> AppResult<()> {
     let dir = to
         .parent()
         .ok_or_else(|| AppError::invalid("놓을 폴더가 없다").with_text("fs.no-folder", []))?;
-    let part = Partial(dir.join(format!(".ergane-{}.part", super::random_hex(8))));
+    let part = Partial(dir.join(format!(".ergane-{}.part", ergane_platform::random::hex(8)?)));
     let mut f = tokio::fs::File::create_new(&part.0).await?;
     s.write_all(&line(&reply(0, &Ok(json!({}))))).await?;
     let got = tokio::io::copy(&mut (&mut *s).take(p.size), &mut f)
@@ -406,7 +407,7 @@ struct Stream {
 const VIDEO_BACKLOG: usize = 4 * 1024 * 1024;
 
 async fn stream_mobile(
-    s: &mut BufReader<UnixStream>,
+    s: &mut BufReader<ipc::Stream>,
     mobile: &Streaming,
     p: Stream,
 ) -> AppResult<()> {
@@ -578,12 +579,12 @@ mod tests {
     async fn a_call_cut_off_fails_once_and_is_never_sent_again() {
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join("s");
-        let listener = UnixListener::bind(&sock).unwrap();
+        let mut listener = Listener::bind(&sock).unwrap();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
         tokio::spawn(async move {
             loop {
-                let (s, _) = listener.accept().await.unwrap();
+                let s = listener.accept().await.unwrap();
                 let mut s = BufReader::new(s);
                 read_json(&mut s).await.unwrap();
                 s.write_all(&line(&reply(1, &Ok(json!({}))))).await.unwrap();

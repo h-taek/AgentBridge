@@ -46,7 +46,7 @@ fn is_tmp(p: &Path) -> bool {
 }
 
 fn real_key(p: &Path) -> PathBuf {
-    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+    ergane_platform::path::real(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
 impl FileWatch {

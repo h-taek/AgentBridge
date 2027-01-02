@@ -401,8 +401,7 @@ mod tests {
             }
             _ => json!({ "result": {} }),
         };
-        let socket = dir.path().join("gateway.sock");
-        let calls = crate::hermes_gateway::tests::serve(&socket, &[dir.path()], answer).await;
+        let calls = crate::hermes_gateway::tests::serve(&[dir.path()], answer).await;
         let mut gateway = crate::hermes_gateway::connected(dir.path()).await.unwrap();
         sweep_hermes(&mut gateway).await.unwrap();
         let calls = calls.lock().unwrap();

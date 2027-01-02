@@ -132,7 +132,7 @@ fn base_dir(core: &Core, ws: &str, sid: &str) -> Result<PathBuf, CoreError> {
     } else {
         Err(CoreError::failed(format!(
             "이 세션의 작업 폴더가 없다 ({})",
-            tree.display()
+            ergane_platform::path::stored(&tree)
         )))
     }
 }
@@ -938,7 +938,7 @@ async fn agent_start(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> 
     if req.isolate && !git::is_git_repo(&repo).await {
         return Err(CoreError::invalid(format!(
             "이 프로젝트는 git 저장소가 아니라 격리할 수 없다 ({}). --isolate 없이 띄우거나 먼저 git init 한다.",
-            repo.display()
+            ergane_platform::path::stored(&repo)
         )));
     }
     // 원본 폴더만 보는 조회라 줄을 서기 전에 한다.

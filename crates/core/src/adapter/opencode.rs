@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use ergane_platform::env::Program;
+
 use serde_json::{Value, json};
 
 use super::{ApiPrompt, HarnessLocator, LaunchReq};
@@ -53,7 +55,7 @@ pub(super) fn disable_own_tabs(env: &mut BTreeMap<String, String>) {
 /// 떠 있으면 붙고, 없으면 켠다. 켰으면 서버가 꺼져 있는 동안 읽지 못한 턴을 따라잡는다.
 async fn server(
     core: &Core,
-    program: &Path,
+    program: &Program,
     env: &BTreeMap<String, String>,
 ) -> Result<Server, CoreError> {
     let _using = GATE.enter().await;
@@ -167,7 +169,7 @@ fn sweep_once(server: &Server) {
 /// 화면을 띄우기 전에 서버와 대화를 준비한다. 이어 열 대화가 서버에 있었으면 참이다.
 pub(super) async fn prepare(
     core: &Core,
-    program: &Path,
+    program: &Program,
     env: &BTreeMap<String, String>,
     req: &LaunchReq,
 ) -> Result<bool, CoreError> {
@@ -196,7 +198,8 @@ pub(super) async fn prepare(
             Err(e) if e.kind == ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(e),
             Ok(info) => {
-                let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+                let real =
+                    |p: &Path| ergane_platform::path::real(p).unwrap_or_else(|_| p.to_path_buf());
                 let known = info["location"]["directory"].as_str().map(PathBuf::from);
                 if let Some(dir) = known
                     && real(&dir) != real(&req.cwd)
@@ -235,7 +238,7 @@ pub(crate) async fn send_first_prompt(
     if !link.exists() {
         tracing::warn!("opencode 화면이 대화를 열었다는 표시가 없다({id}). 첫 지시는 보낸다");
         std::fs::create_dir_all(core.home().opencode_tabs_dir())?;
-        std::fs::write(&link, instructions.to_string_lossy().as_bytes())?;
+        std::fs::write(&link, ergane_platform::path::stored(instructions))?;
     }
     opencode_server::connected(core.home())
         .await
@@ -267,12 +270,10 @@ pub(crate) fn unlink<'a>(
 ) {
     let mine = core
         .paths()
-        .claude_instructions_md(workspace_id, session_id)
-        .to_string_lossy()
-        .into_owned();
+        .claude_instructions_md(workspace_id, session_id);
     for id in ids {
         let link = core.home().opencode_tabs_dir().join(id);
-        if std::fs::read_to_string(&link).is_ok_and(|text| text == mine) {
+        if std::fs::read_to_string(&link).is_ok_and(|text| Path::new(&text) == mine) {
             let _ = std::fs::remove_file(&link);
         }
     }

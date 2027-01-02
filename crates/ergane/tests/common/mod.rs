@@ -7,7 +7,7 @@ use std::process::Command;
 pub const BIN: &str = env!("CARGO_BIN_EXE_ergane");
 
 /// 지우는 환경 변수.
-const CLEARED_ENV: &[&str] = &[
+pub const CLEARED_ENV: &[&str] = &[
     "CODEX_HOME",
     "CLAUDE_CONFIG_DIR",
     "CODEX_THREAD_ID",
@@ -34,24 +34,35 @@ pub fn command_at(exe: &Path, home: &Path) -> Command {
     for k in CLEARED_ENV {
         c.env_remove(k);
     }
-    c.env("HOME", home);
+    c.envs(ergane_platform::env::isolated(home));
     // 임시 HOME이어도 키체인은 사용자의 것이라, 사용량 조회를 켜 두면 실제 계정과 실제 하니스를 쓴다.
     c.env("ERGANE_USAGE_LOOKUP", "off");
     c
 }
 
-/// 빌드한 실행 파일을 임시 HOME의 설치본 자리(`~/ergane/bin/ergane`)에 복사하고 그 경로를 돌려준다.
+/// 빌드한 실행 파일을 임시 HOME의 설치본 자리에 복사하고 그 경로를 돌려준다.
 pub fn install_into(home: &Path) -> std::path::PathBuf {
-    let dst = home.join("ergane/bin/ergane");
+    let dst = ergane_core::paths::HomeEnv::isolated(home).installed_exe();
     std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
     std::fs::copy(BIN, &dst).unwrap();
     dst
+}
+
+/// core를 끝낸다. macOS는 정상 종료를 부탁하고, Windows는 부탁할 방법이 없어 자손까지 끝낸다.
+pub fn end(core: &mut std::process::Child) {
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(core.id() as i32, libc::SIGTERM)
+    };
+    #[cfg(windows)]
+    ergane_platform::process::kill(core.id());
+    let _ = core.wait();
 }
 
 /// `/tmp` 아래 임시 HOME(소켓 경로 길이 한도 안).
 pub fn temp_home() -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix("ab")
-        .tempdir_in("/tmp")
+        .tempdir_in(ergane_platform::testing::short_tmp())
         .unwrap()
 }

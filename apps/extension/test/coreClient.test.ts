@@ -1,6 +1,7 @@
 // core 연결 클라이언트 — 가짜 core(유닉스 소켓 서버)로 붙기·버전 교체·다시 붙기·시한을 본다(spec/03 2.1~2.3·7.3절).
 import * as assert from 'assert';
 import * as net from 'net';
+import { randomUUID } from 'crypto';
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -56,7 +57,7 @@ class FakeCore {
     this.closing = true;
     this.server.close();
     for (const c of this.conns) c.destroy();
-    rmSync(this.sock, { force: true });
+    if (process.platform !== 'win32') rmSync(this.sock, { force: true });
     this.stopped = true;
   }
 
@@ -192,7 +193,7 @@ describe('coreClient', () => {
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'abcc-'));
-    sock = join(dir, 'core.sock');
+    sock = process.platform === 'win32' ? `\\\\.\\pipe\\ergane-test-${randomUUID()}` : join(dir, 'core.sock');
   });
 
   afterEach(() => {
@@ -436,6 +437,23 @@ describe('coreClient', () => {
     assert.ok(second.received.includes('host.workspaces.set'));
     second.emit('sessions.changed', { workspaceId: 'ws-1' });
     await waitFor(() => seen.length === 1, '이벤트');
+  });
+
+  it('core의 통로 이름이 바뀌면 다시 읽어 새 core에 붙는다', async () => {
+    machine = new Machine(sock, NEW);
+    const first = await machine.startCore(NEW);
+    let endpoint = sock;
+    const { c } = client(NEW, { sockPath: () => endpoint });
+    c.start(NEW);
+    await waitFor(() => c.state === 'ready', '첫 연결');
+    endpoint = process.platform === 'win32' ? `\\\\.\\pipe\\ergane-test-${randomUUID()}` : join(dir, 'next.sock');
+    const second = new FakeCore(endpoint, NEW);
+    cores.push(second);
+    await second.listening;
+    first.shutdown();
+    await waitFor(() => second.received.includes('host.workspaces.set'), '새 통로로 재연결');
+    await c.request('core.ping', {});
+    assert.ok(second.received.includes('core.ping'));
   });
 
   it('알린 연결이 core.closing을 받거나 닫히면 onDisconnected를 한 번 부르고(같은 연결에 두 번 부르지 않는다), 다시 붙은 뒤에도 부른다', async () => {

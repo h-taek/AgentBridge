@@ -176,19 +176,16 @@ fn a_damaged_index_is_built_again() {
 
 #[test]
 fn a_file_that_could_not_be_read_is_read_next_time() {
-    use std::os::unix::fs::PermissionsExt;
+    use ergane_platform::testing::{allow, deny_read};
     let r = Repo::new(&[("a.py", "def one_it():\n    pass\none_it()\n")]);
-    let allow = |mode| {
-        let p = r.0.path().join("src/a.py");
-        std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
-    };
-    allow(0o000);
+    let file = r.0.path().join("src/a.py");
+    deny_read(&file);
     assert!(r.index("i.sqlite", &[]).is_empty());
-    allow(0o600);
+    allow(&file);
     assert_eq!(r.index("i.sqlite", &[]).len(), 1);
     // 바뀐 뒤 읽을 수 없게 되면 옛 관계도 남지 않는다.
     r.write("a.py", "def two():\n    pass\ntwo()\n# 바뀜\n");
-    allow(0o000);
+    deny_read(&file);
     assert!(r.index("i.sqlite", &[]).is_empty());
 }
 

@@ -14,7 +14,7 @@ fn machine() -> String {
     id.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub fn load(root: &Path) -> String {
+pub fn load(root: &Path) -> std::io::Result<String> {
     let path = root.join("client-id");
     let machine = machine();
     if let Ok(text) = std::fs::read_to_string(&path)
@@ -22,13 +22,13 @@ pub fn load(root: &Path) -> String {
         && on == machine
         && !id.is_empty()
     {
-        return id.to_owned();
+        return Ok(id.to_owned());
     }
-    let id = super::random_hex(16);
+    let id = ergane_platform::random::hex(16)?;
     let written = std::fs::create_dir_all(root)
         .and_then(|()| std::fs::write(&path, format!("{id} {machine}\n")));
     if let Err(e) = written {
         tracing::warn!("clientId를 적지 못했다: {e}");
     }
-    id
+    Ok(id)
 }

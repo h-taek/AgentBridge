@@ -158,7 +158,7 @@ pub fn inspect_skills(home: &HomeEnv) -> Vec<InstallItem> {
             };
             InstallItem {
                 harness,
-                path: path.to_string_lossy().into_owned(),
+                path: ergane_platform::path::stored(&path),
                 installed,
                 version,
             }

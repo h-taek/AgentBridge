@@ -76,6 +76,8 @@ def _run_hook(session, workspace, event, data):
             stderr=subprocess.DEVNULL,
             env=env,
             timeout=HOOK_LIMIT,
+            # Windows에서만 있는 값. 없으면 훅마다 콘솔 창이 뜬다.
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except (OSError, subprocess.SubprocessError):
         pass

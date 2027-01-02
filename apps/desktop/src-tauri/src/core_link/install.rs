@@ -1,12 +1,12 @@
 //! core 실행 파일 다루기(spec/03 2.1·2.2·12.1절): 경로 계산, 버전 읽기·비교, self-install, serve 띄우기.
 //! 익스텐션 `apps/extension/src/core/coreInstall.ts`를 옮겼다.
 
-use std::cmp::Ordering;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use ergane_platform::process::{Launch, Prepare};
 use tokio::process::Command;
 use tokio::sync::oneshot;
 
@@ -61,69 +61,6 @@ pub fn dev_home_from(dev_home: Option<OsString>, home: Option<OsString>) -> Opti
         None => home
             .filter(|v| !v.is_empty())
             .map(|home| PathBuf::from(home).join("ergane-devhome")),
-    }
-}
-
-// ─── 버전 비교 — crates/core/src/install/version.rs·coreInstall.ts와 같은 규칙 ───
-// 글자가 같을 때만 Equal. semver로 먼저 가리고, 같은 semver 안에서는 미리 빌드 `-dev.<번호>`(번호 오름차순) < 배포 < `+dev.local`
-// < `+dev.<빌드 시각>`(시각 오름차순).
-// 같은 semver·같은 시각에 난수만 다르면 a를 새것으로 본다. 한쪽이 읽히지 않으면 읽히는 쪽이 새것이다.
-
-/// semver 세 수와 (등급, 번호 또는 빌드 시각). 등급은 0 미리 빌드, 1 배포, 2 `+dev.local`, 3 `+dev.<빌드 시각>`.
-type Parsed = ((u64, u64, u64), (u8, u128));
-
-fn parse_version(raw: &str) -> Option<Parsed> {
-    let (core_part, meta) = match raw.split_once('+') {
-        Some((c, m)) => (c, Some(m)),
-        None => (raw, None),
-    };
-    let (semver_str, pre) = match core_part.split_once('-') {
-        Some((s, p)) => (s, Some(p)),
-        None => (core_part, None),
-    };
-    let mut nums = semver_str.split('.');
-    let mut num = || -> Option<u64> {
-        let n = nums.next()?;
-        (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| n.parse().ok())
-            .flatten()
-    };
-    let semver = (num()?, num()?, num()?);
-    if nums.next().is_some() {
-        return None;
-    }
-    let dev = match meta {
-        // `-dev.<번호>`가 아닌 pre-release는 번호 0으로 본다.
-        None => match pre {
-            Some(p) => {
-                let n = p.strip_prefix("dev.").and_then(|n| n.parse().ok());
-                (0, n.unwrap_or(0))
-            }
-            None => (1, 0),
-        },
-        Some(meta) => {
-            let first = meta
-                .strip_prefix("dev.")
-                .and_then(|rest| rest.split('.').next())
-                .unwrap_or("");
-            match first.parse::<u128>() {
-                Ok(stamp) if first.bytes().all(|b| b.is_ascii_digit()) => (3, stamp),
-                _ => (2, 0),
-            }
-        }
-    };
-    Some((semver, dev))
-}
-
-pub fn compare_versions(a: &str, b: &str) -> Ordering {
-    let (a, b) = (a.trim(), b.trim());
-    if a == b {
-        return Ordering::Equal;
-    }
-    match (parse_version(a), parse_version(b)) {
-        (Some(pa), Some(pb)) => pa.cmp(&pb).then(Ordering::Greater),
-        (None, Some(_)) => Ordering::Less,
-        _ => Ordering::Greater,
     }
 }
 
@@ -225,7 +162,7 @@ pub fn spawn_serve(
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .process_group(0)
+            .prepare(Launch::Group)
             .spawn();
         match child {
             Ok(mut child) => {
@@ -244,27 +181,6 @@ pub fn spawn_serve(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde::Deserialize;
-
-    #[derive(Deserialize)]
-    struct Case {
-        a: String,
-        b: String,
-        expected: i8,
-    }
-
-    // 잡는 결함: 데스크톱의 버전 비교가 core·익스텐션과 갈라져, 같은 두 버전을 두고 한쪽은 core를 바꾸고 한쪽은 업데이트를 안내한다.
-    #[test]
-    fn version_order_follows_the_shared_case_table() {
-        let cases: Vec<Case> = serde_json::from_str(include_str!(
-            "../../../../../packages/ui/test/fixtures/version-cases.json"
-        ))
-        .unwrap();
-        for c in cases {
-            let got = compare_versions(&c.a, &c.b) as i8;
-            assert_eq!(got, c.expected, "{} vs {}", c.a, c.b);
-        }
-    }
 
     // 잡는 결함: 개발 앱이 F5 창과 다른 core 루트(설치본 ~/ergane 등)에 붙거나, 개발 core가 설치본 실행 파일 자리를 쓴다.
     #[test]

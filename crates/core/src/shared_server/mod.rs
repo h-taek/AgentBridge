@@ -6,14 +6,12 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use tokio::process::Command;
+use ergane_platform::net;
 use tokio::sync::{Mutex, MutexGuard};
-
-use crate::proc;
 
 /// 마지막으로 쓴 뒤 끄기까지. 탭을 바로 다시 열 때 서버를 껐다 켜지 않는다.
 pub(crate) const IDLE_WAIT: Duration = Duration::from_secs(30);
-const LSOF_LIMIT: Duration = Duration::from_secs(5);
+const LOOKUP_LIMIT: Duration = Duration::from_secs(5);
 
 /// 서버를 쓰는 쪽과 끄는 쪽의 순서를 세운다. 쓰는 쪽은 붙거나 켜는 동안 `enter`를 쥐고, 끄는 쪽은 그 뒤로 아무도 쓰지
 /// 않았을 때만 잠금을 쥔 채 끈다. 그래서 붙은 직후의 서버를 끄지 않는다.
@@ -55,20 +53,13 @@ impl Gate {
 
 /// 서버 포트에 붙은 다른 프로세스가 있는가. 화면은 쉬는 동안에도 연결을 유지한다. 알아내지 못하면 `None`이다.
 pub(crate) async fn has_clients(server_pid: u32, port: u16) -> Option<bool> {
-    let mut command = Command::new("lsof");
-    command.args(["-nP", &format!("-iTCP:{port}"), "-FpT"]);
-    let out = proc::capture(&mut command, LSOF_LIMIT).await.ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let (mut pid, mut listening, mut clients) = (0, false, false);
-    for line in text.lines() {
-        if let Some(p) = line.strip_prefix('p') {
-            pid = p.parse().ok()?;
-        } else if line == "TST=LISTEN" {
-            listening |= pid == server_pid;
-        } else if line == "TST=ESTABLISHED" {
-            clients |= pid != server_pid && pid != std::process::id();
-        }
-    }
+    let all = tokio::time::timeout(LOOKUP_LIMIT, net::tcp(net::Scope::Port(port)))
+        .await
+        .ok()?
+        .ok()?;
+    let listening = all.iter().any(|t| t.listening && t.pid == server_pid);
+    let ours = [server_pid, std::process::id()];
+    let clients = all.iter().any(|t| !t.listening && !ours.contains(&t.pid));
     // 듣는 서버가 보이지 않으면 조회가 틀린 것이다. '붙은 화면이 없다'로 읽지 않는다.
     listening.then_some(clients)
 }
@@ -76,7 +67,7 @@ pub(crate) async fn has_clients(server_pid: u32, port: u16) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Stdio;
+    use tokio::process::Command;
 
     // 잡는 결함: 기다리는 동안 새 탭이 붙은 서버를 끈다. 탭을 열 때 재기 시작한 시간으로, 닫자마자 끈다.
     #[tokio::test]
@@ -114,9 +105,8 @@ mod tests {
         let _ours_accepted = listener.accept().await.unwrap();
         assert_eq!(has_clients(me, port).await, Some(false));
 
-        let _screen = Command::new("nc")
-            .args(["127.0.0.1", &port.to_string()])
-            .stdin(Stdio::piped())
+        let fake = ergane_platform::testing::fake(&[&["connect", &port.to_string()]]);
+        let _screen = Command::from(fake.command())
             .kill_on_drop(true)
             .spawn()
             .unwrap();

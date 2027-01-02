@@ -9,6 +9,8 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use ergane_platform::process::{Launch, Prepare as _};
+
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -376,6 +378,7 @@ async fn once(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
+        .prepare(Launch::Child)
         .spawn()
         .map_err(failed)?;
     let mut lines = BufReader::new(child.stdout.take().expect("piped stdout")).lines();
@@ -434,8 +437,8 @@ async fn once(
     if status.success() {
         return Ok(BTreeSet::new());
     }
-    // 신호로 죽었거나 패닉(101)이면 읽던 파일 탓이다. 나머지 종료 코드는 스스로 알린 오류다.
-    if status.code().is_none_or(|c| c == 101) && !reading.is_empty() {
+    // 신호로 죽었거나(Windows에서는 음수인 예외 번호) 패닉(101)이면 읽던 파일 탓이다. 나머지 종료 코드는 스스로 알린 오류다.
+    if status.code().is_none_or(|c| c == 101 || c < 0) && !reading.is_empty() {
         return Ok(reading);
     }
     let text = String::from_utf8_lossy(&text);
@@ -452,7 +455,7 @@ fn watcher(
 ) -> notify::Result<notify::RecommendedWatcher> {
     use notify::Watcher;
     // 감시가 주는 경로는 링크를 푼 것이다.
-    let real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_owned());
+    let real = ergane_platform::path::real(root).unwrap_or_else(|_| root.to_owned());
     let base = real.clone();
     let mut w = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
         let Ok(ev) = ev else { return };
@@ -466,11 +469,11 @@ fn watcher(
 
 /// 이 파일이 바뀌면 색인이 달라질 수 있는가. 숨김 폴더(`.git` 등)는 색인하지 않는다.
 fn matters(root: &Path, path: &Path) -> bool {
-    let Some(p) = path.strip_prefix(root).ok().and_then(Path::to_str) else {
+    let Some(p) = path.strip_prefix(root).ok().and_then(super::slashed) else {
         return false;
     };
     let hidden = p.split('/').any(|part| part.starts_with('.'));
-    p.ends_with(".gitignore") || !hidden && (source_of(p).is_some() || is_manifest(p))
+    p.ends_with(".gitignore") || !hidden && (source_of(&p).is_some() || is_manifest(&p))
 }
 
 /// 변경이 멈출 때마다 갱신을 부탁한다. 감시가 사라지면 끝난다.

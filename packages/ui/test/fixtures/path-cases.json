@@ -1,0 +1,15 @@
+[
+  { "os": "windows", "text": "c:\\Users\\me\\work", "read": "C:/Users/me/work", "parent": "C:/Users/me", "name": "work", "show": "C:\\Users\\me\\work" },
+  { "os": "windows", "text": "\\\\?\\C:\\Users\\me\\work", "read": "C:/Users/me/work", "parent": "C:/Users/me", "name": "work", "show": "C:\\Users\\me\\work" },
+  { "os": "windows", "text": "C:/Users/./me//x/../한글 폴더/", "read": "C:/Users/me/한글 폴더", "parent": "C:/Users/me", "name": "한글 폴더", "show": "C:\\Users\\me\\한글 폴더" },
+  { "os": "windows", "text": "d:\\work", "read": "D:/work", "parent": "D:/", "name": "work", "show": "D:\\work" },
+  { "os": "windows", "text": "D:\\", "read": "D:/", "parent": null, "name": "", "show": "D:\\" },
+  { "os": "windows", "text": "\\\\server\\share\\docs\\a.md", "read": "//server/share/docs/a.md", "parent": "//server/share/docs", "name": "a.md", "show": "\\\\server\\share\\docs\\a.md" },
+  { "os": "windows", "text": "\\\\?\\UNC\\server\\share\\docs", "read": "//server/share/docs", "parent": "//server/share/", "name": "docs", "show": "\\\\server\\share\\docs" },
+  { "os": "windows", "text": "\\\\server\\share", "read": "//server/share/", "parent": null, "name": "", "show": "\\\\server\\share\\" },
+  { "os": "windows", "text": "src\\main.ts", "read": null },
+  { "os": "macos", "text": "/Users/me/work", "read": "/Users/me/work", "parent": "/Users/me", "name": "work", "show": "/Users/me/work" },
+  { "os": "macos", "text": "/Users/me/back\\slash", "read": "/Users/me/back\\slash", "parent": "/Users/me", "name": "back\\slash", "show": "/Users/me/back\\slash" },
+  { "os": "macos", "text": "/work", "read": "/work", "parent": "/", "name": "work", "show": "/work" },
+  { "os": "macos", "text": "/", "read": "/", "parent": null, "name": "", "show": "/" }
+]

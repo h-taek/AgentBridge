@@ -3,6 +3,7 @@
 import { execFile, spawn } from 'child_process';
 import { existsSync } from 'fs';
 import { join } from 'path';
+import { coreExecutable } from './platform';
 
 export type SelfInstallOutcome = 'installed' | 'unchanged' | 'core-running' | 'newer-installed' | 'old-windows';
 
@@ -27,12 +28,12 @@ export function coreLocation(opts: { home: string; dev: boolean; extensionPath: 
     dev: opts.dev,
     root,
     sock: join(root, 'core.sock'),
-    installedExe: join(installedRoot, 'bin', 'ergane'),
-    bundledExe: join(opts.extensionPath, 'apps', 'extension', 'bin', 'ergane'),
+    installedExe: join(installedRoot, 'bin', coreExecutable),
+    bundledExe: join(opts.extensionPath, 'apps', 'extension', 'bin', coreExecutable),
   };
 }
 
-// ─── 버전 비교 — crates/core/src/install/version.rs의 compare_versions와 같은 규칙 ───
+// ─── 버전 비교 — crates/shared/src/version.rs의 compare_versions와 같은 규칙 ───
 // 글자가 같을 때만 0. semver로 먼저 가리고, 같은 semver 안에서는 미리 빌드 `-dev.<번호>`(번호 오름차순) < 배포 < `+dev.local`
 // < `+dev.<빌드 시각>`(시각 오름차순).
 // 같은 semver·같은 시각에 난수만 다르면 a를 새것으로 본다. 한쪽이 읽히지 않으면 읽히는 쪽이 새것이다.
@@ -84,7 +85,7 @@ export function compareVersions(a: string, b: string): -1 | 0 | 1 {
 
 function run(exe: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    execFile(exe, args, { env, timeout: timeoutMs, encoding: 'utf8' }, (err, stdout, stderr) => {
+    execFile(exe, args, { env, timeout: timeoutMs, encoding: 'utf8', windowsHide: true }, (err, stdout, stderr) => {
       if (err && typeof err.code !== 'number') {
         reject(new Error(`${exe} ${args.join(' ')} 실행 실패: ${err.message}`));
         return;
@@ -129,7 +130,7 @@ export interface ServeHandle {
 
 /** core 서버를 떼어 띄운다. 창이 닫혀도 core는 붙은 화면이 모두 떠난 뒤 스스로 내려간다(spec/03 2.1절). */
 export function spawnServe(exe: string, dev: boolean, env: NodeJS.ProcessEnv = process.env): ServeHandle {
-  const child = spawn(exe, dev ? ['serve', '--dev'] : ['serve'], { env, detached: true, stdio: 'ignore' });
+  const child = spawn(exe, dev ? ['serve', '--dev'] : ['serve'], { env, detached: true, stdio: 'ignore', windowsHide: true });
   const exited = new Promise<void>((resolve) => {
     child.once('exit', () => resolve());
     child.once('error', () => resolve());

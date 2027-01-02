@@ -1,5 +1,9 @@
 //! 스킬 다섯의 파일 목록과 본문(spec/04), 에이전트 지시문 본문·전달 인자 생성(spec/05 1절, spec/03 3.9절).
 
+#[cfg_attr(windows, path = "win.rs")]
+#[cfg_attr(not(windows), path = "mac.rs")]
+mod imp;
+
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -10,7 +14,6 @@ use crate::fsutil::atomic_write;
 use crate::harness::Harness;
 use crate::paths::Paths;
 use crate::registry::Registry;
-use crate::shell;
 use crate::types::Seat;
 
 /// 스킬 파일의 버전 표지 상수.
@@ -69,10 +72,15 @@ const ORCHESTRATION_FILES: &[(&str, &str)] = skill_files!("ergane-orchestration"
 const CLEANUP_FILES: &[(&str, &str)] = skill_files!("ergane-memory-cleanup": "SKILL.md");
 const GUIDE_FILES: &[(&str, &str)] = skill_files!("ergane-guide": "SKILL.md");
 
-/// 셸에서 그대로 실행할 CLI 명령 문자열(crate의 `shell::quote` 단일 규칙).
+/// 셸에서 그대로 실행할 CLI 명령 문자열(spec/03 15.5절).
 /// 지시문의 실행 줄과 claude 허용 규칙 `Bash(<run> *)`이 이 값을 쓴다.
 pub fn render_run_command(cli_path: &Path) -> String {
-    shell::quote(&cli_path.to_string_lossy())
+    imp::run_command(cli_path)
+}
+
+/// 셸이 그 명령에서 읽는 첫 낱말. codex 허용 규칙이 이 글로 견준다.
+pub fn run_word(cli_path: &Path) -> String {
+    imp::run_word(cli_path)
 }
 
 /// CLI 경로(`<저장소 루트>/bin/ergane`)에서 장기 기억 폴더 `<저장소 루트>/global`을 계산한다(spec/04 4절).
@@ -85,12 +93,22 @@ pub fn global_dir_from_cli_path(cli_path: &Path) -> PathBuf {
 }
 
 /// 스킬 폴더 이름으로 그 스킬의 파일을 쓰는 순서대로 만든다. 모르는 이름이면 `None`이다.
-/// 정리 스킬의 `<globalDir>`와 모든 파일의 `<SKILL_VERSION>`을 치환하고, `coordinator`(설정 `experimental.coordinator`)에 맞는 줄만
-/// 남긴다(spec/04 1절).
+/// 정리 스킬의 `<globalDir>`와 모든 파일의 `<SKILL_VERSION>`을 치환하고, `coordinator`(설정 `experimental.coordinator`)와 이
+/// 운영체제에 맞는 줄만 남긴다(spec/04 1절).
 pub fn render_skill_files(
     dir_name: &str,
     cli_path: &Path,
     coordinator: bool,
+) -> Option<Vec<SkillFile>> {
+    render_skill_files_for(dir_name, cli_path, coordinator, imp::WINDOWS)
+}
+
+/// `render_skill_files`의 본체. 어느 운영체제의 글을 만들지도 받는다.
+pub fn render_skill_files_for(
+    dir_name: &str,
+    cli_path: &Path,
+    coordinator: bool,
+    windows: bool,
 ) -> Option<Vec<SkillFile>> {
     let files = match dir_name {
         SKILL_DIR_NAME => CLI_FILES,
@@ -101,10 +119,14 @@ pub fn render_skill_files(
         _ => return None,
     };
     let render = |raw: &str| {
-        let body = pick_lines(raw, coordinator).replace("<SKILL_VERSION>", SKILL_VERSION);
+        let body = pick_lines(raw, coordinator, windows).replace("<SKILL_VERSION>", SKILL_VERSION);
         if dir_name == CLEANUP_SKILL_DIR_NAME {
             let global_dir = global_dir_from_cli_path(cli_path);
-            body.replacen("<globalDir>", &global_dir.to_string_lossy(), 1)
+            body.replacen(
+                "<globalDir>",
+                &ergane_platform::path::stored(&global_dir),
+                1,
+            )
         } else {
             body
         }
@@ -120,15 +142,17 @@ pub fn render_skill_files(
     )
 }
 
-/// `<!-- if coordinator -->`와 `<!-- if not coordinator -->`부터 `<!-- end -->`까지의 줄을 `on`에 맞는 것만 남긴다. 표시 줄은 싣지
+/// `<!-- if coordinator -->` · `<!-- if windows -->`와 그 `not`부터 `<!-- end -->`까지의 줄을 값에 맞는 것만 남긴다. 표시 줄은 싣지
 /// 않는다.
-fn pick_lines(raw: &str, on: bool) -> String {
+fn pick_lines(raw: &str, coordinator: bool, windows: bool) -> String {
     let mut keep = true;
     let mut out = String::with_capacity(raw.len());
     for line in raw.split_inclusive('\n') {
         match line.trim_end() {
-            "<!-- if coordinator -->" => keep = on,
-            "<!-- if not coordinator -->" => keep = !on,
+            "<!-- if coordinator -->" => keep = coordinator,
+            "<!-- if not coordinator -->" => keep = !coordinator,
+            "<!-- if windows -->" => keep = windows,
+            "<!-- if not windows -->" => keep = !windows,
             "<!-- end -->" => keep = true,
             _ if keep => out.push_str(line),
             _ => {}
@@ -282,10 +306,13 @@ asks for it or `browser` refuses to run here.
 fn render_index_bullet(global_path: Option<&Path>, project_path: Option<&Path>) -> Option<String> {
     let mut files = Vec::with_capacity(2);
     if let Some(g) = global_path {
-        files.push(format!("  - Global: {}", g.to_string_lossy()));
+        files.push(format!("  - Global: {}", ergane_platform::path::stored(g)));
     }
     if let Some(p) = project_path {
-        files.push(format!("  - This project: {}", p.to_string_lossy()));
+        files.push(format!(
+            "  - This project: {}",
+            ergane_platform::path::stored(p)
+        ));
     }
     if files.is_empty() {
         return None;
@@ -387,7 +414,7 @@ pub fn prepare_instruction_args(
             atomic_write(&file, instructions_text.as_bytes())?;
             Ok(vec![
                 "--append-system-prompt-file".into(),
-                file.to_string_lossy().into_owned(),
+                ergane_platform::path::stored(&file),
             ])
         }
         Harness::Codex => {
@@ -401,7 +428,10 @@ pub fn prepare_instruction_args(
             let file = paths.agy_gemini_md(workspace_id, session_id);
             atomic_write(&file, instructions_text.as_bytes())?;
             let dir = paths.agy_instructions_dir(workspace_id, session_id);
-            Ok(vec!["--add-dir".into(), dir.to_string_lossy().into_owned()])
+            Ok(vec![
+                "--add-dir".into(),
+                ergane_platform::path::stored(&dir),
+            ])
         }
         Harness::Opencode | Harness::Hermes => {
             let file = paths.claude_instructions_md(workspace_id, session_id);

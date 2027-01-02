@@ -6,12 +6,17 @@
 //! - `hook --agent <하니스> --event <이벤트>`: 훅 헬퍼. 종료 코드는 늘 0.
 //! - `--version`, `uninstall`, `self-install`, `settings-schema`: core에 붙지 않고 직접 처리한다.
 //! - `graph-index`: 코드 색인 프로세스. core가 띄운다(spec/03 3.11절).
+//! - `relay`: SSH 원격의 중계. 다른 기기의 데스크톱 앱이 `ssh`로 띄운다(spec/03 14.1절).
 //! - 나머지: `cli.run`으로 core에 넘긴다.
 
 mod cli;
 mod client;
 mod hook;
+#[cfg_attr(windows, path = "win.rs")]
+#[cfg_attr(not(windows), path = "mac.rs")]
+mod imp;
 mod limits;
+mod relay;
 
 use std::process::ExitCode;
 
@@ -38,6 +43,7 @@ fn main() -> ExitCode {
             );
             0
         }
+        Some("relay") => relay::run(&args[1..]),
         Some("graph-index") => ergane_core::graph::index::main(&args[1..]),
         _ => cli::run(&args),
     };
@@ -73,12 +79,9 @@ fn serve(args: &[String]) -> i32 {
     let code = rt.block_on(async move {
         // 신호(로그아웃·kill)를 받아도 화면이 모두 떨어졌을 때와 같은 절차로 내려간다(spec/03 2.1절).
         // core를 띄우는 동안 온 신호도 놓치지 않게 먼저 등록한다.
-        let (mut sigterm, mut sigint) = match (
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()),
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()),
-        ) {
-            (Ok(t), Ok(i)) => (t, i),
-            (Err(e), _) | (_, Err(e)) => {
+        let mut signals = match imp::Signals::listen() {
+            Ok(s) => s,
+            Err(e) => {
                 eprintln!("ergane: 신호 처리기를 등록하지 못했다: {e}");
                 return 1;
             }
@@ -98,8 +101,7 @@ fn serve(args: &[String]) -> i32 {
             Ok(core) => {
                 tokio::select! {
                     () = core.wait_stopped() => {}
-                    _ = sigterm.recv() => core.shutdown(CloseReason::Idle).await,
-                    _ = sigint.recv() => core.shutdown(CloseReason::Idle).await,
+                    () = signals.recv() => core.shutdown(CloseReason::Idle).await,
                 }
                 core.wait_stopped().await;
                 0

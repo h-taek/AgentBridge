@@ -6,15 +6,14 @@
 
 pub(crate) mod conn;
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
+use ergane_platform::ipc::{Listener, Stream};
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{UnixListener, UnixStream};
 
 use crate::core::{Core, HostId};
 use crate::error::{CoreError, ErrorKind};
@@ -23,7 +22,7 @@ use crate::protocol::codec::{LineSplitter, encode_reply, parse_request};
 use crate::protocol::methods;
 use crate::protocol::{
     CliRunParams, ClientKind, CloseReason, Empty, Event, HelloParams, HelloResult, Method,
-    PROTOCOL, RpcError,
+    PROTOCOL, Platform, RpcError,
 };
 use crate::registry::{
     ConnInfo, Ctx, NoticeActionCtx, Registry, ReplySlot, RequestFn, SessionIdentity,
@@ -46,27 +45,22 @@ fn rpc_error(core: &Core, e: &CoreError) -> RpcError {
     RpcError::from(e)
 }
 
-/// 소켓을 열고 권한을 `0600`으로 맞춘다. 권한을 못 맞추면 만든 소켓 파일을 지운다.
-pub(crate) fn bind(paths: &Paths) -> std::io::Result<UnixListener> {
+/// 현재 사용자만 붙을 수 있는 통로를 연다.
+pub(crate) fn bind(paths: &Paths) -> std::io::Result<Listener> {
     let sock = paths.core_sock();
     if let Some(p) = sock.parent() {
         std::fs::create_dir_all(p)?;
     }
-    let listener = UnixListener::bind(&sock)?;
-    if let Err(e) = std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600)) {
-        let _ = std::fs::remove_file(&sock);
-        return Err(e);
-    }
-    Ok(listener)
+    Listener::bind(&sock)
 }
 
 /// 수락 고리를 띄운다.
-pub(crate) fn spawn_accept(core: &Core, listener: UnixListener) {
+pub(crate) fn spawn_accept(core: &Core, mut listener: Listener) {
     static NEXT_CONN: AtomicU64 = AtomicU64::new(1);
     let weak = core.downgrade();
     let task = tokio::spawn(async move {
         loop {
-            let Ok((stream, _)) = listener.accept().await else {
+            let Ok(stream) = listener.accept().await else {
                 continue;
             };
             let Some(core) = weak.upgrade() else { break };
@@ -98,7 +92,7 @@ struct Conn {
     app_version: Option<String>,
 }
 
-async fn serve_conn(core: Core, stream: UnixStream, conn_id: u64) {
+async fn serve_conn(core: Core, stream: Stream, conn_id: u64) {
     let shared = Arc::new(ConnShared::new(conn_id));
     if !core.register_conn(shared.clone()) {
         // 내려가며 연결을 다 닫은 뒤에 들어왔다.
@@ -327,6 +321,13 @@ impl Conn {
                     Err(CoreError::failed("처리기가 멈췄다"))
                 }
             };
+            // 문구가 없는 실패는 화면이 '로그를 확인하세요'로 보인다.
+            if let Err(e) = &r
+                && e.kind == ErrorKind::Failed
+                && e.text.is_none()
+            {
+                tracing::warn!(method, "요청이 실패했다: {e}");
+            }
             // 답할 권리를 잡은 쪽만 답한다. 처리기가 이미 직접 답했으면 그때 성패가 정해졌다.
             // 성공 답이 실제로 보낼 줄에 들어갔을 때만 성공으로 정한다(연결이 닫혀 못 넣었으면 after_reply를 버린다).
             if ctx.claim_reply() {
@@ -379,18 +380,20 @@ impl Conn {
             return Err(CoreError::closing().with_close_reason(reason));
         }
         let running = core.session_count();
-        let result = |host_id: Option<String>, scratchpad_path: Option<String>| HelloResult {
+        let result = HelloResult {
             core_version: core.version().to_owned(),
             protocol: PROTOCOL,
-            host_id,
-            scratchpad_path,
+            host_id: None,
+            scratchpad_path: None,
             running_sessions: running,
+            platform: None,
         };
         match p.client {
             ClientKind::Host => {
                 // 화면이 실은 core가 더 새것이면 화면이 바꾸고, 세대(`protocol`)가 다르면 옛 화면이 업데이트를 안내한다.
                 // 같거나 옛것이고 세대가 같으면 붙인다(spec/03 2.2 · 5.2절).
-                let newer = crate::install::compare_versions(&p.version, core.version()).is_gt();
+                let newer =
+                    ergane_shared::version::compare_versions(&p.version, core.version()).is_gt();
                 if newer || p.protocol != PROTOCOL {
                     self.state = State::Mismatched;
                     return Err(CoreError::new(
@@ -432,10 +435,12 @@ impl Conn {
                         None
                     }
                 };
-                Ok(serde_json::to_value(result(
-                    Some(host_id),
+                Ok(serde_json::to_value(HelloResult {
+                    host_id: Some(host_id),
                     scratchpad_path,
-                ))?)
+                    platform: Some(Platform::here()),
+                    ..result
+                })?)
             }
             ClientKind::Cli | ClientKind::Hook => {
                 if p.protocol != PROTOCOL {
@@ -482,7 +487,7 @@ impl Conn {
                 } else {
                     State::Hook(ident)
                 };
-                Ok(serde_json::to_value(result(None, None))?)
+                Ok(serde_json::to_value(result)?)
             }
         }
     }

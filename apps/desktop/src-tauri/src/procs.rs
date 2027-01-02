@@ -1,7 +1,7 @@
 //! 앱이 띄운 외부 명령(`git`·`gh`)의 추적과 종료 처리.
 //!
 //! 두 실행기는 명령의 future가 버려질 때 자식 하나만 죽이는 `kill_on_drop`을 쓴다. 앱이 끝날 때는 future가 버려지지 않고 런타임이 그냥
-//! 사라져서, 커밋 훅이나 PR Checkout이 앱이 사라진 뒤에도 저장소를 바꿀 수 있다. 그래서 자식을 새 프로세스 그룹으로 띄우고(`process_group(0)`)
+//! 사라져서, 커밋 훅이나 PR Checkout이 앱이 사라진 뒤에도 저장소를 바꿀 수 있다. 그래서 자식을 새 프로세스 그룹으로 띄우고(`Launch::Group`)
 //! 여기에 등록해 두었다가, 앱을 끝낼 때 그룹째 끝낸다.
 //!
 //! - 읽기 명령은 남기는 것이 없으니 바로 그룹을 끝낸다.
@@ -13,15 +13,16 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use ergane_platform::process::Group;
+
 /// 앱을 끝낼 때 쓰기 명령이 끝나길 기다리는 시간.
 pub const WRITE_GRACE: Duration = Duration::from_secs(5);
 /// SIGTERM을 보낸 뒤 SIGKILL을 보내기까지.
 const TERM_GRACE: Duration = Duration::from_millis(500);
 const POLL: Duration = Duration::from_millis(25);
 
-#[derive(Clone, Copy)]
 struct Entry {
-    pgid: i32,
+    group: Group,
     write: bool,
 }
 
@@ -57,7 +58,7 @@ pub static PROCS: std::sync::LazyLock<Procs> = std::sync::LazyLock::new(Procs::d
 impl Procs {
     /// 새 프로세스 그룹으로 띄운 자식(`pid` = 그룹 번호)을 등록한다. 앱을 끝내는 중이면 그 자리에서 그룹을 끝낸다.
     pub fn track(&self, pid: Option<u32>, write: bool) -> Tracked<'_> {
-        let Some(pid) = pid.and_then(|p| i32::try_from(p).ok()) else {
+        let Some(group) = pid.map(Group::of) else {
             return Tracked {
                 procs: self,
                 id: None,
@@ -66,35 +67,35 @@ impl Procs {
         let mut table = self.table.lock().unwrap();
         if table.closing {
             drop(table);
-            signal_group(pid, libc::SIGKILL);
+            group.kill();
             return Tracked {
                 procs: self,
                 id: None,
             };
         }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        table.running.insert(id, Entry { pgid: pid, write });
+        table.running.insert(id, Entry { group, write });
         Tracked {
             procs: self,
             id: Some(id),
         }
     }
 
-    fn snapshot(&self, write: Option<bool>) -> Vec<i32> {
+    fn snapshot(&self, write: Option<bool>) -> Vec<Group> {
         let table = self.table.lock().unwrap();
         table
             .running
             .values()
             .filter(|e| write.is_none_or(|w| e.write == w))
-            .map(|e| e.pgid)
+            .map(|e| e.group.clone())
             .collect()
     }
 
     /// 앱을 끝낼 때 부른다: 읽기 명령은 바로 끝내고, 쓰기 명령은 `write_grace`까지 기다린 뒤 끝낸다.
     pub async fn finish(&self, write_grace: Duration) {
         self.table.lock().unwrap().closing = true;
-        for pgid in self.snapshot(Some(false)) {
-            signal_group(pgid, libc::SIGKILL);
+        for group in self.snapshot(Some(false)) {
+            group.kill();
         }
         let deadline = Instant::now() + write_grace;
         while !self.snapshot(Some(true)).is_empty() && Instant::now() < deadline {
@@ -108,23 +109,16 @@ impl Procs {
             "앱을 끝내며 끝나지 않은 git·gh 명령 {}개를 끝낸다",
             rest.len()
         );
-        for pgid in &rest {
-            signal_group(*pgid, libc::SIGTERM);
+        for group in &rest {
+            group.terminate();
         }
         let deadline = Instant::now() + TERM_GRACE;
         while !self.snapshot(None).is_empty() && Instant::now() < deadline {
             tokio::time::sleep(POLL).await;
         }
-        for pgid in self.snapshot(None) {
-            signal_group(pgid, libc::SIGKILL);
+        for group in self.snapshot(None) {
+            group.kill();
         }
-    }
-}
-
-pub(crate) fn signal_group(pgid: i32, signal: i32) {
-    // 음수 pid는 프로세스 그룹이다. 이미 끝난 그룹이면 ESRCH라 무시한다.
-    unsafe {
-        libc::kill(-pgid, signal);
     }
 }
 
@@ -168,6 +162,7 @@ pub fn gh_writes(args: &[&str]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ergane_platform::process::{Launch, Prepare};
     use std::process::{ExitStatus, Stdio};
     use std::sync::Arc;
     use tokio::process::Command;
@@ -177,7 +172,7 @@ mod tests {
     fn run(procs: &Arc<Procs>, script: &str, write: bool) -> JoinHandle<ExitStatus> {
         let mut child = Command::new("sh")
             .args(["-c", script])
-            .process_group(0)
+            .prepare(Launch::Group)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()

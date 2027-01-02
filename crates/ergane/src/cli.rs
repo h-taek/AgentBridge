@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use ergane_core::cli::args::FILE_TEXT;
 use ergane_core::cli_dispatch::{needs_identity, usage, valid_session_id};
 use ergane_core::paths::{HomeEnv, Paths};
 use ergane_core::protocol::{
@@ -19,6 +20,42 @@ const PROTOCOL_MISMATCH: &str = "CLI와 core의 버전이 맞지 않는다. Erga
 fn fail(msg: &str, code: i32) -> i32 {
     eprintln!("ergane: {msg}");
     code
+}
+
+/// 글을 파일로 받는 짝이 있는 옵션(spec/02 4.1절).
+fn text_option(args: &[String]) -> Option<&'static str> {
+    let word = |i: usize| args.get(i).map(String::as_str);
+    match (word(0)?, word(1)?) {
+        ("agent", "start" | "send") => Some("--prompt"),
+        ("memory", "add" | "update") => Some("--body"),
+        ("monitor", "set") | ("browser", "batch") => Some("--json"),
+        ("monitor", "watch") => Some("--cmd"),
+        _ => None,
+    }
+}
+
+/// `<옵션>-file <경로>`를 `<옵션> <그 파일의 글>`로 바꾼다. 셸이 인자의 따옴표를 없애도 글이 그대로 간다. 글 앞에는 늘 표지
+/// (`FILE_TEXT`)를 하나 붙인다. 파일의 BOM과 같은 글자다.
+fn read_text_files(args: &[String]) -> Result<Vec<String>, String> {
+    let mut args = args.to_vec();
+    let Some(option) = text_option(&args) else {
+        return Ok(args);
+    };
+    let from_file = format!("{option}-file");
+    let Some(at) = args.iter().position(|a| *a == from_file) else {
+        return Ok(args);
+    };
+    if args.iter().any(|a| a == option) {
+        return Err(format!("{option}과 {from_file}은 함께 쓸 수 없다"));
+    }
+    let Some(path) = args.get(at + 1).filter(|v| !v.starts_with("--")) else {
+        return Err(format!("{from_file}에 값이 없다"));
+    };
+    let text = std::fs::read_to_string(path).map_err(|_| format!("{path}를 읽을 수 없다"))?;
+    let text = text.strip_prefix(FILE_TEXT).unwrap_or(&text);
+    args[at + 1] = format!("{FILE_TEXT}{text}");
+    args[at] = option.to_owned();
+    Ok(args)
 }
 
 pub fn run(args: &[String]) -> i32 {
@@ -52,6 +89,10 @@ pub fn run(args: &[String]) -> i32 {
     if needs_identity(args) && session_id.is_none() {
         return fail("이 세션의 신원을 알 수 없다", 2);
     }
+    let args = &match read_text_files(args) {
+        Ok(a) => a,
+        Err(m) => return fail(&m, 2),
+    };
     let limit = match limit_for(args) {
         Ok(l) => l,
         Err(m) => return fail(&m, 2),
@@ -78,11 +119,7 @@ pub fn run(args: &[String]) -> i32 {
         .build()
         .expect("tokio runtime");
     let result = rt.block_on(async {
-        tokio::time::timeout(
-            limit,
-            client::call(&paths.core_sock(), &hello, "cli.run", params),
-        )
-        .await
+        tokio::time::timeout(limit, client::call(&paths, &hello, "cli.run", params)).await
     });
     match result {
         Err(_) => {

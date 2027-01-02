@@ -1,68 +1,53 @@
-//! 실제 PTY(`pty_host::PortablePtyHost`)와 가짜 자식(`tests/fake_child/*.sh`)으로 보는 시험.
+//! 실제 PTY(`pty_host::SystemPtyHost`)와 가짜 자식(`tests/fake`)으로 보는 시험.
 
 use std::collections::BTreeMap;
 use std::io::BufRead as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ergane_core::contracts::{OutputChunk, PtyHandle, PtyHost, SpawnPlan, SubscriptionEvent};
-use ergane_core::error::{CoreError, ErrorKind};
-use ergane_core::pty_host::PortablePtyHost;
+use ergane_core::error::ErrorKind;
+use ergane_core::pty_host::SystemPtyHost;
 use ergane_core::types::SessionKind;
+use ergane_platform::env::Program;
+use ergane_platform::process::alive;
+use ergane_platform::testing::{Steps, fake};
 
-fn fake_child(name: &str) -> String {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fake_child")
-        .join(name)
-        .to_string_lossy()
-        .into_owned()
-}
+/// 끝내 달라는 알림으로 끝난 것과 강제로 끝낸 것의 종료 코드.
+#[cfg(unix)]
+const ENDED: [i32; 2] = [128 + libc::SIGTERM, 128 + libc::SIGKILL];
+/// 콘솔이 닫혀 끝나면 `STATUS_CONTROL_C_EXIT`다.
+#[cfg(windows)]
+const ENDED: [i32; 2] = [0xC000_013A_u32 as i32, 1];
 
-struct Spawned {
-    _tmp: tempfile::TempDir,
-    cwd: PathBuf,
-    session: PathBuf,
-    signal_log: PathBuf,
-    handle: Arc<dyn PtyHandle>,
-}
-
-fn spawn(script: &str, cols: u16, rows: u16) -> Spawned {
-    try_spawn(script, cols, rows).unwrap_or_else(|e| panic!("띄우지 못했다: {e:?}"))
-}
-
-fn try_spawn(script: &str, cols: u16, rows: u16) -> Result<Spawned, CoreError> {
-    let tmp = tempfile::tempdir().unwrap();
-    let cwd = tmp.path().join("work");
-    let session = tmp.path().join("session");
+/// 가짜 자식을 띄울 계획.
+fn plan(steps: Steps, tmp: &Path, cols: u16, rows: u16) -> SpawnPlan {
+    let cwd = tmp.join("work");
     std::fs::create_dir_all(&cwd).unwrap();
-    let signal_log = tmp.path().join("signals.log");
-    let env = BTreeMap::from([
-        ("HOME".to_owned(), tmp.path().to_string_lossy().into_owned()),
-        ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
-        ("AB_PLAN_VAR".to_owned(), "plan".to_owned()),
-        (
-            "AB_SIGNAL_LOG".to_owned(),
-            signal_log.to_string_lossy().into_owned(),
-        ),
-    ]);
-    let handle = PortablePtyHost.spawn(SpawnPlan {
-        program: PathBuf::from("/bin/sh"),
-        args: vec![fake_child(script)],
+    let Program { exe, lead } = fake(steps);
+    let mut env: BTreeMap<_, _> = ergane_platform::env::isolated(tmp)
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_string_lossy().into_owned()))
+        .collect();
+    env.insert("PATH".to_owned(), std::env::var("PATH").unwrap());
+    env.insert("AB_PLAN_VAR".to_owned(), "plan".to_owned());
+    // Windows의 프로그램은 이것이 없으면 뜨지 못한다.
+    env.extend(std::env::var("SystemRoot").map(|v| ("SystemRoot".to_owned(), v)));
+    SpawnPlan {
+        program: exe,
+        args: lead,
         env,
-        cwd: cwd.clone(),
+        cwd,
         cols,
         rows,
         kind: SessionKind::Shell,
-        replay_dir: session.clone(),
-    })?;
-    Ok(Spawned {
-        _tmp: tmp,
-        cwd,
-        session,
-        signal_log,
-        handle,
-    })
+        replay_dir: tmp.join("session"),
+    }
+}
+
+fn spawn(steps: Steps, tmp: &Path) -> Arc<dyn PtyHandle> {
+    SystemPtyHost.spawn(plan(steps, tmp, 40, 10)).unwrap()
 }
 
 /// 화면에 글이 보일 때까지 기다린다.
@@ -95,15 +80,16 @@ fn state(p: &vt100::Parser) -> Vec<u8> {
 // 경우: 스크롤백이 쌓이고 대체 화면이 켜진 채 붙고, 붙은 뒤 크기를 바꾸고 입력하면 대체 화면을 빠져나와 끝난다.
 #[tokio::test]
 async fn late_viewer_sees_same_screen_as_from_start() {
-    let s = spawn("stream.sh", 40, 10);
-    let h = s.handle.as_ref();
+    let tmp = tempfile::tempdir().unwrap();
+    let handle = spawn(&[&["stream"]], tmp.path());
+    let h = handle.as_ref();
     let mut from_start = h.subscribe(0).unwrap();
     wait_screen(h, "READY").await;
 
     let snap = h.snapshot();
     let mut rest = h.subscribe(snap.seq).unwrap();
     h.resize(50, 12).unwrap();
-    h.write(b"go\n").unwrap();
+    h.write(b"go\r").unwrap();
     let exit = tokio::time::timeout(Duration::from_secs(10), h.wait())
         .await
         .expect("자식이 끝나지 않는다");
@@ -154,7 +140,7 @@ async fn late_viewer_sees_same_screen_as_from_start() {
     let text =
         String::from_utf8_lossy(&all.iter().flat_map(|c| c.data.clone()).collect::<Vec<u8>>())
             .into_owned();
-    let cwd = std::fs::canonicalize(&s.cwd).unwrap();
+    let cwd = ergane_platform::path::real(&tmp.path().join("work")).unwrap();
     assert!(
         text.contains("env:xterm-256color|en_US.UTF-8|truecolor|plan|unset"),
         "{text}"
@@ -164,13 +150,13 @@ async fn late_viewer_sees_same_screen_as_from_start() {
     assert!(text.contains("back on main"), "{text}");
 
     h.close_replay().await.unwrap();
-    let log = std::fs::read(s.session.join("replay.log")).unwrap();
+    let log = std::fs::read(tmp.path().join("session").join("replay.log")).unwrap();
     assert_eq!(
         log,
         all.iter().flat_map(|c| c.data.clone()).collect::<Vec<u8>>()
     );
     assert_eq!(
-        std::fs::read_to_string(s.session.join("replay-size.json")).unwrap(),
+        std::fs::read_to_string(tmp.path().join("session").join("replay-size.json")).unwrap(),
         r#"{"cols":50,"rows":12}"#
     );
 }
@@ -180,41 +166,21 @@ async fn late_viewer_sees_same_screen_as_from_start() {
 // 기존 시험이 못 잡는 이유: 위 시험은 스냅숏 호출이 답하는 것만 보고 출력이 계속 나오는지는 보지 않는다.
 // 기대값 출처: 지시(기록이 막힌 동안에도 상한 안에서 출력이 진행되고, 닫으면 기록이 다 써진다). 기록 내용은 자식이 낸 바이트 수.
 // 경우: `replay.log`가 가득 찬 파이프인 채 2MB를 내고 끝 표지를 찍는다 → 화면에 표지가 보인다 → 파이프를 비우며 닫으면 2MB+표지가 다 써진다.
+#[cfg(unix)]
 #[tokio::test]
 async fn output_flows_while_replay_log_stalls_and_close_writes_it_all() {
     use std::io::Read as _;
-    use std::os::unix::ffi::OsStrExt as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
 
     let tmp = tempfile::tempdir().unwrap();
-    let cwd = tmp.path().join("work");
-    let session = tmp.path().join("session");
-    std::fs::create_dir_all(&cwd).unwrap();
-    std::fs::create_dir_all(&session).unwrap();
-    let fifo = session.join("replay.log");
-    let c = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
-    // SAFETY: c는 끝이 NUL인 경로다.
-    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
-    let mut reader = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(&fifo)
-        .unwrap();
-    let handle = PortablePtyHost
-        .spawn(SpawnPlan {
-            program: PathBuf::from("/bin/sh"),
-            args: vec![
-                "-c".into(),
-                "head -c 2000000 /dev/zero | tr '\\0' x; printf 'DONE-MARK\\n'; sleep 30".into(),
-            ],
-            env: BTreeMap::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())]),
-            cwd,
-            cols: 40,
-            rows: 10,
-            kind: SessionKind::Shell,
-            replay_dir: session,
-        })
-        .unwrap();
+    let mut reader = stalled_log(tmp.path());
+    let handle = spawn(
+        &[
+            &["fill", "2000000"],
+            &["out", "DONE-MARK"],
+            &["sleep", "30000"],
+        ],
+        tmp.path(),
+    );
     let h = handle.as_ref();
 
     // 파이프를 읽지 않는 동안에도 상한 안의 출력은 화면과 seq에 나온다.
@@ -245,55 +211,65 @@ async fn output_flows_while_replay_log_stalls_and_close_writes_it_all() {
     assert_eq!(total, 2_000_000 + "DONE-MARK\r\n".len());
 }
 
-/// `replay.log` 자리에 FIFO를 만들고, 쓰는 쪽 열기가 막히지 않게 읽는 쪽을 먼저 연다(안 읽으면 파이프가 찬다).
-fn stalled_replay_dir(tmp: &Path) -> (PathBuf, std::fs::File) {
-    use std::os::unix::ffi::OsStrExt as _;
+/// `replay.log` 자리에 읽지 않으면 막히는 파이프를 두고 읽는 쪽을 준다(쓰는 쪽 열기가 막히지 않게 먼저 연다). Windows에는 덧붙이는
+/// 쓰기가 멈추는 파일을 만들 방법이 없다. 거기서는 `pty_host`의 단위 시험이 막힌 기록을 본다.
+#[cfg(unix)]
+fn stalled_log(tmp: &Path) -> std::fs::File {
     use std::os::unix::fs::OpenOptionsExt as _;
-
     let session = tmp.join("session");
     std::fs::create_dir_all(&session).unwrap();
-    let fifo = session.join("replay.log");
-    let c = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
-    // SAFETY: c는 끝이 NUL인 경로다.
-    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
-    let reader = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(&fifo)
-        .unwrap();
-    (session, reader)
+    let log = session.join("replay.log");
+    let made = std::process::Command::new("mkfifo").arg(&log).status();
+    assert!(made.unwrap().success());
+    let mut options = std::fs::File::options();
+    options.read(true).custom_flags(libc::O_NONBLOCK);
+    options.open(&log).unwrap()
 }
 
-fn shell_plan(script: &str, tmp: &Path, replay_dir: PathBuf) -> SpawnPlan {
-    let cwd = tmp.join("work");
-    std::fs::create_dir_all(&cwd).unwrap();
-    SpawnPlan {
-        program: PathBuf::from("/bin/sh"),
-        args: vec!["-c".into(), script.into()],
-        env: BTreeMap::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())]),
-        cwd,
-        cols: 40,
-        rows: 10,
-        kind: SessionKind::Shell,
-        replay_dir,
-    }
+/// 연 뒤에 쓰기가 실패하게 할 수 있는 `replay.log`.
+#[cfg(unix)]
+fn breakable_log(tmp: &Path) -> std::fs::File {
+    stalled_log(tmp)
+}
+
+/// 읽는 쪽이 없어진 파이프에는 쓰지 못한다.
+#[cfg(unix)]
+fn break_writes(log: std::fs::File) -> Option<std::fs::File> {
+    drop(log);
+    None
+}
+
+#[cfg(windows)]
+fn breakable_log(tmp: &Path) -> std::fs::File {
+    let session = tmp.join("session");
+    std::fs::create_dir_all(&session).unwrap();
+    std::fs::File::create(session.join("replay.log")).unwrap()
+}
+
+/// 다른 쪽이 잠근 자리에는 쓰지 못한다. 받은 값을 버리면 풀린다.
+#[cfg(windows)]
+fn break_writes(log: std::fs::File) -> Option<std::fs::File> {
+    log.lock().unwrap();
+    Some(log)
 }
 
 // 잡는 결함(G3-1): 기록 장치가 멈춘 채면 세션 종료가 `replay.log` 닫기를 끝없이 기다려 SIGTERM이 나가지 않는다(종료가 밀린다).
 // 기존 시험이 못 잡는 이유: 위 시험은 닫기 전에 파이프를 비워 주므로 닫기가 끝나는 경우만 본다. 안 비워 주면 어떻게 되는지는 본 적이 없다.
 // 기대값 출처: 지시(replay 닫기에 시한 3초, 넘으면 오류로 알리고 다음 단계로) + spec/03 7.4절(SIGTERM, 3초 뒤 SIGKILL). 순서는 닫기 → terminate.
 // 경우: `replay.log`가 읽는 쪽이 없는 가득 찬 파이프다 → 닫기는 3초 안팎에 오류로 돌아온다 → 이어 terminate가 SIGTERM으로 끝낸다(SIGKILL 아님).
+#[cfg(unix)]
 #[tokio::test]
 async fn stalled_replay_close_gives_up_and_term_still_goes_out() {
     let tmp = tempfile::tempdir().unwrap();
-    let (session, reader) = stalled_replay_dir(tmp.path());
-    let handle = PortablePtyHost
-        .spawn(shell_plan(
-            "head -c 300000 /dev/zero | tr '\\0' x; printf 'DONE-MARK\\n'; sleep 30",
-            tmp.path(),
-            session,
-        ))
-        .unwrap();
+    let reader = stalled_log(tmp.path());
+    let handle = spawn(
+        &[
+            &["fill", "300000"],
+            &["out", "DONE-MARK"],
+            &["sleep", "30000"],
+        ],
+        tmp.path(),
+    );
     let h = handle.as_ref();
     wait_screen(h, "DONE-MARK").await;
 
@@ -310,7 +286,7 @@ async fn stalled_replay_close_gives_up_and_term_still_goes_out() {
 
     let started = Instant::now();
     let exit = handle.terminate().await;
-    assert_eq!(exit.code, 128 + libc::SIGTERM, "SIGTERM으로 끝났다");
+    assert_eq!(exit.code, ENDED[0], "강제로 끝내지 않았다");
     assert!(started.elapsed() < Duration::from_secs(3));
     drop(reader);
 }
@@ -321,19 +297,17 @@ async fn stalled_replay_close_gives_up_and_term_still_goes_out() {
 #[tokio::test]
 async fn replay_write_failure_is_reported_by_close() {
     let tmp = tempfile::tempdir().unwrap();
-    let (session, reader) = stalled_replay_dir(tmp.path());
+    let log = breakable_log(tmp.path());
     let go = tmp.path().join("go");
-    let handle = PortablePtyHost
-        .spawn(shell_plan(
-            &format!(
-                "while [ ! -e '{}' ]; do sleep 0.05; done; printf 'DONE-MARK\\n'; sleep 30",
-                go.display()
-            ),
-            tmp.path(),
-            session,
-        ))
-        .unwrap();
-    drop(reader); // 열기는 끝났고 읽는 쪽이 없어진다. 이제부터 쓰면 실패한다.
+    let handle = spawn(
+        &[
+            &["wait-for", go.to_str().unwrap()],
+            &["out", "DONE-MARK"],
+            &["sleep", "30000"],
+        ],
+        tmp.path(),
+    );
+    let _broken = break_writes(log); // 열기는 끝났다. 이제부터 쓰면 실패한다.
     std::fs::write(&go, b"").unwrap();
     let h = handle.as_ref();
     wait_screen(h, "DONE-MARK").await;
@@ -345,16 +319,17 @@ async fn replay_write_failure_is_reported_by_close() {
     assert!(closed.is_err(), "쓰기가 실패했는데 닫기가 성공이라고 한다");
 }
 
-/// 그 pid가 이미 회수돼 이 프로세스의 자식도 아니고(좀비 아님) 살아 있지도 않은가.
-fn reaped_and_gone(pid: libc::pid_t) -> bool {
+/// 회수하지 않은 자식(좀비)으로 남아 있는가. Windows에는 좀비가 없다.
+#[cfg(unix)]
+fn is_zombie(pid: u32) -> bool {
     let mut status = 0;
     // SAFETY: status는 쓸 수 있는 자리다.
-    let waited = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
-    let not_child =
-        waited == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD);
-    // SAFETY: 신호 0은 존재만 본다.
-    let alive = unsafe { libc::kill(pid, 0) } == 0;
-    not_child && !alive
+    unsafe { libc::waitpid(pid as i32, &mut status, libc::WNOHANG) != -1 }
+}
+
+#[cfg(windows)]
+fn is_zombie(_pid: u32) -> bool {
+    false
 }
 
 // 잡는 결함: SIGTERM을 무시하는 하니스가 탭을 닫아도 끝나지 않고 남거나, 끝난 뒤 회수되지 않아 좀비로 남는다.
@@ -363,26 +338,35 @@ fn reaped_and_gone(pid: libc::pid_t) -> bool {
 // 경우: SIGTERM을 적기만 하는 자식.
 #[tokio::test]
 async fn term_ignoring_child_is_killed_after_grace_and_reaped() {
-    let s = spawn("ignore_term.sh", 40, 10);
-    let h = s.handle.as_ref();
+    let tmp = tempfile::tempdir().unwrap();
+    let log = tmp.path().join("stops.log");
+    let handle = spawn(
+        &[
+            &["ignore-stop", log.to_str().unwrap()],
+            &["out", "READY"],
+            &["sleep", "60000"],
+        ],
+        tmp.path(),
+    );
+    let h = handle.as_ref();
     wait_screen(h, "READY").await;
-    let pid = libc::pid_t::try_from(h.pid()).unwrap();
+    let pid = h.pid();
 
     let started = Instant::now();
     let exit = h.terminate().await;
     let took = started.elapsed();
 
-    assert_eq!(exit.code, 128 + libc::SIGKILL, "SIGKILL로 끝났다");
+    assert_eq!(exit.code, ENDED[1], "강제로 끝냈다");
     assert!(
         took >= Duration::from_secs(3) && took < Duration::from_secs(5),
         "SIGTERM 뒤 3초를 기다린 뒤 SIGKILL: {took:?}"
     );
     assert_eq!(
-        std::fs::read_to_string(&s.signal_log).unwrap(),
-        "TERM\n",
-        "SIGTERM을 먼저 받았다"
+        std::fs::read_to_string(&log).unwrap(),
+        "STOP\n",
+        "끝내 달라는 알림을 먼저 받았다"
     );
-    assert!(reaped_and_gone(pid), "회수됐고 남아 있지 않다");
+    assert!(!is_zombie(pid) && !alive(pid), "회수됐고 남아 있지 않다");
 }
 
 /// core 대신 PTY를 쥐고 있다가 SIGKILL을 받는 도우미. `core_killed_child_gets_sighup`이 이 시험 파일을 다시 띄워 부른다.
@@ -393,26 +377,14 @@ fn helper_hold_pty() {
         return;
     };
     let tmp = tempfile::tempdir().unwrap();
-    let env = BTreeMap::from([
-        ("HOME".to_owned(), tmp.path().to_string_lossy().into_owned()),
-        ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
-        (
-            "AB_SIGNAL_LOG".to_owned(),
-            PathBuf::from(log).to_string_lossy().into_owned(),
-        ),
-    ]);
-    let h = PortablePtyHost
-        .spawn(SpawnPlan {
-            program: PathBuf::from("/bin/sh"),
-            args: vec![fake_child("hup.sh")],
-            env,
-            cwd: tmp.path().to_path_buf(),
-            cols: 40,
-            rows: 10,
-            kind: SessionKind::Shell,
-            replay_dir: tmp.path().join("session"),
-        })
-        .unwrap();
+    let h = spawn(
+        &[
+            &["log-hangup", log.to_str().unwrap()],
+            &["out", "READY"],
+            &["sleep", "60000"],
+        ],
+        tmp.path(),
+    );
     let deadline = Instant::now() + Duration::from_secs(10);
     while !h.screen_text().contains("READY") {
         assert!(Instant::now() < deadline, "가짜 자식이 뜨지 않는다");
@@ -444,7 +416,7 @@ fn core_killed_child_gets_sighup() {
         .spawn()
         .unwrap();
     let stdout = std::io::BufReader::new(helper.stdout.take().unwrap());
-    let pid: libc::pid_t = stdout
+    let pid: u32 = stdout
         .lines()
         .map_while(Result::ok)
         // libtest가 `test helper_hold_pty ... ` 뒤에 줄바꿈 없이 이어 찍는다.
@@ -455,15 +427,14 @@ fn core_killed_child_gets_sighup() {
     helper.wait().unwrap();
 
     let deadline = Instant::now() + Duration::from_secs(5);
-    // SAFETY: 신호 0은 존재만 본다.
-    while unsafe { libc::kill(pid, 0) } == 0 {
+    while alive(pid) {
         assert!(
             Instant::now() < deadline,
             "core가 죽은 뒤에도 자식 {pid}가 남아 있다"
         );
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(std::fs::read_to_string(&log).unwrap(), "HUP\n");
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "STOP\n");
 }
 
 // 잡는 결함: 크기 0(화면이 아직 그려지지 않은 웹뷰가 보낸 값)으로 띄우면 가상 터미널이 패닉해 core가 죽거나, 자식만 떠서 남는다.
@@ -473,9 +444,10 @@ fn core_killed_child_gets_sighup() {
 #[test]
 fn zero_size_is_rejected_before_spawning() {
     for (cols, rows) in [(0, 10), (40, 0)] {
-        match try_spawn("stream.sh", cols, rows) {
+        let tmp = tempfile::tempdir().unwrap();
+        match SystemPtyHost.spawn(plan(&[&["stream"]], tmp.path(), cols, rows)) {
             Err(e) => assert_eq!(e.kind, ErrorKind::Invalid, "{cols}x{rows}"),
-            Ok(s) => panic!("{cols}x{rows}가 pid {}로 떴다", s.handle.pid()),
+            Ok(s) => panic!("{cols}x{rows}가 pid {}로 떴다", s.pid()),
         }
     }
 }
@@ -484,42 +456,15 @@ fn zero_size_is_rejected_before_spawning() {
 // 크기·구독 호출(비동기 실행기 스레드에서 불린다)이 함께 멈춘다. 기존 시험은 쓰기가 늘 즉시 끝나는 일반 파일만 쓴다.
 // 기대값 출처: spec/03 7.3절(붙은 화면이 늘 현재 스냅숏을 받는다). 경우: `replay.log`가 가득 찬 파이프(읽는 쪽이 안 읽음)이고
 // 출력(12MB)이 기록 대기열 상한을 넘어 읽기 스레드가 기록을 기다리는 중이다. 상한 안의 경우는 아래 시험이 본다.
+#[cfg(unix)]
 #[test]
 fn snapshot_is_not_blocked_by_a_stalled_replay_log() {
     use std::io::Read as _;
-    use std::os::unix::ffi::OsStrExt as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
 
     let tmp = tempfile::tempdir().unwrap();
-    let cwd = tmp.path().join("work");
-    let session = tmp.path().join("session");
-    std::fs::create_dir_all(&cwd).unwrap();
-    std::fs::create_dir_all(&session).unwrap();
-    let fifo = session.join("replay.log");
-    let c = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
-    // SAFETY: c는 끝이 NUL인 경로다.
-    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
-    // 읽는 쪽을 먼저 열어 둬야 쓰는 쪽 열기가 막히지 않는다. 읽지는 않아 파이프가 찬다.
-    let mut reader = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(&fifo)
-        .unwrap();
-    let handle = PortablePtyHost
-        .spawn(SpawnPlan {
-            program: PathBuf::from("/bin/sh"),
-            args: vec![
-                "-c".into(),
-                "head -c 12000000 /dev/zero | tr '\\0' x; sleep 30".into(),
-            ],
-            env: BTreeMap::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())]),
-            cwd,
-            cols: 40,
-            rows: 10,
-            kind: SessionKind::Shell,
-            replay_dir: session,
-        })
-        .unwrap();
+    // 읽지 않아 파이프가 찬다.
+    let mut reader = stalled_log(tmp.path());
+    let handle = spawn(&[&["fill", "12000000"], &["sleep", "30000"]], tmp.path());
     std::thread::sleep(Duration::from_millis(500)); // 파이프가 차서 쓰기가 막힐 때까지.
 
     let (tx, rx) = std::sync::mpsc::channel();

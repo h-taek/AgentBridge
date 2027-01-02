@@ -333,6 +333,7 @@ name = "ergane"
 version = "0.13.0"
 dependencies = [
  "ergane-core",
+ "ergane-platform",
  "libc",
  "serde",
  "serde_json",
@@ -347,6 +348,8 @@ dependencies = [
  "anyhow",
  "axum",
  "base64",
+ "ergane-platform",
+ "ergane-shared",
  "futures-util",
  "globset",
  "ignore",
@@ -356,11 +359,9 @@ dependencies = [
  "regex",
  "reqwest",
  "rusqlite",
- "rustix",
  "serde",
  "serde_json",
  "sha2",
- "shell-words",
  "tempfile",
  "thiserror 2.0.21",
  "time",
@@ -368,7 +369,6 @@ dependencies = [
  "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
- "trash",
  "tree-sitter",
  "tree-sitter-c",
  "tree-sitter-c-sharp",
@@ -393,6 +393,31 @@ dependencies = [
  "unicode-normalization",
  "uuid",
  "vt100",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ergane-platform"
+version = "0.0.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "libc",
+ "serde_json",
+ "shell-words",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "trash",
+ "unicode-normalization",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ergane-shared"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

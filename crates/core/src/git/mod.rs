@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use ergane_platform::process::{GIT_ARGS, Launch, Prepare as _};
+
 use crate::error::CoreError;
 use crate::registry::Registry;
 
@@ -34,6 +36,17 @@ pub fn register(_r: &mut Registry) {}
 
 // ─── 실행 ───
 
+/// `cwd`에서 돌릴 git. core가 git을 부르는 곳은 모두 이것으로 시작하고, 인자 · 시한 · 결과를 읽는 방법만 저마다 정한다.
+pub fn command(cwd: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new("git");
+    command
+        .args(GIT_ARGS)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .prepare(Launch::Child);
+    command
+}
+
 /// git 하나를 돌려 끝난 결과를 받는다. 띄우지 못했거나 시한을 넘기면 `git <인자> 실패 — …`.
 async fn run_raw(
     cwd: &Path,
@@ -41,11 +54,9 @@ async fn run_raw(
     env: &[(&str, OsString)],
     limit: Duration,
 ) -> Result<std::process::Output, CoreError> {
-    let mut cmd = tokio::process::Command::new("git");
+    let mut cmd = tokio::process::Command::from(command(cwd));
     cmd.args(["-c", "core.quotepath=false"])
         .args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -185,7 +196,7 @@ pub async fn owns_worktree(repo: &Path, tree: &Path, name: &str) -> Result<bool,
             )));
         }
     }
-    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let canon = |p: &Path| ergane_platform::path::real(p).unwrap_or_else(|_| p.to_path_buf());
     let want = canon(tree);
     let branch = format!("refs/heads/{AGENT_BRANCH_PREFIX}{name}");
     let out = run(
@@ -399,8 +410,8 @@ pub fn isolation_preamble(parent: &Path, worktree: &Path, missing: &[String]) ->
     };
     format!(
         "This directory ({}) is a git worktree of the parent repository — a fresh checkout containing only git-tracked files. Untracked and gitignored files from the parent do not exist here.\n\nThe parent repository is at: {}\nRead its instruction files there first (e.g. CLAUDE.md, AGENTS.md, GEMINI.md) — this worktree does not have them.\n\n{missing_line}\n\nSet this directory up yourself: you may install dependencies, copy untracked configuration from the parent and build here. When the work changes something that can be run, leave it ready to run from this directory.",
-        worktree.display(),
-        parent.display()
+        ergane_platform::path::stored(worktree),
+        ergane_platform::path::stored(parent)
     )
 }
 
@@ -786,7 +797,6 @@ mod tests {
     // 기대값 출처: spec/02 4.12절 'agent diff'·'agent merge', spec/05 4절, 배치 4 검토 I8 판정.
     #[tokio::test]
     async fn snapshot_and_merge_carry_deletes_binary_and_mode() {
-        use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
         let repo = d.path().join("repo");
         std::fs::create_dir_all(&repo).unwrap();
@@ -795,6 +805,7 @@ mod tests {
             ("user.name", "t"),
             ("user.email", "t@t"),
             ("commit.gpgsign", "false"),
+            ("core.autocrlf", "false"),
         ] {
             sh(&repo, &["config", k, v]);
         }
@@ -811,18 +822,17 @@ mod tests {
         add_worktree(&repo, &tree, "t1").await.unwrap();
         std::fs::write(tree.join("새 파일.txt"), "new\n").unwrap();
         std::fs::remove_file(tree.join("gone.txt")).unwrap();
-        std::fs::set_permissions(tree.join("run.sh"), std::fs::Permissions::from_mode(0o755))
-            .unwrap();
+        // 권한만 바뀐 파일.
+        let executable = ergane_platform::testing::make_executable(tree.join("run.sh"));
         std::fs::write(tree.join("bin.dat"), [0u8, 159, 146, 150, 0, 1]).unwrap();
         std::fs::write(tree.join("latin1.txt"), b"caf\xe9 cr\xe8me\n").unwrap();
         std::fs::create_dir_all(tree.join("skip")).unwrap();
         std::fs::write(tree.join("skip/x"), "x").unwrap();
 
         let diff = subagent_diff(&repo, &tree).await.unwrap();
-        assert_eq!(
-            diff.snapshot.files,
-            ["bin.dat", "gone.txt", "latin1.txt", "run.sh", "새 파일.txt"]
-        );
+        let mut changed = vec!["bin.dat", "gone.txt", "latin1.txt", "run.sh", "새 파일.txt"];
+        changed.retain(|f| executable || *f != "run.sh");
+        assert_eq!(diff.snapshot.files, changed);
         assert!(
             diff.snapshot.stat.contains(" 새 파일.txt "),
             "{}",
@@ -844,11 +854,15 @@ mod tests {
             std::fs::read(repo.join("bin.dat")).unwrap(),
             [0u8, 159, 146, 150, 0, 1]
         );
-        let mode = std::fs::metadata(repo.join("run.sh"))
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o111, 0o111);
+        if executable {
+            let listed = std::process::Command::new("git")
+                .args(["diff", "--summary", "--", "run.sh"])
+                .current_dir(&repo)
+                .output()
+                .unwrap();
+            let listed = String::from_utf8(listed.stdout).unwrap();
+            assert!(listed.contains("100644 => 100755 run.sh"), "{listed}");
+        }
         assert!(!repo.join("skip").exists());
         assert!(
             tree.join("gone.txt").symlink_metadata().is_err(),
@@ -876,6 +890,7 @@ mod tests {
             ("user.name", "t"),
             ("user.email", "t@t"),
             ("commit.gpgsign", "false"),
+            ("core.autocrlf", "false"),
         ] {
             sh(repo, &["config", k, v]);
         }

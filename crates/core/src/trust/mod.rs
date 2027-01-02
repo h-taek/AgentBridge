@@ -28,8 +28,10 @@ pub fn claude_config_file(home: &HomeEnv) -> PathBuf {
         .join(".claude.json")
 }
 
-fn path_to_utf8(path: &Path) -> Result<&str, CoreError> {
+/// 기록에 적는 글. claude는 Windows에서도 `/`로 쓴 것만 알아본다.
+fn path_to_utf8(path: &Path) -> Result<String, CoreError> {
     path.to_str()
+        .map(|_| ergane_platform::path::stored(path))
         .ok_or_else(|| CoreError::invalid("UTF-8로 표현할 수 없는 경로다"))
 }
 
@@ -47,7 +49,7 @@ fn read_json_object_strict(path: &Path, label: &str) -> Result<Map<String, Value
         ))
         .with_text(
             "hook.settings-damaged",
-            [("path", path.display().to_string())],
+            [("path", ergane_platform::path::stored(path))],
         )),
         Err(e) => Err(CoreError::failed(format!(
             "{label} 설정 JSON이 깨져 있다: {} ({e})",
@@ -55,7 +57,7 @@ fn read_json_object_strict(path: &Path, label: &str) -> Result<Map<String, Value
         ))
         .with_text(
             "hook.settings-damaged",
-            [("path", path.display().to_string())],
+            [("path", ergane_platform::path::stored(path))],
         )),
     }
 }
@@ -75,11 +77,11 @@ pub fn trust_agy_workspace(home: &HomeEnv, workspace_path: &Path) -> Result<(), 
         _ => Vec::new(),
     };
 
-    if trusted.iter().any(|s| s == path_str) {
+    if trusted.contains(&path_str) {
         return Ok(());
     }
 
-    trusted.push(path_str.to_owned());
+    trusted.push(path_str);
     settings.insert(
         "trustedWorkspaces".into(),
         Value::Array(trusted.into_iter().map(Value::String).collect()),
@@ -102,7 +104,7 @@ pub fn trust_claude_folder(home: &HomeEnv, folder_path: &Path) -> Result<(), Cor
         _ => Map::new(),
     };
 
-    let mut entry = match projects.get(path_str) {
+    let mut entry = match projects.get(&path_str) {
         Some(Value::Object(map)) => map.clone(),
         _ => Map::new(),
     };
@@ -112,7 +114,7 @@ pub fn trust_claude_folder(home: &HomeEnv, folder_path: &Path) -> Result<(), Cor
     }
 
     entry.insert("hasTrustDialogAccepted".into(), Value::Bool(true));
-    projects.insert(path_str.to_owned(), Value::Object(entry));
+    projects.insert(path_str, Value::Object(entry));
     config.insert("projects".into(), Value::Object(projects));
 
     let encoded = serde_json::to_string_pretty(&Value::Object(config))?;
@@ -158,7 +160,7 @@ mod tests {
         assert_eq!(parsed["nested"]["a"], Value::from(1));
         assert_eq!(
             parsed["trustedWorkspaces"],
-            serde_json::json!(["/already/trusted", target.to_str().unwrap()])
+            serde_json::json!(["/already/trusted", ergane_platform::path::stored(&target)])
         );
 
         // 같은 경로를 다시 넣어도 중복이 생기지 않고 파일도 다시 쓰지 않는다.
@@ -182,7 +184,7 @@ mod tests {
         let home = HomeEnv::isolated(tmp.path());
         let file = claude_config_file(&home);
         let target = tmp.path().join("trees").join("golden-gate");
-        let target_str = target.to_str().unwrap();
+        let target_str = ergane_platform::path::stored(&target);
 
         std::fs::write(
             &file,
@@ -190,7 +192,7 @@ mod tests {
                 "numStartups": 7,
                 "projects": {
                     "/keep/other": { "hasTrustDialogAccepted": false, "allowedTools": ["Read"] },
-                    target_str: { "lastSessionId": "s1" }
+                    &target_str: { "lastSessionId": "s1" }
                 }
             })
             .to_string(),
@@ -204,9 +206,9 @@ mod tests {
             parsed["projects"]["/keep/other"]["hasTrustDialogAccepted"],
             Value::Bool(false)
         );
-        assert_eq!(parsed["projects"][target_str]["lastSessionId"], "s1");
+        assert_eq!(parsed["projects"][&target_str]["lastSessionId"], "s1");
         assert_eq!(
-            parsed["projects"][target_str]["hasTrustDialogAccepted"],
+            parsed["projects"][&target_str]["hasTrustDialogAccepted"],
             Value::Bool(true)
         );
 

@@ -528,7 +528,10 @@ fn invalid_notice(core: &Core, loaded: &Loaded) -> Option<NewNotice> {
         );
         (
             m,
-            Text::new("settings.damaged", [("path", path.display().to_string())]),
+            Text::new(
+                "settings.damaged",
+                [("path", ergane_platform::path::stored(&path))],
+            ),
         )
     } else {
         let keys: Vec<&str> = loaded
@@ -547,7 +550,7 @@ fn invalid_notice(core: &Core, loaded: &Loaded) -> Option<NewNotice> {
                 "settings.invalid-values",
                 [
                     ("keys", keys.join(", ")),
-                    ("path", path.display().to_string()),
+                    ("path", ergane_platform::path::stored(&path)),
                 ],
             ),
         )

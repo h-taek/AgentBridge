@@ -4,6 +4,9 @@
 mod harnesses;
 mod hermes;
 mod hooks;
+#[cfg_attr(windows, path = "win.rs")]
+#[cfg_attr(not(windows), path = "mac.rs")]
+mod imp;
 mod opencode;
 mod skills;
 mod state;
@@ -12,10 +15,11 @@ mod version;
 use std::cmp::Ordering;
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use ergane_platform::env::Program;
 
 use crate::core::Core;
 use crate::env_probe::{self, ShellEnv};
@@ -30,8 +34,8 @@ use crate::single_instance::InstanceLock;
 use crate::types::{HookIssue, HookIssueKind};
 
 pub use hooks::{
-    HookInstallReport, claude_allow_rule, codex_allow_rule_line, codex_config_toml_path,
-    codex_rules_path, hook_command, hook_file_path, inspect_allow_rules, inspect_hooks,
+    HookInstallReport, claude_allow_rules, codex_allow_rule_line, codex_config_toml_path,
+    codex_rules_path, hook_entry, hook_file_path, inspect_allow_rules, inspect_hooks,
     install_hooks, install_hooks_with_clock, is_claude_allow_rule_installed,
     is_codex_allow_rule_installed, is_codex_hooks_trusted, is_hook_installed,
     is_our_claude_hook_command, uninstall_hooks_and_rules,
@@ -44,7 +48,7 @@ pub use state::{
     CODEX_HOOKS_TRUST_MESSAGE, clear_all_hook_issues_for_harness, clear_hook_issue,
     emit_codex_hooks_trust_once, hook_issues, record_hook_issue,
 };
-pub use version::{compare_versions, read_binary_version};
+pub use version::read_binary_version;
 
 /// `ergane uninstall`의 결과. 실행 파일이 `lines`를 한 줄씩 표준 출력에 낸다.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -148,10 +152,10 @@ fn copy_executable_atomically(src: &Path, dst: &Path) -> std::io::Result<()> {
         let mut writer = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         std::io::copy(&mut reader, &mut writer)?;
         writer.flush()?;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+        imp::mark_executable(&tmp)?;
         writer.sync_all()?;
         drop(writer);
-        std::fs::rename(&tmp, dst)
+        imp::place(&tmp, dst)
     })();
     if res.is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -183,20 +187,21 @@ pub fn self_install(home: &HomeEnv, exe: &Path) -> Result<SelfInstallOutcome, Co
     let self_ver = read_binary_version(exe)?;
 
     let paths = Paths::new(home, false);
-    if rename::move_root(home)? == rename::MoveOutcome::OldWindows {
+    if imp::move_old_root(home)? == rename::MoveOutcome::OldWindows {
         return Ok(SelfInstallOutcome::OldWindows);
     }
     std::fs::create_dir_all(paths.root())?;
     let Some(lock) = InstanceLock::try_acquire(&paths.core_lock())? else {
         return Ok(SelfInstallOutcome::CoreRunning);
     };
-    rename::finish_move(home)?;
+    imp::finish_move(home)?;
 
     let installed = home.installed_exe();
+    imp::remove_replaced(&installed);
     if std::fs::symlink_metadata(&installed).is_ok()
         && let Ok(installed_ver) = read_binary_version(&installed)
     {
-        match compare_versions(&self_ver, &installed_ver) {
+        match ergane_shared::version::compare_versions(&self_ver, &installed_ver) {
             Ordering::Equal => {
                 lock.release();
                 return Ok(SelfInstallOutcome::Unchanged);
@@ -233,7 +238,7 @@ fn inspect_status_with(
         None
     };
     InstallStatusResult {
-        cli_path: installed_exe.to_string_lossy().into_owned(),
+        cli_path: ergane_platform::path::stored(&installed_exe),
         cli_version,
         hooks: inspect_hooks(home),
         skills: inspect_skills(home),
@@ -360,7 +365,7 @@ pub async fn prepare_for_session(core: &Core, harness: Harness) {
 pub async fn prepare_hermes(
     core: &Core,
     hermes: &Path,
-    exe: &Path,
+    exe: &Program,
     env: &ShellEnv,
     current: bool,
 ) -> bool {
@@ -377,7 +382,7 @@ pub async fn prepare_hermes(
 async fn install_hermes(
     core: &Core,
     hermes: &Path,
-    exe: &Path,
+    exe: &Program,
     env: &ShellEnv,
     current: bool,
 ) -> Result<Installed, CoreError> {
@@ -503,7 +508,7 @@ mod tests {
     fn claude_allow_rule_matches_instruction_run_line_character_for_character() {
         for path in ["/Users/a/Home", "/Users/O'Brien/My Home"] {
             let home = HomeEnv::isolated(Path::new(path));
-            let rule = claude_allow_rule(&home);
+            let rule = claude_allow_rules(&home).remove(0);
             let inner = rule
                 .strip_prefix("Bash(")
                 .and_then(|s| s.strip_suffix(" *)"))
@@ -531,7 +536,7 @@ mod tests {
         // 1. ergane 폴더가 ergane-cli를 가리키는 심링크일 때: 방금 설치한 스킬이 살아남는다.
         let claude_root = skill_root_dir(&home, Harness::Claude);
         std::fs::create_dir_all(&claude_root).unwrap();
-        std::os::unix::fs::symlink("ergane-cli", claude_root.join("ergane")).unwrap();
+        ergane_platform::testing::symlink("ergane-cli", claude_root.join("ergane")).unwrap();
         let cli_skill = install_skills(&home, Harness::Claude, true).unwrap();
         assert!(cli_skill.is_file());
         assert!(
@@ -546,7 +551,7 @@ mod tests {
         std::fs::write(&outside, "<!-- @ergane-skill-version 0.6.4 -->\n").unwrap();
         let agy_legacy_dir = skill_root_dir(&home, Harness::Agy).join("ergane");
         std::fs::create_dir_all(&agy_legacy_dir).unwrap();
-        std::os::unix::fs::symlink(&outside, agy_legacy_dir.join("SKILL.md")).unwrap();
+        ergane_platform::testing::symlink(&outside, agy_legacy_dir.join("SKILL.md")).unwrap();
         install_skills(&home, Harness::Agy, true).unwrap();
         assert!(outside.is_file());
         assert!(
@@ -592,14 +597,17 @@ mod tests {
         install_hooks(&home, Harness::Codex).unwrap();
         assert!(!is_codex_hooks_trusted(&home));
 
-        let hooks_path = hook_file_path(&home, Harness::Codex);
+        let hooks_path = ergane_platform::path::native(&hook_file_path(&home, Harness::Codex));
+        // codex는 `\\`가 든 키를 작은따옴표로 적는다.
+        let quote = if cfg!(windows) { '\'' } else { '"' };
+        let key = |rest: &str| format!("{quote}{}:{rest}{quote}", hooks_path.display());
         let toml_path = codex_config_toml_path(&home);
         let mut toml = std::fs::read_to_string(&toml_path).unwrap();
         toml.push_str(&format!(
-            "\n[hooks.state.\"{}:user_prompt_submit:1:0\"]\ntrusted_hash = \"sha256:aaa\"\n\n\
-             [hooks.state.\"{}:stop:0:0\"]\ntrusted_hash = \"sha256:bbb\"\n",
-            hooks_path.display(),
-            hooks_path.display()
+            "\n[hooks.state.{}]\ntrusted_hash = \"sha256:aaa\"\n\n\
+             [hooks.state.{}]\ntrusted_hash = \"sha256:bbb\"\n",
+            key("user_prompt_submit:1:0"),
+            key("stop:0:0")
         ));
         std::fs::write(&toml_path, &toml).unwrap();
         assert!(
@@ -607,8 +615,8 @@ mod tests {
             "새로 더한 Interrupt 훅을 신뢰하지 않았으면 안내가 떠야 한다"
         );
         toml.push_str(&format!(
-            "\n[hooks.state.\"{}:interrupt:0:0\"]\ntrusted_hash = \"sha256:ccc\"\n",
-            hooks_path.display()
+            "\n[hooks.state.{}]\ntrusted_hash = \"sha256:ccc\"\n",
+            key("interrupt:0:0")
         ));
         std::fs::write(&toml_path, toml).unwrap();
         assert!(is_codex_hooks_trusted(&home));

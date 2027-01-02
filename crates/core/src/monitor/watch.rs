@@ -9,12 +9,17 @@
 //! 결과를 넣은 뒤 주기만큼 기다리기를 되풀이한다. 항목이 빠지거나 갱신 명령이 바뀌면 그 작업을 멈춘다. 연 화면이 모두
 //! 닫거나 끊기거나 core가 내려가면 감독 작업을 멈추고, 그 안의 항목 작업과 돌던 명령도 함께 멈춘다.
 
+#[cfg_attr(windows, path = "watch/win.rs")]
+#[cfg_attr(not(windows), path = "watch/mac.rs")]
+mod imp;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ergane_platform::process::{Group, Launch, Prepare};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::task::{AbortHandle, JoinHandle, JoinSet};
@@ -37,12 +42,11 @@ const STDERR_TAIL: usize = 400;
 const SUPERVISE_EVERY: Duration = Duration::from_secs(1);
 
 /// 명령의 프로세스 묶음. 놓일 때 묶음 전체를 끝낸다(정상 종료 뒤 남은 자식, 시간 초과, 갱신 중단 모두).
-struct Group(i32);
+struct KillOnDrop(Group);
 
-impl Drop for Group {
+impl Drop for KillOnDrop {
     fn drop(&mut self) {
-        // SAFETY: 이 묶음은 우리가 띄운 셸이 만든 것이다(process_group(0)이라 묶음 번호 = 셸 pid).
-        unsafe { libc::killpg(self.0, libc::SIGKILL) };
+        self.0.kill();
     }
 }
 
@@ -83,18 +87,16 @@ pub async fn run_once(
     key: &str,
     limit: Duration,
 ) -> Result<MonitorItem, String> {
-    let mut child = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(cmd)
+    let mut child = Command::from(imp::shell(cmd))
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .process_group(0)
+        .prepare(Launch::Group)
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| format!("명령을 띄우지 못했다: {e}"))?;
-    let _group = child.id().map(|pid| Group(pid as i32));
+    let _group = child.id().map(|pid| KillOnDrop(Group::of(pid)));
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     let run = async {

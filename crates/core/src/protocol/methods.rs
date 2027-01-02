@@ -51,6 +51,7 @@ methods! {
     SessionSetPinned => "session.setPinned": SessionSetPinnedParams => Empty;
     SessionDelete => "session.delete": SessionRef => SessionDeleteResult;
     SessionList => "session.list": WorkspaceRef => Vec<SessionListItem>;
+    TerminalShells => "terminal.shells": Empty => TerminalShellsResult;
 
     AttachmentSave => "attachment.save": AttachmentSaveParams => PathResult;
     AttachmentImport => "attachment.import": AttachmentImportParams => PathResult;
@@ -130,6 +131,7 @@ pub const READ_ONLY: &[&str] = &[
     "host.focus",
     "session.closePlan",
     "session.list",
+    "terminal.shells",
     "board.get",
     "board.open",
     "context.get",
@@ -185,6 +187,7 @@ pub(super) fn export_types(cfg: &ts_rs::Config) -> Result<(), ts_rs::ExportError
         HelloResult,
         HostWorkspacesSetParams,
         HostWorkspacesSetResult,
+        TerminalShellsResult,
         SessionCreateParams,
         SessionCreateResult,
         SessionOpenParams,

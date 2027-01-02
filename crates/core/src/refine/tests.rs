@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use ergane_platform::testing::Steps;
+
 use crate::contracts::fake::FakeUsageView;
 use crate::paths::{HomeEnv, Paths};
 use crate::server::conn::ConnShared;
@@ -146,8 +148,8 @@ async fn exhausted_candidates_never_execute() {
 
 #[test]
 fn version_change_rebuilds_readonly_box_without_touching_symlink_target() {
+    use ergane_platform::testing::{deny_write, mark_read_only};
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
 
     let dir = tempfile::tempdir().unwrap();
     let home_env = HomeEnv::isolated(dir.path());
@@ -158,7 +160,7 @@ fn version_change_rebuilds_readonly_box_without_touching_symlink_target() {
     fs::create_dir_all(&codex).unwrap();
     let auth = codex.join("auth.json");
     fs::write(&auth, b"dummy").unwrap();
-    fs::set_permissions(&auth, fs::Permissions::from_mode(0o400)).unwrap();
+    deny_write(&auth);
 
     let (key, box_dir) = home::prepare(&home_env, &paths, Harness::Codex, &executable)
         .unwrap()
@@ -176,7 +178,7 @@ fn version_change_rebuilds_readonly_box_without_touching_symlink_target() {
     let readonly = box_dir.join("readonly");
     fs::create_dir(&readonly).unwrap();
     fs::write(readonly.join("old"), b"old").unwrap();
-    fs::set_permissions(&readonly, fs::Permissions::from_mode(0o500)).unwrap();
+    mark_read_only(&readonly);
     fs::write(box_dir.join("config.toml"), "stale = true").unwrap();
     home::prepare(&home_env, &paths, Harness::Codex, &executable).unwrap();
     assert!(readonly.join("old").is_file());
@@ -192,15 +194,15 @@ fn version_change_rebuilds_readonly_box_without_touching_symlink_target() {
     assert!(!readonly.exists());
 
     // 옛 판이 남긴 링크가 있으면 같은 버전이어도 다시 만든다.
-    std::os::unix::fs::symlink(&auth, box_dir.join("auth.json")).unwrap();
+    ergane_platform::testing::symlink(&auth, box_dir.join("auth.json")).unwrap();
     fs::write(box_dir.join("marker"), b"old box").unwrap();
     home::prepare(&home_env, &paths, Harness::Codex, &executable).unwrap();
     assert!(!box_dir.join("marker").exists());
     assert!(fs::symlink_metadata(box_dir.join("auth.json")).is_err());
     assert_eq!(fs::read(&auth).unwrap(), b"dummy");
-    assert_eq!(
-        fs::metadata(auth).unwrap().permissions().mode() & 0o777,
-        0o400
+    assert!(
+        fs::write(&auth, b"x").is_err(),
+        "사용자 파일의 권한은 그대로다"
     );
 
     // `CODEX_HOME`이 박스 자리면 사용자의 폴더다. 지우지도 설정을 덮어쓰지도 않는다.
@@ -219,8 +221,8 @@ fn version_change_rebuilds_readonly_box_without_touching_symlink_target() {
 
 #[test]
 fn agy_box_holds_only_the_onboarding_marker_and_the_keychain_link() {
+    use ergane_platform::testing::symlink;
     use std::fs;
-    use std::os::unix::fs::symlink;
 
     let dir = tempfile::tempdir().unwrap();
     let home_env = HomeEnv::isolated(dir.path());
@@ -233,10 +235,11 @@ fn agy_box_holds_only_the_onboarding_marker_and_the_keychain_link() {
             .unwrap()
     };
     let (key, box_dir) = prepare();
-    assert_eq!(key, "HOME");
-    let keychains = box_dir.join("Library/Keychains");
+    assert_eq!(key, ergane_platform::env::HOME_VAR);
+    // Windows의 로그인은 홈 밖(자격 증명 관리자)에 있다.
+    #[cfg(unix)]
     assert_eq!(
-        fs::read_link(&keychains).unwrap(),
+        fs::read_link(box_dir.join("Library/Keychains")).unwrap(),
         dir.path().join("Library/Keychains")
     );
     let old = ["Library/Caches", ".gemini/antigravity-cli/bin"];
@@ -267,13 +270,14 @@ fn agy_box_holds_only_the_onboarding_marker_and_the_keychain_link() {
     }
 }
 
+// Windows에는 끝내 달라고 알리는 신호가 없어 `stop`이 바로 끝낸다. 자식이 끝나는지는 아래 시한 · 종료 시험이 본다.
+#[cfg(unix)]
 #[tokio::test]
 async fn stop_escalates_to_sigkill_when_sigterm_is_ignored() {
     use std::os::unix::process::ExitStatusExt;
     use tokio::io::AsyncBufReadExt;
 
-    let mut child = tokio::process::Command::new("/bin/sh")
-        .args(["-c", "trap '' TERM; echo ready; exec sleep 30"])
+    let mut child = fake(&[&["ignore-stop"], &["out", "ready"], &["sleep", "30000"]])
         .stdout(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
@@ -285,7 +289,7 @@ async fn stop_escalates_to_sigkill_when_sigterm_is_ignored() {
         .unwrap();
 
     let began = std::time::Instant::now();
-    stop(&mut child).await;
+    ergane_platform::process::stop(&mut child, STOP_GRACE).await;
     let took = began.elapsed();
     assert!(
         took >= Duration::from_millis(900),
@@ -367,9 +371,10 @@ async fn collected_text_has_its_own_cap() {
 }
 
 fn finished(code: i32, collected: Collected, stderr: &str) -> Result<Captured, Failure> {
-    use std::os::unix::process::ExitStatusExt;
+    let code = code.to_string();
+    let mut command = ergane_platform::testing::fake(&[&["exit", &code]]).command();
     Ok(Captured {
-        status: std::process::ExitStatus::from_raw(code << 8),
+        status: command.status().unwrap(),
         collected,
         stderr: stderr.into(),
     })
@@ -434,13 +439,14 @@ fn failed_run_logs_harness_reason_and_stderr_tail() {
         "{}\nerror: model is not supported when using Codex with a ChatGPT account",
         "noise ".repeat(1000)
     );
-    let outcome = tracing::subscriber::with_default(log.subscriber(), || {
-        classify(Harness::Codex, finished(1, Collected::default(), &stderr))
-    });
+    let run = finished(1, Collected::default(), &stderr);
+    let status = run.as_ref().unwrap().status.to_string();
+    let outcome =
+        tracing::subscriber::with_default(log.subscriber(), || classify(Harness::Codex, run));
     assert_eq!(outcome, Err(RefineOutcome::SpawnError));
     let log = log.text();
     assert!(log.contains("codex"), "{log}");
-    assert!(log.contains("exit status: 1"), "{log}");
+    assert!(log.contains(&status), "{log}");
     assert!(log.contains("not supported when using Codex"), "{log}");
     assert!(log.len() < 2000, "stderr는 끝 일부만 남긴다: {}", log.len());
 }
@@ -450,8 +456,7 @@ fn failed_run_logs_harness_reason_and_stderr_tail() {
 #[tokio::test]
 async fn run_over_the_time_limit_fails_and_the_child_is_reaped() {
     assert_eq!(LIMIT, Duration::from_secs(60), "spec/03 8.3절의 시한");
-    let mut child = tokio::process::Command::new("/bin/sh")
-        .args(["-c", "exec sleep 30"])
+    let mut child = fake(&[&["sleep", "30000"]])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -519,8 +524,7 @@ async fn failure_of_the_only_candidate_raises_refine_failed() {
 
 #[tokio::test]
 async fn closing_core_stops_the_refine_child() {
-    let mut child = tokio::process::Command::new("/bin/sh")
-        .args(["-c", "exec sleep 30"])
+    let mut child = fake(&[&["sleep", "30000"]])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -690,18 +694,15 @@ async fn claude_error_result_fails_even_with_exit_code_zero() {
     );
 }
 
-/// 가짜 하니스 실행 파일. 받은 표준 입력을 옆의 `stdin`에, 인자를 `argv`에 남기고 `body`를 돈다.
-/// 실행 파일은 한 번만 쓴다(바뀌면 박스를 다시 만든다).
-fn fake_harness(dir: &Path, body: &str) -> Command {
-    use std::os::unix::fs::PermissionsExt;
-    let exe = dir.join("harness");
-    std::fs::write(dir.join("body"), body).unwrap();
-    if !exe.exists() {
-        let script = "#!/bin/sh\nout=$(dirname \"$0\")\nprintf '%s\\n' \"$@\" > \"$out/argv\"\ncat > \"$out/stdin\"\n. \"$out/body\"\n";
-        std::fs::write(&exe, script).unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    Command::new(exe)
+fn fake(steps: Steps) -> Command {
+    ergane_platform::testing::fake(steps).command().into()
+}
+
+/// 가짜 하니스. 받은 표준 입력을 `dir`의 `stdin`에, 인자를 `argv`에 남기고 `body`를 한다.
+fn fake_harness(dir: &Path, body: Steps) -> Command {
+    let [argv, stdin] = ["argv", "stdin"].map(|n| dir.join(n).to_str().unwrap().to_owned());
+    let head: Steps = &[&["save-args", &argv], &["save-stdin", &stdin]];
+    fake(&[head, body].concat())
 }
 
 fn core_in(dir: &Path) -> Core {
@@ -732,7 +733,7 @@ async fn prompt_goes_to_stdin_not_the_command_line() {
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();
-        let command = fake_harness(dir.path(), &format!("printf '%s\\n' '{stdout}'"));
+        let command = fake_harness(dir.path(), &[&["out", stdout]]);
         let core = core_in(dir.path());
         let out = run_headless(
             &core,
@@ -800,21 +801,17 @@ fn write_login(home: &Path, text: &str) -> PathBuf {
 }
 
 /// 박스의 로그인 파일을 옆의 `seen`에 권한째 남기는 가짜 codex. 그 뒤에 `body`를 돈다.
-fn fake_codex(dir: &Path, body: &str) -> Command {
-    fake_harness(
-        dir,
-        &format!(
-            "rm -f \"$out/seen\" \"$out/link\"\n[ -L \"$CODEX_HOME/auth.json\" ] && touch \"$out/link\"\n[ -f \"$CODEX_HOME/auth.json\" ] && cp -p \"$CODEX_HOME/auth.json\" \"$out/seen\"\n{body}"
-        ),
-    )
+fn fake_codex(dir: &Path, body: Steps) -> Command {
+    let see: Steps = &[&["see-login", dir.to_str().unwrap()]];
+    fake_harness(dir, &[see, body].concat())
 }
 
-const CODEX_OK: &str = r#"printf '%s\n' '{"type":"item.completed","item":{"text":"ok"}}'"#;
+const CODEX_OK: Steps = &[&["out", r#"{"type":"item.completed","item":{"text":"ok"}}"#]];
 
 async fn run_codex(
     core: &Core,
     dir: &Path,
-    body: &str,
+    body: Steps<'_>,
     renew: Renew,
 ) -> Result<String, RefineOutcome> {
     let command = fake_codex(dir, body);
@@ -843,8 +840,6 @@ async fn until_exists(path: PathBuf) {
 // 옛 심링크를 따라가 사용자의 auth.json을 바꾸거나 지운다. 기대값 출처: spec/03 8.5절.
 #[tokio::test]
 async fn codex_gets_a_login_copy_that_never_outlives_the_call() {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = tempfile::tempdir().unwrap();
     let access = fake_jwt(86400);
     let original = login(&access).to_string();
@@ -855,25 +850,28 @@ async fn codex_gets_a_login_copy_that_never_outlives_the_call() {
 
     for (body, want) in [
         (CODEX_OK, Ok("ok".to_owned())),
-        ("exit 1", Err(RefineOutcome::SpawnError)),
+        (&[&["exit", "1"]], Err(RefineOutcome::SpawnError)),
     ] {
         assert_eq!(run_codex(&core, dir.path(), body, no_renew()).await, want);
         let seen = dir.path().join("seen");
         let sent: Value = serde_json::from_slice(&std::fs::read(&seen).unwrap()).unwrap();
-        assert_eq!(sent, copied, "{body}");
-        let mode = std::fs::metadata(&seen).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600, "{body}");
-        assert!(gone(&dir.path().join("link")), "{body}");
-        assert!(gone(&box_login(&core)), "{body}");
-        assert_eq!(std::fs::read_to_string(&user).unwrap(), original, "{body}");
+        assert_eq!(sent, copied, "{body:?}");
+        assert!(ergane_platform::testing::is_private(&seen), "{body:?}");
+        assert!(gone(&dir.path().join("link")), "{body:?}");
+        assert!(gone(&box_login(&core)), "{body:?}");
+        assert_eq!(
+            std::fs::read_to_string(&user).unwrap(),
+            original,
+            "{body:?}"
+        );
 
         // 다음 경우는 옛 판이 남긴 심링크에서 시작한다.
-        std::os::unix::fs::symlink(&user, box_login(&core)).unwrap();
+        ergane_platform::testing::symlink(&user, box_login(&core)).unwrap();
     }
 
     std::fs::remove_file(box_login(&core)).unwrap();
     std::fs::remove_file(dir.path().join("seen")).unwrap();
-    let run = run_codex(&core, dir.path(), "exec sleep 30", no_renew());
+    let run = run_codex(&core, dir.path(), &[&["sleep", "30000"]], no_renew());
     tokio::select! {
         out = run => panic!("끝나면 안 된다: {out:?}"),
         () = until_exists(dir.path().join("seen")) => {}
@@ -890,7 +888,7 @@ async fn closing_core_waits_until_the_login_copy_is_gone() {
     let core = core_in(dir.path());
     let (running, at) = (core.clone(), dir.path().to_owned());
     // SIGTERM을 무시해 사본이 1초 넘게 남는다(같이 도는 시험이 대기를 잠깐 늘려도 결함이 드러난다).
-    let body = "trap '' TERM; exec sleep 30";
+    let body: Steps = &[&["ignore-stop"], &["sleep", "30000"]];
     let run = tokio::spawn(async move { run_codex(&running, &at, body, no_renew()).await });
     until_exists(dir.path().join("seen")).await;
     core.shutdown(crate::protocol::CloseReason::Idle).await;
@@ -908,14 +906,19 @@ async fn closing_core_waits_until_the_login_copy_is_gone() {
 /// `CODEX_HOME`이 `~/.codex`일 때 그 `auth.json`을 `renewed` 토큰으로 바꾸는 가짜 갱신. 돌 때마다 `renewals`에 한 줄을 남긴다.
 fn fake_renewal(dir: &Path, succeeds: bool) -> Renew {
     std::fs::write(dir.join("renewed.json"), login("renewed").to_string()).unwrap();
-    let write = if succeeds {
-        "[ \"$CODEX_HOME\" = \"$0/.codex\" ] && cp \"$0/renewed.json\" \"$0/.codex/auth.json\""
+    let [home, renewals, stdin] =
+        ["", "renewals", "renewal-stdin"].map(|n| dir.join(n).to_str().unwrap().to_owned());
+    let end: &[&str] = if succeeds {
+        &["renew-login", &home]
     } else {
-        "exit 1"
+        &["exit", "1"]
     };
-    let script = format!("cat >/dev/null; echo run >> \"$0/renewals\"; sleep 0.3; {write}");
-    let mut command = Command::new("/bin/sh");
-    command.args(["-c", &script]).arg(dir);
+    let command = fake(&[
+        &["save-stdin", &stdin],
+        &["append", &renewals, "run"],
+        &["sleep", "300"],
+        end,
+    ]);
     Box::pin(async move { Ok(command) })
 }
 
@@ -1008,7 +1011,7 @@ async fn login_without_tokens_is_copied_and_unreadable_login_is_left_out() {
 // 기대값 출처: spec/03 8.5절(사본은 리프레시 토큰을 빈 글자로 바꾼 것).
 #[tokio::test]
 async fn core_start_removes_only_a_login_copy_left_behind() {
-    use std::os::unix::fs::symlink;
+    use ergane_platform::testing::symlink;
 
     let copy = r#"{"tokens":{"refresh_token":""}}"#;
     let cut = r#"{"tokens":{"refr"#;

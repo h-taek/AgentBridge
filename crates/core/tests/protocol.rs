@@ -288,10 +288,11 @@ fn samples() -> Vec<Sample> {
                 host_id: None,
                 scratchpad_path: None,
                 running_sessions: 0,
+                platform: None,
             },
         )
         .ints(&[&["protocol"], &["runningSessions"]])
-        .absent(&[&["hostId"], &["scratchpadPath"]]),
+        .absent(&[&["hostId"], &["scratchpadPath"], &["platform"]]),
         error("rpc_error_version_mismatch", &mismatch)
             .ints(&[&["code"], &["data", "runningSessions"]]),
         error("rpc_error_closing_idle", &closing).ints(&[&["code"]]),

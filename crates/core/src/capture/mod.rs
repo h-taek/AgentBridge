@@ -998,8 +998,7 @@ mod tests {
             let chat = json!({ "messages": [{ "active": 1, "role": "user" }, last] });
             json!({ "result": { "content": chat.to_string() } })
         };
-        let socket = dir.path().join("gateway.sock");
-        crate::hermes_gateway::tests::serve(&socket, &[dir.path()], answer).await;
+        crate::hermes_gateway::tests::serve(&[dir.path()], answer).await;
         let mut gateway = crate::hermes_gateway::connected(dir.path()).await.unwrap();
         for (id, want) in [
             ("failed", Some(json!("HTTP 401: bad key"))),
@@ -1220,7 +1219,7 @@ mod tests {
         async fn start() -> Rig {
             let dir = tempfile::Builder::new()
                 .prefix("ab")
-                .tempdir_in("/tmp")
+                .tempdir_in(ergane_platform::testing::short_tmp())
                 .unwrap();
             let chats = Chats::default();
 
@@ -1257,8 +1256,7 @@ mod tests {
                 }
                 json!({ "result": { "running": false, "execution_generation": 1 } })
             };
-            let socket = dir.path().join("gateway.sock");
-            crate::hermes_gateway::tests::serve(&socket, &[dir.path()], answer).await;
+            crate::hermes_gateway::tests::serve(&[dir.path()], answer).await;
 
             let core = Core::start_in_process(dir.path(), false).await.unwrap();
             let state = core.home().opencode_state_dir();

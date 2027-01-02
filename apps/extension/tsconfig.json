@@ -2,6 +2,8 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "outDir": "out",
+    "lib": ["ES2022", "DOM"],
+    "allowImportingTsExtensions": true,
     "declaration": false,
     "baseUrl": ".",
     "paths": {

@@ -5,13 +5,14 @@ import { join } from "node:path"
 
 const TABS = __TABS__
 const RUN = __RUN__
+const UNSAFE = new RegExp(__UNSAFE__)
 const REFINE_PREFIX = __REFINE_PREFIX__
 const REFINE_SYSTEM = __REFINE_SYSTEM__
 
 const tab = (id) => (/^[\w-]+$/.test(id ?? "") ? join(TABS, id) : undefined)
 
 const ours = (command) =>
-  (command === RUN || command.startsWith(RUN + " ")) && !/[`$<>]/.test(command)
+  (command === RUN || command.startsWith(RUN + " ")) && !UNSAFE.test(command)
 
 export default {
   id: "ergane",

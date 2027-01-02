@@ -9,6 +9,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use ergane_platform::process::{Launch, Prepare};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
@@ -100,7 +101,7 @@ pub async fn run_with(
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         // 새 프로세스 그룹: 앱을 끝낼 때 자식이 띄운 훅·하위 명령까지 그룹째 끝낸다(`procs`).
-        .process_group(0);
+        .prepare(Launch::Group);
     finish(cmd, args, stdin, limit).await
 }
 
@@ -159,7 +160,7 @@ pub async fn blob_head(cwd: &Path, sha: &str, most: u64) -> AppResult<Vec<u8>> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
-        .process_group(0);
+        .prepare(Launch::Group);
     let mut child = cmd.spawn().map_err(AppError::from)?;
     let mut head = Vec::new();
     if let Some(out) = child.stdout.take() {
@@ -181,7 +182,7 @@ pub async fn blob_to(cwd: &Path, sha: &str, to: std::fs::File, size: u64) -> App
         .stdout(Stdio::from(to))
         .stderr(Stdio::piped())
         .kill_on_drop(true)
-        .process_group(0);
+        .prepare(Launch::Group);
     finish(cmd, &args, None, for_size(size)).await?.ok(&args)?;
     Ok(())
 }

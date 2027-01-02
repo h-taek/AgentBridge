@@ -5,10 +5,10 @@
 //! (실패했거나 도중에 꺼졌으면) 스스로는 다시 받지도 바꾸지도 않는다. '업데이트 확인' 단추가 이 표시를 지운다.
 
 use std::fs;
-use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::io;
 use std::path::{Path, PathBuf};
 
+use ergane_platform::fs::{Access, private_dir, write_atomic};
 use serde_json::{Value, json};
 use tauri_plugin_updater::Updater;
 
@@ -26,11 +26,7 @@ impl Staged {
     }
 
     pub fn save(&self, version: &str, release: &Value, bundle: &[u8]) -> io::Result<()> {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.dir)?;
-        fs::set_permissions(&self.dir, fs::Permissions::from_mode(0o700))?;
+        private_dir(&self.dir)?;
         // 새 묶음을 쓰는 동안 옛 답이 남아 짝이 어긋나지 않게 먼저 지운다.
         remove(&self.dir.join(RELEASE))?;
         self.write(BUNDLE, bundle)?;
@@ -39,22 +35,7 @@ impl Staged {
     }
 
     fn write(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
-        let tmp = self.dir.join(format!("{name}.tmp-{}", std::process::id()));
-        let written = (|| {
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(&tmp)?;
-            file.write_all(bytes)?;
-            file.sync_all()?;
-            fs::rename(&tmp, self.dir.join(name))
-        })();
-        if written.is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
-        written
+        write_atomic(&self.dir.join(name), bytes, Access::Private)
     }
 
     fn announced(&self) -> Option<(String, Value)> {

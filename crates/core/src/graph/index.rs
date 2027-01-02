@@ -5,7 +5,6 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Write;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -18,6 +17,10 @@ use sha2::{Digest, Sha256};
 use super::lang::resolve::{file_name, is_manifest, lang_of};
 use super::lang::{Extracted, Source, extract, is_fragment, lang_named, needs_look, source_of};
 use super::link::{FileFacts, link};
+
+#[cfg_attr(windows, path = "index/win.rs")]
+#[cfg_attr(not(windows), path = "index/mac.rs")]
+mod imp;
 
 /// 저장 형식이나 뽑기·잇기 규칙이 바뀌면 올린다. 다르면 지우고 새로 만든다.
 const FORMAT: i64 = 2;
@@ -88,7 +91,7 @@ pub fn main(args: &[String]) -> i32 {
         return 2;
     };
     // 세션과 다른 앱이 먼저 돌게 한다.
-    unsafe { libc::nice(10) };
+    imp::yield_to_others();
     let threads = std::thread::available_parallelism().map_or(1, |n| (n.get() / 4).max(1));
     let report = |p: Progress| {
         let mut out = std::io::stdout().lock();
@@ -369,7 +372,7 @@ fn scan(root: &Path) -> (Vec<Found>, Vec<(String, String)>) {
         .require_git(false)
         .build()
         .flatten()
-        .filter_map(|e| Some(e.path().strip_prefix(root).ok()?.to_str()?.to_owned()));
+        .filter_map(|e| super::slashed(e.path().strip_prefix(root).ok()?));
     let paths: BTreeSet<String> = walked.chain(tracked(root)).collect();
     for path in &paths {
         let full = root.join(path);
@@ -393,12 +396,13 @@ fn scan(root: &Path) -> (Vec<Found>, Vec<(String, String)>) {
                 .modified()
                 .ok()
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok());
+            let changed = ergane_platform::fs::stat(&full);
             found.push(Found {
                 path: path.to_owned(),
                 stamp: Stamp {
                     size: m.len() as i64,
                     mtime: mtime.map_or(0, |d| d.as_nanos() as i64),
-                    ctime: m.ctime() * 1_000_000_000 + m.ctime_nsec(),
+                    ctime: changed.map_or(0, |s| s.changed_ns as i64),
                 },
             });
         }
@@ -408,10 +412,8 @@ fn scan(root: &Path) -> (Vec<Found>, Vec<(String, String)>) {
 
 /// git에 이미 올린 파일. `.gitignore`에 걸려도 git은 무시하지 않는다. git이 없거나 저장소가 아니면 비어 있다.
 fn tracked(root: &Path) -> Vec<String> {
-    let out = std::process::Command::new("git")
+    let out = crate::git::command(root)
         .args(["-c", "core.fsmonitor=false", "ls-files", "-z"])
-        .current_dir(root)
-        .stdin(std::process::Stdio::null())
         .output();
     let Some(out) = out.ok().filter(|o| o.status.success()) else {
         return Vec::new();

@@ -817,29 +817,16 @@ pub fn list_workspaces(paths: &Paths) -> Vec<WorkspaceListEntry> {
 
 // ─── 폴더 표지 ───
 
-/// 폴더의 장치 번호·inode·생성 시각(ns)을 10진 문자열로. 폴더가 아니거나 못 읽으면 `None`.
+/// 폴더의 볼륨 번호·파일 번호·생성 시각(ns)을 10진 문자열로. 폴더가 아니거나 못 읽으면 `None`.
 pub fn read_folder_mark(folder: &Path) -> Option<FolderMark> {
-    use std::os::unix::fs::MetadataExt;
-    let md = std::fs::metadata(folder).ok()?;
-    if !md.is_dir() {
+    if !folder.is_dir() {
         return None;
     }
-    #[cfg(target_os = "macos")]
-    let birth_ns: i128 = {
-        use std::os::macos::fs::MetadataExt as _;
-        i128::from(md.st_birthtime()) * 1_000_000_000 + i128::from(md.st_birthtime_nsec())
-    };
-    #[cfg(not(target_os = "macos"))]
-    let birth_ns: i128 = md
-        .created()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_nanos() as i128;
+    let stat = ergane_platform::fs::stat(folder).ok()?;
     Some(FolderMark {
-        dev: md.dev().to_string(),
-        ino: md.ino().to_string(),
-        birthtime_ns: birth_ns.to_string(),
+        dev: stat.id.volume.to_string(),
+        ino: stat.id.file.to_string(),
+        birthtime_ns: stat.created_ns.to_string(),
     })
 }
 
@@ -1021,7 +1008,7 @@ pub async fn set_workspaces(
         }
         let canonical = canonical_workspace_path(raw);
         if let Some(why) = crate::guard_dirs::blocked_reason(
-            &crate::workspace_id::resolve_lexical(raw),
+            &ergane_platform::path::normal(raw),
             Path::new(&canonical),
             &core.home().home,
         ) {

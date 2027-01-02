@@ -1111,7 +1111,10 @@ describe('chatPanel', () => {
       const built = buildSync({ entryPoints: [join(__dirname, '../../../packages/ui/src/terminal/layout.ts')], format: 'cjs', write: false });
       new Function('module', built.outputFiles[0].text)(layout);
       const erganeTerminal = {
+        hostOs: 'macos',
         attachInputRules: () => undefined,
+        attachWindowsClipboard: () => ({ onKey: () => true }),
+        xtermPtyOptions: () => ({}),
         ownsPty: layout.exports.ownsPty,
         layoutToPty: layout.exports.layoutToPty,
         partsOf: () => [],
@@ -1644,7 +1647,7 @@ describe('chatPanel', () => {
           lockedWhileModalOpen = h.groups[1].locked;
         });
         chatPanel.dispose();
-        await sleep(20);
+        for (let i = 0; i < 300 && !h.createdPanels[1]; i++) await sleep(10);
 
         assert.equal(lockedWhileModalOpen, true);
         assert.equal(h.groups[1].locked, true, '닫기를 취소했는데 잠금이 풀리면 안 된다');
@@ -1655,7 +1658,7 @@ describe('chatPanel', () => {
         assert.ok(restoredPanel);
         h.setWarningAnswer('close');
         restoredPanel.dispose();
-        await sleep(20);
+        for (let i = 0; i < 300 && h.groups[1].locked; i++) await sleep(10);
 
         assert.equal(h.groups[1].locked, false);
         const unlocks = h.commandLog.filter((c) => c.cmd === 'workbench.action.unlockEditorGroup');

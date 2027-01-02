@@ -2,7 +2,9 @@
 //! core가 준 응답 JSON을 stdout에 낸다. 붙지 못하거나 실패하면 spec/05 3.2절의 빈 응답을 낸다. 종료 코드는 늘 0.
 //! `ERGANE_WS_DIR`가 없거나 저장소 루트 밖이면 stdin을 읽지 않고 바로 빈 응답을 낸다.
 
+use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use ergane_core::VERSION;
@@ -34,52 +36,28 @@ fn env_nonempty(k: &str) -> Option<String> {
 }
 
 /// TTY면 읽지 않는다. 아니면 끝(EOF)·`limit`·`max` 바이트 중 먼저 오는 것까지 읽은 만큼.
-/// 스레드 없이 fd 0을 `poll`로 남은 시한만큼만 기다렸다 읽고, 시한이 되면 읽기를 끝낸다.
-/// `O_NONBLOCK`은 켜지 않는다(stdin의 파일 설명을 하니스와 함께 써 하니스 쪽 동작까지 바뀐다). 그래서 `poll`이 읽을 것이
-/// 있다고 한 뒤 같은 파이프를 읽는 다른 소비자가 먼저 가져가면 `read`가 시한을 넘겨 기다릴 수 있다. 이 틈은 받아들인다.
+///
+/// 시한을 걸 수 없는 읽기라 따로 도는 스레드가 읽는다. 시한이 지나도 멈춰 있는 읽기는 그대로 두고, 이 프로세스가 끝날 때 함께 끝난다.
 pub fn read_stdin(limit: Duration, max: usize) -> String {
-    // SAFETY: isatty는 fd 번호만 본다.
-    if unsafe { libc::isatty(0) } == 1 {
+    let stdin = std::io::stdin();
+    if stdin.is_terminal() {
         return String::new();
     }
     let deadline = Instant::now() + limit;
+    let (to, pieces) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut stdin = stdin.lock().take(max as u64);
+        let mut piece = [0u8; 8192];
+        while let Ok(n @ 1..) = stdin.read(&mut piece) {
+            if to.send(piece[..n].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
     let mut buf: Vec<u8> = Vec::new();
-    let mut chunk = [0u8; 8192];
-    while buf.len() < max {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            break;
-        }
-        let mut pfd = libc::pollfd {
-            fd: 0,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        let ms = left.as_millis().clamp(1, i32::MAX as u128) as i32;
-        // SAFETY: pfd 하나짜리 배열을 넘긴다.
-        let rc = unsafe { libc::poll(&mut pfd, 1, ms) };
-        if rc < 0 {
-            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
-                continue;
-            }
-            break;
-        }
-        if rc == 0 || Instant::now() >= deadline {
-            break; // 시한(poll이 돌아온 뒤 시한이 지났으면 읽지 않는다)
-        }
-        let want = (max - buf.len()).min(chunk.len());
-        // SAFETY: chunk의 앞 want 바이트에 쓴다.
-        let n = unsafe { libc::read(0, chunk.as_mut_ptr().cast(), want) };
-        if n < 0 {
-            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
-                continue;
-            }
-            break;
-        }
-        if n == 0 {
-            break; // EOF
-        }
-        buf.extend_from_slice(&chunk[..n as usize]);
+    // 끝까지 읽으면 보내는 쪽이 사라져 기다리기가 끝난다.
+    while let Ok(piece) = pieces.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        buf.extend(piece);
     }
     String::from_utf8_lossy(&buf).into_owned()
 }
@@ -120,7 +98,7 @@ fn ask_core(agent: Harness, event: &str, ws_dir: PathBuf) -> Option<Value> {
     rt.block_on(async {
         tokio::time::timeout(
             CALL_LIMIT,
-            client::call(&paths.core_sock(), &hello, "hook.event", params),
+            client::call(&paths, &hello, "hook.event", params),
         )
         .await
         .ok()?
