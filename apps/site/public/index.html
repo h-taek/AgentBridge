@@ -25,7 +25,7 @@
 <script>
 document.documentElement.lang = KO ? 'ko' : 'en';
 const REPO = 'https://github.com/h-taek/Ergane';
-const INSTALL = `/docs?lang=${KO ? 'ko' : 'en'}#/install`, down = `<a class="btn" href="${INSTALL}">${L('Download for Mac', 'Mac용 다운로드')}</a>`;
+const INSTALL = `/docs?lang=${KO ? 'ko' : 'en'}#/install`, down = `<a class="btn" href="${INSTALL}">${L('Download', '다운로드')}</a>`;
 const relay = [
   ['claude', 'mem-1', 'Claude Code', L('Monday', '월요일'), L('“Don’t commit until I’ve looked at it.”', '“내가 보기 전에는 커밋하지 마.”'), L('You say it once. Claude writes it down.', '한 번 말하면 메모리에 저장')],
   ['codex', 'api-22', 'Codex', L('Wednesday', '수요일'), L('“Fixed. I haven’t committed it, so take a look first.”', '“고쳤습니다. 커밋은 안 했으니 먼저 봐 주세요.”'), L('A different agent, a different session. It already knows.', '다른 에이전트, 다른 세션에도 그대로')],
@@ -46,7 +46,7 @@ pg.innerHTML = `
       <h1>${L('Many agents, one thread', '여러 에이전트, 하나의 흐름')}</h1>
       <p class="lead">${L('Run Claude Code, Codex, Antigravity, OpenCode, and Hermes side by side. They share context and memory, so you never explain the same thing twice.', 'Claude Code, Codex, Antigravity, OpenCode, Hermes를 한 화면에서. 하나로 이어지는 컨텍스트와 메모리로, 같은 설명은 한 번만.')}</p>
       <div class="cta">${down}<a class="btn line" href="${REPO}">${L('View on GitHub', 'GitHub에서 보기')}</a></div>
-      <p class="fine">${L('macOS 13.3 or later on Apple Silicon. Also for VS Code.', 'macOS 13.3 이상의 Apple Silicon Mac용. VS Code 익스텐션 제공.')}</p>
+      <p class="fine">${L('macOS 13.3 or later on Apple Silicon, or Windows 11 x64. Also for VS Code.', 'macOS 13.3 이상의 Apple Silicon Mac 또는 Windows 11 x64. VS Code 익스텐션 제공.')}</p>
     </div>
   </div>
   <div class="band">
@@ -86,14 +86,14 @@ pg.innerHTML = `
 <section class="weights" id="agents"><div class="wrap">
   <h2>${L('The agents and plans you already have', '쓰던 에이전트, 쓰던 구독 그대로')}</h2>
   <div class="own">${['Claude Code', 'Codex', 'Antigravity', 'OpenCode', 'Hermes'].map((n) => `<b>${n}</b>`).join('')}</div>
-  <p class="facts">${[L('Free and open source', '무료 오픈소스'), L('No extra subscription', '추가 구독 없음'), L('History stays on your Mac', '기록은 내 Mac에')].map((t) => `<span>${t}</span>`).join('')}</p>
+  <p class="facts">${[L('Free and open source', '무료 오픈소스'), L('No extra subscription', '추가 구독 없음'), L('History stays on your computer', '기록은 내 컴퓨터에')].map((t) => `<span>${t}</span>`).join('')}</p>
 </div><div class="melt up" aria-hidden="true"><i></i><i></i><i></i></div></section>
 
 <section id="faq"><div class="wrap faq"><h2>FAQ</h2><div>${[
   [L('Is it free?', '무료인가요?'), L('Yes. Ergane is open source under the MIT license. You pay only for the agent subscriptions you already use.', '무료 오픈소스(MIT 라이선스). 에이전트 구독료 외 추가 비용 없음.')],
   [L('Do I need an account?', '계정이 필요한가요?'), L('No. Sign in to each CLI the way you do today. Ergane has no account and no server.', '별도 계정 없이 각 CLI의 기존 로그인 사용. Ergane 자체 서버 없음.')],
-  [L('Where is my data?', '데이터는 어디에 저장되나요?'), L('In ~/ergane on your Mac. Your messages go only to the services behind the CLIs you run.', 'Mac의 ~/ergane 폴더. 메시지는 실행한 CLI의 서비스로만 전송.')],
-  [L('What does it run on?', '어떤 환경에서 실행되나요?'), L('macOS 13.3 or later on Apple Silicon, with at least one supported CLI installed.', 'macOS 13.3 이상의 Apple Silicon Mac. Claude Code, Codex, Antigravity, OpenCode, Hermes 중 하나 이상 설치 필요.')],
+  [L('Where is my data?', '데이터는 어디에 저장되나요?'), L('In ~/ergane on your computer. Your messages go only to the services behind the CLIs you run.', '컴퓨터의 ~/ergane 폴더. 메시지는 실행한 CLI의 서비스로만 전송.')],
+  [L('What does it run on?', '어떤 환경에서 실행되나요?'), L('macOS 13.3 or later on Apple Silicon, or Windows 11 x64, with at least one supported CLI installed.', 'macOS 13.3 이상의 Apple Silicon Mac 또는 Windows 11 x64. Claude Code, Codex, Antigravity, OpenCode, Hermes 중 하나 이상 설치 필요.')],
   [L('Desktop app or VS Code extension?', '데스크톱 앱과 VS Code 익스텐션은 무엇이 다른가요?'), L('Both share the same sessions, context, and memory. The desktop app adds the code graph screen, its own browser, mobile screens, monitor, GitHub, and SSH remotes.', '세션, 컨텍스트, 메모리는 공통. 코드 그래프 화면, 브라우저, 모바일 화면, 모니터, GitHub, SSH 원격은 데스크톱 앱 전용.')],
   [L('What changes for AgentBridge users?', 'AgentBridge 사용자는 무엇이 바뀌나요?'), L('AgentBridge is now Ergane. Your sessions, memory, and settings move over the first time you open it.', 'AgentBridge의 새 이름이 Ergane입니다. 세션, 메모리, 설정은 첫 실행 시 자동 이전.')],
 ].map(([q, a], i) => `<details ${i ? '' : 'open'}><summary>${q}</summary><p>${a}</p></details>`).join('')}</div></div></section>

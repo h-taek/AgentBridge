@@ -1,6 +1,6 @@
 # 데이터와 개인정보
 
-계정과 서버 없이 Mac에만 저장되는 작업 데이터
+계정과 서버 없이 이 컴퓨터에 저장되는 작업 데이터
 
 ## 저장 위치
 
@@ -10,7 +10,7 @@
 | `~/ergane/global` | 메모리 |
 | `~/ergane/attachments` | 첨부 파일 |
 | `~/ergane/settings.json` | 설정 |
-| `~/Library/Application Support/com.h-taek.ergane` | 데스크톱 앱 설정과 창 상태 |
+| `~/Library/Application Support/com.h-taek.ergane`(macOS), `%APPDATA%\com.h-taek.ergane`(Windows) | 데스크톱 앱 설정과 창 상태 |
 
 대화와 메모리는 암호화되지 않은 파일로 저장됩니다.
 
@@ -41,11 +41,11 @@
 | Codex | `~/.codex`, `~/.agents/skills` |
 | Antigravity | `~/.gemini/config` |
 | OpenCode | `~/.config/opencode/plugins`, `~/.config/opencode/skills` |
-| Hermes | `~/.hermes/plugins/ergane`, `~/.hermes/skills`, `~/.hermes/config.yaml` |
+| Hermes | `~/.hermes/plugins/ergane`, `~/.hermes/skills`, `~/.hermes/config.yaml` (Windows는 `%LOCALAPPDATA%\hermes` 아래) |
 
 ## 완전 제거
 
 1. Ergane 앱을 종료하고 열려 있는 IDE 창 모두 닫기
-2. 터미널에서 `~/ergane/bin/ergane uninstall` 실행(CLI 설정에 추가한 항목 제거)
+2. 터미널에서 `~/ergane/bin/ergane uninstall` 실행(Windows는 `~/ergane/bin/ergane.exe uninstall`). CLI 설정에 추가한 항목 제거
 3. 앱과 익스텐션 삭제
 4. 대화와 메모리까지 삭제하려면 `~/ergane` 폴더 삭제

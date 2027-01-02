@@ -4,8 +4,7 @@
 
 ## 요구 사항
 
-- Apple Silicon Mac
-- 데스크톱 앱은 macOS 13.3 이상
+- macOS 13.3 이상의 Apple Silicon Mac 또는 Windows 11 x64 PC
 - 아래 CLI 중 하나 이상
 
 | 하니스 | 명령 | 로그인 |
@@ -20,6 +19,8 @@
 
 ## 데스크톱 앱
 
+### macOS
+
 터미널에서 실행:
 
 ```
@@ -31,6 +32,16 @@ curl -fsSL https://ergane.work/install.sh | sh
 1. [GitHub Releases](https://github.com/h-taek/Ergane/releases)에서 `ergane-desktop-darwin-arm64-<버전>.dmg` 다운로드
 2. 파일을 열어 Ergane 설치
 3. Ergane 실행
+
+### Windows
+
+PowerShell에서 실행:
+
+```
+irm https://ergane.work/install.ps1 | iex
+```
+
+또는 [GitHub Releases](https://github.com/h-taek/Ergane/releases)에서 `ergane-desktop-windows-x64-<버전>-setup.exe`를 내려받아 설치합니다. Windows의 PC 보호 창이 표시되면 **추가 정보 > 실행**을 선택하세요.
 
 새 버전은 자동으로 설치되며, 앱을 다시 시작하면 적용됩니다. 자동 업데이트는 **설정 > 일반**에서 끌 수 있습니다.
 

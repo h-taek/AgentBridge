@@ -4,11 +4,13 @@
 
 ## 하니스가 '설치되지 않음'으로 표시되는 경우
 
-로그인 셸에서 CLI를 찾지 못한 상태입니다. 터미널에서 다음 명령으로 확인하세요.
+CLI를 찾지 못한 상태입니다. 터미널에서 다음 명령으로 확인하세요.
 
 ```
 which claude codex agy opencode hermes
 ```
+
+Windows PowerShell에서는 `Get-Command claude, codex, agy, opencode, hermes`로 확인합니다.
 
 경로가 나오지 않으면 CLI를 설치하거나, 셸 설정 파일에서 `PATH`를 확인하세요. **설정 > 에이전트**에서 Ergane가 찾은 경로를 볼 수 있습니다. OpenCode는 버전 2 이상이 필요합니다.
 
@@ -37,10 +39,10 @@ which claude codex agy opencode hermes
 
 | 메시지 | 해결 방법 |
 |---|---|
-| Ergane 데스크톱 앱이 없음 | 원격 Mac에 앱 설치 |
-| 앱을 실행할 수 없음 | 원격 Mac의 데스크톱에 같은 계정으로 로그인 |
+| Ergane 데스크톱 앱이 없음 | 원격 컴퓨터에 앱 설치 |
+| 앱을 실행할 수 없음 | 원격 컴퓨터의 데스크톱에 같은 계정으로 로그인 |
 | 버전이 일치하지 않음 | 안내에 나온 기기의 앱 업데이트 |
-| 호스트 키가 변경됨 | 원격 Mac의 새 호스트 키 지문을 확인한 뒤 `~/.ssh/known_hosts`에서 이전 키 삭제 |
+| 호스트 키가 변경됨 | 원격 컴퓨터의 새 호스트 키 지문을 확인한 뒤 `~/.ssh/known_hosts`에서 이전 키 삭제 |
 
 ## 문제 신고
 

@@ -1,11 +1,11 @@
 === overview | Get started | Overview
-Ergane is a macOS app that runs Claude Code, Codex, Antigravity, OpenCode, and Hermes in one place and gives them shared context and memory.
+Ergane is a macOS and Windows app that runs Claude Code, Codex, Antigravity, OpenCode, and Hermes in one place and gives them shared context and memory.
 
 @demo HERO 0
 
 ## What you can do
 
-- **Run agents side by side.** Ergane runs the CLIs already installed on your Mac, so your slash commands, approvals, and subscriptions work as they always do.
+- **Run agents side by side.** Ergane runs the CLIs already installed on your computer, so your slash commands, approvals, and subscriptions work as they always do.
 - **Share context across agents.** Every agent can read the project's conversations and summary. [Working context](#/context)
 - **Save rules to shared memory.** Save rules and preferences to memory and every agent can read them. [Memory](#/memory)
 - **Let agents delegate.** An agent can start other agents, review their work, and merge it. [Subagents](#/subagents)
@@ -42,8 +42,7 @@ Install the desktop app, the VS Code extension, or both.
 
 ## Requirements
 
-- A Mac with Apple silicon
-- macOS 13.3 or later for the desktop app
+- An Apple Silicon Mac with macOS 13.3 or later, or a Windows 11 x64 PC
 - At least one of these CLIs
 
 | Harness | Command | Sign in |
@@ -58,6 +57,8 @@ Install the desktop app, the VS Code extension, or both.
 
 ## Desktop app
 
+### macOS
+
 Run in a terminal:
 
 ```
@@ -69,6 +70,16 @@ Or download it yourself:
 1. Download `ergane-desktop-darwin-arm64-<version>.dmg` from [GitHub Releases](https://github.com/h-taek/Ergane/releases).
 2. Open the file and install Ergane.
 3. Launch Ergane.
+
+### Windows
+
+Run in PowerShell:
+
+```
+irm https://ergane.work/install.ps1 | iex
+```
+
+Or download `ergane-desktop-windows-x64-<version>-setup.exe` from [GitHub Releases](https://github.com/h-taek/Ergane/releases), open it, and follow the installer. If Windows shows a protection prompt, select **More info > Run anyway**.
 
 New versions install automatically and take effect when you restart the app. You can turn off automatic updates in **Settings > General**.
 
@@ -92,7 +103,7 @@ Open a session, switch agents, save a memory, and start a subagent.
 
 ## 1. Open a session
 
-1. Launch Ergane and press [[⌘]][[N]].
+1. Launch Ergane and press [[⌘]][[N]], [[Ctrl]][[N]].
 2. Choose a folder. Leave it as **No folder** if you only want to ask a question.
 3. Choose a harness. Optionally, choose a model and reasoning effort.
 4. Describe the task and press [[Enter]].
@@ -128,7 +139,7 @@ The agent starts a Codex session as a subagent, reads its report when it finishe
 ## 5. Ask how to use Ergane
 
 ```
-How do I connect to another Mac over SSH in Ergane?
+How do I connect to another computer over SSH in Ergane?
 ```
 
 The agent looks up these docs and answers.
@@ -144,7 +155,7 @@ A session is one conversation with a harness. Each session has its own tab, and 
 
 ## Open a new session
 
-Press [[⌘]][[N]] or select **New session** in the left panel.
+Press [[⌘]][[N]], [[Ctrl]][[N]] or select **New session** in the left panel.
 
 | Option | Description |
 |---|---|
@@ -199,7 +210,7 @@ Open sessions, terminals, files, and browsers in tabs, and use split view to see
 | Center | Session, terminal, file, diff, PR, browser, mobile, and monitor tabs |
 | Right panel | Files, Git, GitHub |
 
-Press [[⌘]][[B]] to show or hide the left panel.
+Press [[⌘]][[B]], [[Ctrl]][[B]] to show or hide the left panel.
 
 ## Open a project
 
@@ -217,7 +228,7 @@ To delete a project, right-click it and select **Delete project**.
 
 Drag a tab to the left, right, top, or bottom edge of the tab area. A gray area shows where it will go. You can also right-click a tab and select **Split right** or **Split down**.
 
-Press [[⌘]][[\]] to split the current tab to the right. Drag the divider to resize.
+Press [[⌘]][[\]], [[Ctrl]][[\]] to split the current tab to the right. Drag the divider to resize.
 
 ## Lock a tab group
 
@@ -229,7 +240,7 @@ Right-click a tab and select **Move to new window** to open it in a separate win
 
 ## View two projects
 
-Press [[⌥]][[⌘]][[\]] and choose a project to view side by side. Press it again to close the split.
+Press [[⌥]][[⌘]][[\]], [[Ctrl]][[Alt]][[\]] and choose a project to view side by side. Press it again to close the split.
 
 ## Terminal tabs
 
@@ -266,7 +277,7 @@ Find sessions, past conversations, files, and commands in one place.
 
 ## Search
 
-Press [[⌘]][[K]] and type. Press [[Enter]] to open a result, or [[⌘]][[Enter]] to open it in a split.
+Press [[⌘]][[K]], [[Ctrl]][[K]] and type. Press [[Enter]] to open a result, or [[⌘]][[Enter]], [[Ctrl]][[Enter]] to open it in a split.
 
 | Group | What it searches |
 |---|---|
@@ -277,11 +288,11 @@ Press [[⌘]][[K]] and type. Press [[Enter]] to open a result, or [[⌘]][[Enter
 
 ## Command palette
 
-Press [[⇧]][[⌘]][[P]], or type `>` at the start of the search box. Commands without a shortcut are available here too.
+Press [[⇧]][[⌘]][[P]], [[Ctrl]][[Shift]][[P]], or type `>` at the start of the search box. Commands without a shortcut are available here too.
 
 ## Open by path
 
-Press [[⇧]][[⌘]][[G]], or type `$` at the start of the search box, then enter a file path. You can also open files outside the project.
+Press [[⇧]][[⌘]][[G]], [[Ctrl]][[Shift]][[G]], or type `$` at the start of the search box, then enter a file path. You can also open files outside the project.
 
 === attachments | Basics | Attachments
 Attach images and files to a session, and reuse them from the library.
@@ -533,7 +544,7 @@ View and edit the files in your project. Available in the desktop app.
 
 Select **Files** in the right panel. Select a file to open it in an editor tab.
 
-Right-click to create files and folders, rename, copy paths, or delete. Deleted files go to the Trash. Drag files from Finder to the **Files** panel to copy them into the project. Drag a file to another folder in the panel to move it.
+Right-click to create files and folders, rename, copy paths, or delete. Deleted files go to the Trash. Drag files from Finder or File Explorer to the **Files** panel to copy them into the project. Drag a file to another folder in the panel to move it.
 
 ## Sections and outside folders
 
@@ -637,7 +648,7 @@ The agent looks up the connections with `ergane graph` commands. See [ergane com
 
 ## What is indexed
 
-Ergane indexes a project when you open it and updates the index as files change. The index stays on your Mac.
+Ergane indexes a project when you open it and updates the index as files change. The index stays on your computer.
 
 | Coverage | Files |
 |---|---|
@@ -763,7 +774,7 @@ Show an iOS Simulator or Android Emulator next to your session.
 
 | Device | Required software |
 |---|---|
-| iOS Simulator | Xcode |
+| iOS Simulator | Xcode on macOS |
 | Android Emulator | Android SDK platform-tools |
 
 ## Open a screen
@@ -798,15 +809,15 @@ Progress bars, text, donut charts, line charts, and bar charts.
 Cards can update at intervals from one second to one hour, but only while the monitor tab is open. Cards are kept when you reopen the app.
 
 === ssh | Remote | SSH remote
-Connect over SSH to Ergane on another Mac and work with its projects from your Mac.
+Connect over SSH to Ergane on another computer and work with its projects.
 
 @demo HERO 5
 
 ## Requirements
 
-- Both computers are Macs with the same version of the Ergane desktop app.
-- On the remote Mac, **System Settings > General > Sharing > Remote Login** is turned on.
-- The account you use for SSH is logged in to the desktop of the remote Mac. A display is not required.
+- Both computers have the same version of the Ergane desktop app.
+- On the remote computer, enable SSH access. On macOS, turn on **System Settings > General > Sharing > Remote Login**.
+- The account you use for SSH is logged in to the remote desktop. A display is not required.
 
 ## Connect
 
@@ -820,9 +831,9 @@ Remote projects appear in the left panel with a monitor icon.
 
 | Item | Runs on |
 |---|---|
-| Sessions, terminals, files, Git | The remote Mac |
-| Context, memory, usage | The remote Mac |
-| Browser tabs | This Mac. `localhost` goes to the remote Mac |
+| Sessions, terminals, files, Git | The remote computer |
+| Context, memory, usage | The remote computer |
+| Browser tabs | This computer. `localhost` goes to the remote computer |
 
 ## If the connection drops
 
@@ -830,11 +841,11 @@ Ergane reconnects automatically. Remote sessions keep running in the meantime.
 
 ## Close a remote session tab
 
-When you close a remote session's tab, choose **Close view only** to leave it running on the remote Mac or **End session** to stop it.
+When you close a remote session's tab, choose **Close view only** to leave it running on the remote computer or **End session** to stop it.
 
 ## Manage hosts
 
-Disconnect or remove hosts in **Settings > Remote hosts**. Sessions and history on the remote Mac are not deleted.
+Disconnect or remove hosts in **Settings > Remote hosts**. Sessions and history on the remote computer are not deleted.
 
 === vscode | Reference | VS Code extension
 Use Ergane inside VS Code, Antigravity, or Cursor.
@@ -877,7 +888,7 @@ Type `Ergane` in the Command Palette.
 Other settings are in `~/ergane/settings.json`, shared with the desktop app. See [Settings](#/settings).
 
 === settings | Reference | Settings
-Press [[⌘]][[,]] or select the gear icon at the bottom of the left panel.
+Press [[⌘]][[,]], [[Ctrl]][[,]] or select the gear icon at the bottom of the left panel.
 
 ## General
 
@@ -889,7 +900,7 @@ Press [[⌘]][[,]] or select the gear icon at the bottom of the left panel.
 | Automatic updates | On | Checks for and installs new versions. Select **Check for updates** to check now |
 | Terminal | Default shell, hardware acceleration on | Shell, hardware acceleration |
 
-Press [[⌘]][[=]] or [[⌘]][[-]] to zoom the whole window and [[⌘]][[0]] to reset it. The default is 90%.
+Press [[⌘]][[=]] / [[⌘]][[-]], [[Ctrl]][[=]] / [[Ctrl]][[-]] to zoom the whole window and [[⌘]][[0]], [[Ctrl]][[0]] to reset it. The default is 90%.
 
 ## Agents
 
@@ -926,7 +937,7 @@ Turn the snow effect on the new session screen on or off, adjust the window's tr
 
 | Setting | Default | Description |
 |---|---|---|
-| Monospace font | SF Mono | Used in terminals, the editor, and diffs |
+| Monospace font | SF Mono (macOS), Cascadia Mono (Windows) | Used in terminals, the editor, and diffs |
 | Terminal | 12 px, line height 1.1 | Font size, line height |
 | Editor | 12 px, line height 1.5 | Font size, line height |
 | Markdown preview | 13 px, line height 1.5 | Font size, line height |
@@ -952,40 +963,47 @@ Shortcuts for the desktop app. They cannot be changed.
 
 ## General
 
-| Shortcut | Action |
-|---|---|
-| [[⌘]][[N]] | New session |
-| [[⌘]][[K]] | Search |
-| [[⇧]][[⌘]][[P]] | Command palette |
-| [[⇧]][[⌘]][[G]] | Open by path |
-| [[⌘]][[,]] | Settings |
-| [[⌘]][[B]] | Toggle the left panel |
+| macOS | Windows | Action |
+|---|---|---|
+| [[⌘]][[N]] | [[Ctrl]][[N]] | New session |
+| [[⌘]][[K]] | [[Ctrl]][[K]] | Search |
+| [[⇧]][[⌘]][[P]] | [[Ctrl]][[Shift]][[P]] | Command palette |
+| [[⇧]][[⌘]][[G]] | [[Ctrl]][[Shift]][[G]] | Open by path |
+| [[⌘]][[,]] | [[Ctrl]][[,]] | Settings |
+| [[⌘]][[B]] | [[Ctrl]][[B]] | Toggle the left panel |
 
 ## Tabs
 
-| Shortcut | Action |
-|---|---|
-| [[Ctrl]][[`]] | New terminal tab |
-| [[⌘]][[W]] | Close tab |
-| [[⇧]][[⌘]][[W]] | Close project tab |
-| [[Ctrl]][[Tab]] | Next project tab |
-| [[⇧]][[Ctrl]][[Tab]] | Previous project tab |
-| [[⌘]][[\]] | Split the current tab |
-| [[⌥]][[⌘]][[\]] | Open a project side by side |
+| macOS | Windows | Action |
+|---|---|---|
+| [[Ctrl]][[`]] | [[Ctrl]][[`]] | New terminal tab |
+| [[⌘]][[W]] | [[Ctrl]][[W]] | Close tab |
+| [[⇧]][[⌘]][[W]] | [[Ctrl]][[Shift]][[W]] | Close project tab |
+| [[Ctrl]][[Tab]] | [[Ctrl]][[Tab]] | Next project tab |
+| [[⇧]][[Ctrl]][[Tab]] | [[Ctrl]][[Shift]][[Tab]] | Previous project tab |
+| [[⌘]][[\]] | [[Ctrl]][[\]] | Split the current tab |
+| [[⌥]][[⌘]][[\]] | [[Ctrl]][[Alt]][[\]] | Open a project side by side |
 
 ## View and editing
 
-| Shortcut | Action |
-|---|---|
-| [[⌘]][[=]] / [[⌘]][[-]] | Zoom in / out |
-| [[⌘]][[0]] | Default zoom |
-| [[⌘]][[S]] | Save file |
-| [[⇧]][[Enter]] | New line in session input, run cell in a notebook |
+| macOS | Windows | Action |
+|---|---|---|
+| [[⌘]][[=]] / [[⌘]][[-]] | [[Ctrl]][[=]] / [[Ctrl]][[-]] | Zoom in / out |
+| [[⌘]][[0]] | [[Ctrl]][[0]] | Default zoom |
+| [[⌘]][[S]] | [[Ctrl]][[S]] | Save file |
+| [[⇧]][[Enter]] | [[⇧]][[Enter]] | New line in session input, run cell in a notebook |
+
+## Windows terminal copy and paste
+
+- Press [[Ctrl]][[C]] to copy selected text. Without a selection, it interrupts the running command.
+- Press [[Ctrl]][[V]] or [[Ctrl]][[Shift]][[V]] to paste text. If the clipboard has no text, [[Ctrl]][[V]] is sent to the CLI.
+- Right-click to copy a selection or paste when nothing is selected.
+
 
 === cli | Reference | ergane command
 Agents run these commands to use Ergane. You normally do not need to run them yourself.
 
-> note: Commands work inside sessions opened by Ergane. To run one yourself, use the full path `~/ergane/bin/ergane`.
+> note: Commands work inside sessions opened by Ergane. To run one yourself, use the full path: `~/ergane/bin/ergane` on macOS or `~/ergane/bin/ergane.exe` on Windows.
 
 ## Context and memory
 
@@ -1054,7 +1072,7 @@ Main options for `agent start`:
 | `ergane uninstall` | Remove what Ergane added to CLI settings |
 
 === privacy | Reference | Data and privacy
-Ergane needs no account and has no server of its own. Your work stays on your Mac.
+Ergane needs no account and has no server of its own. Your work stays on your computer.
 
 ## Where data is stored
 
@@ -1064,11 +1082,11 @@ Ergane needs no account and has no server of its own. Your work stays on your Ma
 | `~/ergane/global` | Memory |
 | `~/ergane/attachments` | Attachments |
 | `~/ergane/settings.json` | Settings |
-| `~/Library/Application Support/com.h-taek.ergane` | Desktop app settings and window state |
+| `~/Library/Application Support/com.h-taek.ergane` (macOS), `%APPDATA%\com.h-taek.ergane` (Windows) | Desktop app settings and window state |
 
 Conversations and memories are plain files and are not encrypted.
 
-## What leaves your Mac
+## What leaves your computer
 
 | Destination | When |
 |---|---|
@@ -1095,12 +1113,12 @@ Ergane adds hooks and skills to each CLI's global settings so it can save conver
 | Codex | `~/.codex`, `~/.agents/skills` |
 | Antigravity | `~/.gemini/config` |
 | OpenCode | `~/.config/opencode/plugins`, `~/.config/opencode/skills` |
-| Hermes | `~/.hermes/plugins/ergane`, `~/.hermes/skills`, `~/.hermes/config.yaml` |
+| Hermes | `~/.hermes/plugins/ergane`, `~/.hermes/skills`, `~/.hermes/config.yaml` (on Windows, under `%LOCALAPPDATA%\hermes`) |
 
 ## Remove Ergane completely
 
 1. Quit Ergane and close every open IDE window.
-2. Run `~/ergane/bin/ergane uninstall` in a terminal to remove what Ergane added to CLI settings.
+2. Run `~/ergane/bin/ergane uninstall` in a terminal (on Windows, `~/ergane/bin/ergane.exe uninstall`) to remove what Ergane added to CLI settings.
 3. Delete the app and the extension.
 4. To delete conversations and memory too, delete the `~/ergane` folder.
 
@@ -1114,6 +1132,8 @@ Ergane could not find the CLI in your login shell. Check in a terminal:
 ```
 which claude codex agy opencode hermes
 ```
+
+On Windows PowerShell, use `Get-Command claude, codex, agy, opencode, hermes`.
 
 If no path appears, install the CLI or check `PATH` in your shell profile. **Settings > Agents** shows the path Ergane found. OpenCode must be version 2 or later.
 
@@ -1142,10 +1162,10 @@ Usage is hidden for CLIs you are not signed in to. If your sign-in expired, run 
 
 | Problem | Fix |
 |---|---|
-| The Ergane desktop app is missing | Install the app on the remote Mac |
-| The app could not be launched | Log in to the desktop of the remote Mac with the same account |
+| The Ergane desktop app is missing | Install the app on the remote computer |
+| The app could not be launched | Log in to the desktop of the remote computer with the same account |
 | The versions differ | Update the app on the computer named in the message |
-| The host key changed | Verify the new host key fingerprint on the remote Mac, then delete the old key from `~/.ssh/known_hosts` |
+| The host key changed | Verify the new host key fingerprint on the remote computer, then delete the old key from `~/.ssh/known_hosts` |
 
 ## Report a problem
 

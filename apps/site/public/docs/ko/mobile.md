@@ -6,7 +6,7 @@
 
 | 기기 | 필요한 도구 |
 |---|---|
-| iOS 시뮬레이터 | Xcode |
+| iOS 시뮬레이터 | macOS의 Xcode |
 | Android 에뮬레이터 | Android SDK platform-tools |
 
 ## 기기 연결

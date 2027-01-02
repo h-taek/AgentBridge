@@ -6,7 +6,7 @@ View and edit the files in your project. Available in the desktop app.
 
 Select **Files** in the right panel. Select a file to open it in an editor tab.
 
-Right-click to create files and folders, rename, copy paths, or delete. Deleted files go to the Trash. Drag files from Finder to the **Files** panel to copy them into the project. Drag a file to another folder in the panel to move it.
+Right-click to create files and folders, rename, copy paths, or delete. Deleted files go to the Trash. Drag files from Finder or File Explorer to the **Files** panel to copy them into the project. Drag a file to another folder in the panel to move it.
 
 ## Sections and outside folders
 

@@ -1,12 +1,12 @@
 # SSH remote
 
-Connect over SSH to Ergane on another Mac and work with its projects from your Mac.
+Connect over SSH to Ergane on another computer and work with its projects.
 
 ## Requirements
 
-- Both computers are Macs with the same version of the Ergane desktop app.
-- On the remote Mac, **System Settings > General > Sharing > Remote Login** is turned on.
-- The account you use for SSH is logged in to the desktop of the remote Mac. A display is not required.
+- Both computers have the same version of the Ergane desktop app.
+- On the remote computer, enable SSH access. On macOS, turn on **System Settings > General > Sharing > Remote Login**.
+- The account you use for SSH is logged in to the remote desktop. A display is not required.
 
 ## Connect
 
@@ -20,9 +20,9 @@ Remote projects appear in the left panel with a monitor icon.
 
 | Item | Runs on |
 |---|---|
-| Sessions, terminals, files, Git | The remote Mac |
-| Context, memory, usage | The remote Mac |
-| Browser tabs | This Mac. `localhost` goes to the remote Mac |
+| Sessions, terminals, files, Git | The remote computer |
+| Context, memory, usage | The remote computer |
+| Browser tabs | This computer. `localhost` goes to the remote computer |
 
 ## If the connection drops
 
@@ -30,8 +30,8 @@ Ergane reconnects automatically. Remote sessions keep running in the meantime.
 
 ## Close a remote session tab
 
-When you close a remote session's tab, choose **Close view only** to leave it running on the remote Mac or **End session** to stop it.
+When you close a remote session's tab, choose **Close view only** to leave it running on the remote computer or **End session** to stop it.
 
 ## Manage hosts
 
-Disconnect or remove hosts in **Settings > Remote hosts**. Sessions and history on the remote Mac are not deleted.
+Disconnect or remove hosts in **Settings > Remote hosts**. Sessions and history on the remote computer are not deleted.

@@ -11,7 +11,7 @@ Open sessions, terminals, files, and browsers in tabs, and use split view to see
 | Center | Session, terminal, file, diff, PR, browser, mobile, and monitor tabs |
 | Right panel | Files, Git, GitHub |
 
-Press [[⌘]][[B]] to show or hide the left panel.
+Press [[⌘]][[B]], [[Ctrl]][[B]] to show or hide the left panel.
 
 ## Open a project
 
@@ -29,7 +29,7 @@ To delete a project, right-click it and select **Delete project**.
 
 Drag a tab to the left, right, top, or bottom edge of the tab area. A gray area shows where it will go. You can also right-click a tab and select **Split right** or **Split down**.
 
-Press [[⌘]][[\]] to split the current tab to the right. Drag the divider to resize.
+Press [[⌘]][[\]], [[Ctrl]][[\]] to split the current tab to the right. Drag the divider to resize.
 
 ## Lock a tab group
 
@@ -41,7 +41,7 @@ Right-click a tab and select **Move to new window** to open it in a separate win
 
 ## View two projects
 
-Press [[⌥]][[⌘]][[\]] and choose a project to view side by side. Press it again to close the split.
+Press [[⌥]][[⌘]][[\]], [[Ctrl]][[Alt]][[\]] and choose a project to view side by side. Press it again to close the split.
 
 ## Terminal tabs
 
