@@ -55,10 +55,7 @@
   align-items: center;
   gap: 8px;
   padding: 0 14px;
-  font:
-    13px ui-monospace,
-    Menlo,
-    monospace;
+  font: 13px var(--ui-mono-font);
   color: var(--ink);
 }
 .gitv .br .bn {
@@ -99,9 +96,7 @@
   border: 1px solid var(--line2);
   background: rgba(0, 0, 0, 0.18);
   color: var(--ink);
-  font:
-    13px/1.45 -apple-system,
-    sans-serif;
+  font: 13px/1.45 var(--ui-sans-font);
   outline: none;
 }
 .gitv .msg textarea:focus {
@@ -272,10 +267,7 @@
 .gitv .pm {
   display: inline-flex;
   gap: 6px;
-  font:
-    12px ui-monospace,
-    Menlo,
-    monospace;
+  font: 12px var(--ui-mono-font);
 }
 .gitv .pm ins {
   text-decoration: none;
@@ -288,10 +280,7 @@
 .gitv .gf .s {
   width: 12px;
   text-align: center;
-  font:
-    600 12px ui-monospace,
-    Menlo,
-    monospace;
+  font: 600 12px var(--ui-mono-font);
   flex-shrink: 0;
 }
 .gitv .gf .s.m,
@@ -333,10 +322,7 @@
   text-overflow: ellipsis;
 }
 .gitv .gc .h {
-  font:
-    12px ui-monospace,
-    Menlo,
-    monospace;
+  font: 12px var(--ui-mono-font);
   color: var(--dim2);
   flex-shrink: 0;
 }

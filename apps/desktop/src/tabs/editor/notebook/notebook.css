@@ -41,6 +41,7 @@
   border-radius: 4px;
   background: transparent;
   color: var(--fg);
+  font-family: var(--font);
   font-size: 12px;
 }
 .nb-status,
@@ -111,7 +112,7 @@
   visibility: visible;
 }
 .nb-count {
-  font: 11.5px var(--mono, ui-monospace, monospace);
+  font: 11.5px var(--ui-mono-font);
   color: var(--dim);
   white-space: pre;
 }
@@ -174,7 +175,7 @@
   margin: 0;
   white-space: pre-wrap;
   word-break: break-word;
-  font: 12.5px/1.45 var(--mono, ui-monospace, monospace);
+  font: 12.5px/1.45 var(--ui-mono-font);
   color: #cccccc;
 }
 /* 긴 글 출력은 제 안에서 스크롤한다. */
