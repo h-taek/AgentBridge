@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ergane 명령 — Ergane Docs</title>
+<meta name="description" content="에이전트가 Ergane의 기능을 사용할 때 실행하는 명령">
+<link rel="canonical" href="https://ergane.work/ko/docs/cli/">
+<link rel="alternate" hreflang="en" href="https://ergane.work/docs/cli/">
+<link rel="alternate" hreflang="ko" href="https://ergane.work/ko/docs/cli/">
+<link rel="alternate" hreflang="x-default" href="https://ergane.work/docs/cli/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Ergane">
+<meta property="og:locale" content="ko_KR">
+<meta property="og:title" content="ergane 명령 — Ergane Docs">
+<meta property="og:description" content="에이전트가 Ergane의 기능을 사용할 때 실행하는 명령">
+<meta property="og:url" content="https://ergane.work/ko/docs/cli/">
+<meta property="og:image" content="https://ergane.work/assets/og-image-ko.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="ergane 명령 — Ergane Docs">
+<meta name="twitter:description" content="에이전트가 Ergane의 기능을 사용할 때 실행하는 명령">
+<meta name="twitter:image" content="https://ergane.work/assets/og-image-ko.png">
+<link rel="icon" href="/assets/brand/icon-dark.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Ergane","item":"https://ergane.work/ko/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://ergane.work/ko/docs/overview/"},{"@type":"ListItem","position":3,"name":"ergane 명령","item":"https://ergane.work/ko/docs/cli/"}]},{"@type":"TechArticle","headline":"ergane 명령","description":"에이전트가 Ergane의 기능을 사용할 때 실행하는 명령","inLanguage":"ko","url":"https://ergane.work/ko/docs/cli/","isPartOf":{"@id":"https://ergane.work/#website"}}]}</script>
+<link rel="stylesheet" href="/assets/fonts/pretendard.css">
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="stylesheet" href="/assets/docs.css">
+</head>
+<body class="docs">
+<header class="dhead"><div>
+  <a class="dlogo" href="/ko/"><img src="/assets/figure.svg" alt="">Ergane <span>Docs</span></a>
+  <button class="dsearch" aria-label="문서 검색"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><span>문서 검색</span></button>
+  <nav class="dlinks"><a href="https://github.com/h-taek/Ergane">GitHub</a><a class="get" href="/ko/docs/install/">다운로드</a></nav>
+  <button class="dmenu" aria-label="메뉴" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+</div></header>
+<div class="dwrap">
+  <nav class="dnav" aria-label="문서"><h2>시작하기</h2><a href="/ko/docs/overview/" data-id="overview">개요</a><a href="/ko/docs/install/" data-id="install">설치</a><a href="/ko/docs/quickstart/" data-id="quickstart">빠른 시작</a><h2>기본 사용법</h2><a href="/ko/docs/sessions/" data-id="sessions">세션</a><a href="/ko/docs/layout/" data-id="layout">탭과 분할 보기</a><a href="/ko/docs/board/" data-id="board">캐릭터 보드</a><a href="/ko/docs/search/" data-id="search">검색과 명령 팔레트</a><a href="/ko/docs/attachments/" data-id="attachments">파일 첨부</a><h2>컨텍스트와 메모리</h2><a href="/ko/docs/context/" data-id="context">작업 컨텍스트</a><a href="/ko/docs/memory/" data-id="memory">메모리</a><h2>멀티 에이전트</h2><a href="/ko/docs/subagents/" data-id="subagents">서브에이전트</a><a href="/ko/docs/worktrees/" data-id="worktrees">격리 워크트리</a><a href="/ko/docs/orchestration/" data-id="orchestration">오케스트레이션</a><h2>개발 도구</h2><a href="/ko/docs/files/" data-id="files">파일과 편집기</a><a href="/ko/docs/graph/" data-id="graph">코드 그래프</a><a href="/ko/docs/git/" data-id="git">Git과 diff</a><a href="/ko/docs/github/" data-id="github">GitHub</a><a href="/ko/docs/browser/" data-id="browser">브라우저</a><a href="/ko/docs/mobile/" data-id="mobile">모바일 화면</a><a href="/ko/docs/monitor/" data-id="monitor">모니터</a><h2>원격 작업</h2><a href="/ko/docs/ssh/" data-id="ssh">SSH 원격</a><h2>참고</h2><a href="/ko/docs/vscode/" data-id="vscode">VS Code 익스텐션</a><a href="/ko/docs/settings/" data-id="settings">설정</a><a href="/ko/docs/shortcuts/" data-id="shortcuts">단축키</a><a href="/ko/docs/cli/" data-id="cli" aria-current="page">ergane 명령</a><a href="/ko/docs/privacy/" data-id="privacy">데이터와 개인정보</a><a href="/ko/docs/troubleshooting/" data-id="troubleshooting">문제 해결</a></nav>
+  <main class="dmain">
+    <p class="crumb">참고</p>
+    <h1>ergane 명령</h1>
+    <p class="lead">에이전트가 Ergane의 기능을 사용할 때 실행하는 명령</p>
+    <div class="dbody"><aside class="dnote note"><b class="k">참고</b>Ergane에서 연 세션에서만 동작합니다. 직접 실행하려면 전체 경로를 사용하세요(macOS: <code>~/ergane/bin/ergane</code>, Windows: <code>~/ergane/bin/ergane.exe</code>).</aside><h2 id="s1"><a href="#s1">컨텍스트와 메모리</a></h2><div class="dtable"><table><thead><tr><th>명령</th><th>동작</th></tr></thead><tbody><tr><td><code>ergane context</code></td><td>프로젝트 요약 읽기</td></tr><tr><td><code>ergane turns --last &lt;N&gt;</code></td><td>최근 대화 원문 읽기. 기본 3턴</td></tr><tr><td><code>ergane memory global</code></td><td>전역 메모리 목록</td></tr><tr><td><code>ergane memory project</code></td><td>프로젝트 메모리 목록</td></tr><tr><td><code>ergane memory read &lt;이름&gt;</code></td><td>메모리 본문 읽기</td></tr><tr><td><code>ergane memory add</code></td><td>메모리 저장</td></tr><tr><td><code>ergane memory update &lt;이름&gt;</code></td><td>메모리 수정</td></tr><tr><td><code>ergane memory delete &lt;이름&gt;</code></td><td>메모리 삭제</td></tr></tbody></table></div><h2 id="s2"><a href="#s2">서브에이전트</a></h2><div class="dtable"><table><thead><tr><th>명령</th><th>동작</th></tr></thead><tbody><tr><td><code>ergane agent models</code></td><td>모델, 등급, 남은 사용량 확인</td></tr><tr><td><code>ergane agent start</code></td><td>서브에이전트 실행</td></tr><tr><td><code>ergane agent list</code></td><td>목록과 상태</td></tr><tr><td><code>ergane agent check --wait</code></td><td>서브에이전트가 완료되거나 실패할 때까지 대기</td></tr><tr><td><code>ergane agent read &lt;이름&gt;</code></td><td>대화 기록 읽기</td></tr><tr><td><code>ergane agent diff &lt;이름&gt;</code></td><td>변경 사항 보기</td></tr><tr><td><code>ergane agent send &lt;이름&gt;</code></td><td>추가 지시. 종료한 서브에이전트는 다시 열고 전달</td></tr><tr><td><code>ergane agent merge &lt;이름&gt;</code></td><td>변경 사항 병합</td></tr><tr><td><code>ergane agent stop &lt;이름&gt;</code></td><td>종료. 기록과 워크트리는 유지</td></tr><tr><td><code>ergane agent close &lt;이름&gt;</code></td><td>종료하고 기록, 워크트리, 브랜치 삭제</td></tr></tbody></table></div><p><code>agent start</code>의 주요 옵션입니다.</p><div class="dtable"><table><thead><tr><th>옵션</th><th>설명</th></tr></thead><tbody><tr><td><code>--title</code>, <code>--prompt</code></td><td>제목과 프롬프트. 필수</td></tr><tr><td><code>--harness</code></td><td><code>claude</code>(기본값), <code>codex</code>, <code>agy</code>, <code>opencode</code>, <code>hermes</code>. 쉼표로 여러 개 지정</td></tr><tr><td><code>--model</code>, <code>--effort</code></td><td>모델과 추론 강도</td></tr><tr><td><code>--isolate</code></td><td>격리 워크트리에서 실행</td></tr></tbody></table></div><h2 id="s3"><a href="#s3">코드 그래프</a></h2><p><code>&lt;대상&gt;</code>은 파일 경로, 함수 이름, <code>&lt;파일 경로&gt;:&lt;함수 이름&gt;</code> 중 하나입니다.</p><div class="dtable"><table><thead><tr><th>명령</th><th>동작</th></tr></thead><tbody><tr><td><code>ergane graph query &lt;낱말&gt;</code></td><td>이름으로 파일과 함수 찾기</td></tr><tr><td><code>ergane graph node &lt;대상&gt;</code></td><td>위치와 바로 이어진 관계</td></tr><tr><td><code>ergane graph callers &lt;대상&gt;</code></td><td>대상을 호출하는 곳</td></tr><tr><td><code>ergane graph callees &lt;대상&gt;</code></td><td>대상이 호출하는 것</td></tr><tr><td><code>ergane graph impact &lt;대상&gt;</code></td><td>대상을 바꾸면 영향받는 곳</td></tr><tr><td><code>ergane graph explore &lt;대상&gt; &lt;대상&gt;</code></td><td>대상 사이의 호출 경로</td></tr><tr><td><code>ergane graph files [&lt;폴더&gt;]</code></td><td>색인된 파일 목록</td></tr><tr><td><code>ergane graph affected &lt;파일&gt;</code></td><td>파일 변경에 영향받는 테스트</td></tr></tbody></table></div><h2 id="s4"><a href="#s4">데스크톱 앱 전용</a></h2><div class="dtable"><table><thead><tr><th>명령</th><th>동작</th></tr></thead><tbody><tr><td><code>ergane browser &lt;동작&gt;</code></td><td>브라우저 탭 열기, 읽기, 조작</td></tr><tr><td><code>ergane monitor set</code> / <code>watch</code></td><td>모니터 카드 추가와 자동 갱신</td></tr></tbody></table></div><h2 id="s5"><a href="#s5">진단과 제거</a></h2><div class="dtable"><table><thead><tr><th>명령</th><th>동작</th></tr></thead><tbody><tr><td><code>ergane status</code></td><td>훅, 스킬, 연결 상태 확인</td></tr><tr><td><code>ergane uninstall</code></td><td>CLI 설정에 추가한 항목 제거</td></tr></tbody></table></div></div>
+    <nav class="dnext"><a href="/ko/docs/shortcuts/"><span>이전</span>단축키</a><a class="n" href="/ko/docs/privacy/"><span>다음</span>데이터와 개인정보</a></nav>
+  </main>
+  <nav class="dtoc" aria-label="이 페이지에서"><b>이 페이지에서</b><a href="#s1" data-s="s1">컨텍스트와 메모리</a><a href="#s2" data-s="s2">서브에이전트</a><a href="#s3" data-s="s3">코드 그래프</a><a href="#s4" data-s="s4">데스크톱 앱 전용</a><a href="#s5" data-s="s5">진단과 제거</a></nav>
+</div>
+<dialog class="dfind" aria-label="문서 검색"><input type="text" placeholder="문서 검색" aria-label="문서 검색" autocomplete="off" spellcheck="false"><div class="dres"></div></dialog>
+<script defer src="/assets/docs.js"></script>
+<script defer src="/assets/scroll.js"></script>
+<!-- Cloudflare Web Analytics --><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "f6b2aa0abe4849d3be8090128d34ba5f"}'></script><!-- End Cloudflare Web Analytics -->
+</body>
+</html>

@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tabs and split view — Ergane Docs</title>
+<meta name="description" content="Open sessions, terminals, files, and browsers in tabs, and use split view to see them side by side.">
+<link rel="canonical" href="https://ergane.work/docs/layout/">
+<link rel="alternate" hreflang="en" href="https://ergane.work/docs/layout/">
+<link rel="alternate" hreflang="ko" href="https://ergane.work/ko/docs/layout/">
+<link rel="alternate" hreflang="x-default" href="https://ergane.work/docs/layout/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Ergane">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="Tabs and split view — Ergane Docs">
+<meta property="og:description" content="Open sessions, terminals, files, and browsers in tabs, and use split view to see them side by side.">
+<meta property="og:url" content="https://ergane.work/docs/layout/">
+<meta property="og:image" content="https://ergane.work/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Tabs and split view — Ergane Docs">
+<meta name="twitter:description" content="Open sessions, terminals, files, and browsers in tabs, and use split view to see them side by side.">
+<meta name="twitter:image" content="https://ergane.work/assets/og-image.png">
+<link rel="icon" href="/assets/brand/icon-dark.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Ergane","item":"https://ergane.work/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://ergane.work/docs/overview/"},{"@type":"ListItem","position":3,"name":"Tabs and split view","item":"https://ergane.work/docs/layout/"}]},{"@type":"TechArticle","headline":"Tabs and split view","description":"Open sessions, terminals, files, and browsers in tabs, and use split view to see them side by side.","inLanguage":"en","url":"https://ergane.work/docs/layout/","isPartOf":{"@id":"https://ergane.work/#website"}}]}</script>
+<link rel="stylesheet" href="/assets/fonts/pretendard.css">
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/assets/board.css">
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="stylesheet" href="/assets/docs.css">
+</head>
+<body class="docs">
+<header class="dhead"><div>
+  <a class="dlogo" href="/"><img src="/assets/figure.svg" alt="">Ergane <span>Docs</span></a>
+  <button class="dsearch" aria-label="Search docs"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><span>Search docs</span></button>
+  <nav class="dlinks"><a href="https://github.com/h-taek/Ergane">GitHub</a><a class="get" href="/docs/install/">Download</a></nav>
+  <button class="dmenu" aria-label="Menu" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+</div></header>
+<div class="dwrap">
+  <nav class="dnav" aria-label="Docs"><h2>Get started</h2><a href="/docs/overview/" data-id="overview">Overview</a><a href="/docs/install/" data-id="install">Install</a><a href="/docs/quickstart/" data-id="quickstart">Quickstart</a><h2>Basics</h2><a href="/docs/sessions/" data-id="sessions">Sessions</a><a href="/docs/layout/" data-id="layout" aria-current="page">Tabs and split view</a><a href="/docs/board/" data-id="board">Character board</a><a href="/docs/search/" data-id="search">Search and command palette</a><a href="/docs/attachments/" data-id="attachments">Attachments</a><h2>Context and memory</h2><a href="/docs/context/" data-id="context">Working context</a><a href="/docs/memory/" data-id="memory">Memory</a><h2>Multiple agents</h2><a href="/docs/subagents/" data-id="subagents">Subagents</a><a href="/docs/worktrees/" data-id="worktrees">Isolated worktrees</a><a href="/docs/orchestration/" data-id="orchestration">Orchestration</a><h2>Developer tools</h2><a href="/docs/files/" data-id="files">Files and editor</a><a href="/docs/graph/" data-id="graph">Code graph</a><a href="/docs/git/" data-id="git">Git and diffs</a><a href="/docs/github/" data-id="github">GitHub</a><a href="/docs/browser/" data-id="browser">Browser</a><a href="/docs/mobile/" data-id="mobile">Mobile screens</a><a href="/docs/monitor/" data-id="monitor">Monitor</a><h2>Remote</h2><a href="/docs/ssh/" data-id="ssh">SSH remote</a><h2>Reference</h2><a href="/docs/vscode/" data-id="vscode">VS Code extension</a><a href="/docs/settings/" data-id="settings">Settings</a><a href="/docs/shortcuts/" data-id="shortcuts">Keyboard shortcuts</a><a href="/docs/cli/" data-id="cli">ergane command</a><a href="/docs/privacy/" data-id="privacy">Data and privacy</a><a href="/docs/troubleshooting/" data-id="troubleshooting">Troubleshooting</a></nav>
+  <main class="dmain">
+    <p class="crumb">Basics</p>
+    <h1>Tabs and split view</h1>
+    <p class="lead">Open sessions, terminals, files, and browsers in tabs, and use split view to see them side by side.</p>
+    <div class="dbody"><figure class="ddemo"><div class="fit" role="img"><div class="app" data-set="CARDS" data-k="0"></div></div></figure><h2 id="s1"><a href="#s1">Window layout</a></h2><div class="dtable"><table><thead><tr><th>Area</th><th>Contents</th></tr></thead><tbody><tr><td>Left panel</td><td>Menu, projects and sessions, usage</td></tr><tr><td>Project tabs</td><td>Open projects, at the top of the window</td></tr><tr><td>Center</td><td>Session, terminal, file, diff, PR, browser, mobile, and monitor tabs</td></tr><tr><td>Right panel</td><td>Files, Git, GitHub</td></tr></tbody></table></div><p>Press <kbd>⌘</kbd><kbd>B</kbd>, <kbd>Ctrl</kbd><kbd>B</kbd> to show or hide the left panel.</p><h2 id="s2"><a href="#s2">Open a project</a></h2><p>Select <b>+</b> next to <b>Projects</b> in the left panel and choose <b>Open folder</b>, or drag a folder into the window.</p><p>A project stays in the left panel after you close its tab. If you move or rename the folder on the same disk, its sessions and context move with it.</p><p>To change the name shown in Ergane, right-click a project in the left panel and select <b>Rename</b>. The folder on disk keeps its name.</p><p>To delete a project, right-click it and select <b>Delete project</b>.</p><aside class="dnote warn"><b class="k">Warning</b>Deleting a project also deletes its sessions, context, isolated worktrees, and the conversations stored in the CLIs. This cannot be undone. Files in the project folder are not deleted.</aside><h2 id="s3"><a href="#s3">Split a tab</a></h2><p>Drag a tab to the left, right, top, or bottom edge of the tab area. A gray area shows where it will go. You can also right-click a tab and select <b>Split right</b> or <b>Split down</b>.</p><p>Press <kbd>⌘</kbd><kbd>\</kbd>, <kbd>Ctrl</kbd><kbd>\</kbd> to split the current tab to the right. Drag the divider to resize.</p><h2 id="s4"><a href="#s4">Lock a tab group</a></h2><p>When a group is locked, new tabs such as files and browsers open in another group. Use the lock at the right end of the tab bar to lock or unlock a group. The group where sessions open starts locked.</p><h2 id="s5"><a href="#s5">New window</a></h2><p>Right-click a tab and select <b>Move to new window</b> to open it in a separate window. When you close that window, its tabs return to the main window.</p><h2 id="s6"><a href="#s6">View two projects</a></h2><p>Press <kbd>⌥</kbd><kbd>⌘</kbd><kbd>\</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>\</kbd> and choose a project to view side by side. Press it again to close the split.</p><h2 id="s7"><a href="#s7">Terminal tabs</a></h2><p>Press <kbd>Ctrl</kbd><kbd>`</kbd> to open a regular shell in the project folder. Terminal output is not saved to the project context.</p></div>
+    <nav class="dnext"><a href="/docs/sessions/"><span>Previous</span>Sessions</a><a class="n" href="/docs/board/"><span>Next</span>Character board</a></nav>
+  </main>
+  <nav class="dtoc" aria-label="On this page"><b>On this page</b><a href="#s1" data-s="s1">Window layout</a><a href="#s2" data-s="s2">Open a project</a><a href="#s3" data-s="s3">Split a tab</a><a href="#s4" data-s="s4">Lock a tab group</a><a href="#s5" data-s="s5">New window</a><a href="#s6" data-s="s6">View two projects</a><a href="#s7" data-s="s7">Terminal tabs</a></nav>
+</div>
+<dialog class="dfind" aria-label="Search docs"><input type="text" placeholder="Search docs" aria-label="Search docs" autocomplete="off" spellcheck="false"><div class="dres"></div></dialog>
+<script defer src="/assets/icons.js"></script>
+<script defer src="/assets/board.js"></script>
+<script defer src="/assets/graph.js"></script>
+<script defer src="/assets/monitor.js"></script>
+<script defer src="/assets/scenes.js"></script>
+<script defer src="/assets/docs.js"></script>
+<script defer src="/assets/scroll.js"></script>
+<!-- Cloudflare Web Analytics --><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "f6b2aa0abe4849d3be8090128d34ba5f"}'></script><!-- End Cloudflare Web Analytics -->
+</body>
+</html>

@@ -3,199 +3,115 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ergane</title>
-<link rel="icon" href="assets/brand/icon-dark.png">
-<link rel="stylesheet" href="assets/fonts/pretendard.css">
-<link rel="stylesheet" href="assets/app.css">
-<link rel="stylesheet" href="assets/board.css">
-<link rel="stylesheet" href="assets/site.css">
+<title>Ergane — Open-Source AI Coding Agent Workspace</title>
+<meta name="description" content="Run Claude Code, Codex, Antigravity, OpenCode, and Hermes side by side on macOS with shared context, memory, code graph, and multi-agent orchestration.">
+<link rel="canonical" href="https://ergane.work/">
+<link rel="alternate" hreflang="en" href="https://ergane.work/">
+<link rel="alternate" hreflang="ko" href="https://ergane.work/ko/">
+<link rel="alternate" hreflang="x-default" href="https://ergane.work/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Ergane">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="Ergane — Open-Source AI Coding Agent Workspace">
+<meta property="og:description" content="Many agents, one thread. Shared context, memory, and multi-agent orchestration for Claude Code, Codex, Antigravity, OpenCode, and Hermes.">
+<meta property="og:url" content="https://ergane.work/">
+<meta property="og:image" content="https://ergane.work/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Ergane — Open-Source AI Coding Agent Workspace">
+<meta name="twitter:description" content="Many agents, one thread. Shared context, memory, and multi-agent orchestration for Claude Code, Codex, Antigravity, OpenCode, and Hermes.">
+<meta name="twitter:image" content="https://ergane.work/assets/og-image.png">
+<link rel="icon" href="/assets/brand/icon-dark.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://ergane.work/#website","name":"Ergane","url":"https://ergane.work/","inLanguage":["en","ko"]},{"@type":"SoftwareApplication","@id":"https://ergane.work/#software","name":"Ergane","alternateName":"AgentBridge","url":"https://ergane.work/","inLanguage":"en","description":"Open-source workspace for AI coding agents (Claude Code, Codex, Antigravity, OpenCode, Hermes) with shared context, memory, code graph, and multi-agent orchestration.","applicationCategory":"DeveloperApplication","operatingSystem":"macOS 13.3+","softwareVersion":"0.13.0","license":"https://opensource.org/license/mit","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"sameAs":["https://github.com/h-taek/Ergane","https://marketplace.visualstudio.com/items?itemName=h-taek.ergane","https://open-vsx.org/extension/h-taek/ergane"]}]}</script>
+<script>(()=>{const q=new URLSearchParams(location.search).get('lang');if(q==='ko'){try{localStorage.setItem('ergane-lang','ko')}catch{}location.replace('/ko/'+location.hash);return}if(q==='en'){try{localStorage.setItem('ergane-lang','en')}catch{}history.replaceState(null,'','/'+location.hash);return}let s=null;try{s=localStorage.getItem('ergane-lang')}catch{}if(!s&&(navigator.language||'').toLowerCase().startsWith('ko'))location.replace('/ko/'+location.hash)})();</script>
+<link rel="preload" href="/assets/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/fonts/pretendard.css">
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/assets/board.css">
+<link rel="stylesheet" href="/assets/site.css">
 </head>
 <body>
-<div id="page"></div>
-<script src="assets/icons.js"></script>
-<script src="assets/board.js"></script>
-<script src="assets/graph.js"></script>
-<script src="assets/graph-night.js"></script>
-<script src="assets/monitor.js"></script>
-<script src="assets/scenes.js"></script>
-<script src="assets/weave.js"></script>
-<script src="assets/impact.js"></script>
-<script src="assets/scroll.js"></script>
-<script src="assets/thread.js"></script>
-<script>
-document.documentElement.lang = KO ? 'ko' : 'en';
-const REPO = 'https://github.com/h-taek/Ergane';
-const INSTALL = `/docs?lang=${KO ? 'ko' : 'en'}#/install`, down = `<a class="btn" href="${INSTALL}">${L('Download', '다운로드')}</a>`;
-const relay = [
-  ['claude', 'mem-1', 'Claude Code', L('Monday', '월요일'), L('“Don’t commit until I’ve looked at it.”', '“내가 보기 전에는 커밋하지 마.”'), L('You say it once. Claude writes it down.', '한 번 말하면 메모리에 저장')],
-  ['codex', 'api-22', 'Codex', L('Wednesday', '수요일'), L('“Fixed. I haven’t committed it, so take a look first.”', '“고쳤습니다. 커밋은 안 했으니 먼저 봐 주세요.”'), L('A different agent, a different session. It already knows.', '다른 에이전트, 다른 세션에도 그대로')],
-  ['agy', 'form-9', 'Antigravity', L('Friday', '금요일'), L('“Two files changed, nothing committed. Ready for you to review.”', '“파일 두 개를 바꿨고 커밋은 아직입니다. 확인해 주세요.”'), L('Nobody had to repeat it.', '반복 설명 없이')],
-];
-const pg = document.getElementById('page'); pg.className = 'pg';
-pg.innerHTML = `
+<div id="page" class="pg">
 <header class="top"><nav class="wrap">
-  <a href="/brand?lang=${KO ? 'ko' : 'en'}">${L('Brand', '브랜드')}</a><a href="#features">${L('Features', '기능')}</a>
-  <a class="logo" href="#top"><img src="assets/figure.svg" alt="">Ergane</a>
-  <a href="#agents">${L('Agents', '에이전트')}</a><a href="/docs?lang=${KO ? 'ko' : 'en'}">Docs</a>
-</nav><a class="btn" id="topdl" href="${INSTALL}">${L('Download', '다운로드')}</a></header>
+  <a href="/brand/">Brand</a><a href="#features">Features</a>
+  <a class="logo" href="#top"><img src="/assets/figure.svg" alt="">Ergane</a>
+  <a href="#agents">Agents</a><a href="/docs/">Docs</a>
+</nav><a class="btn off" id="topdl" href="/docs/install/">Download</a></header>
 
 <section class="hero" id="top">
   <div class="stagew">
-    <div class="fig"><img src="assets/figure.svg" alt=""></div>
+    <div class="fig"><img src="/assets/figure.svg" width="1024" height="1024" alt=""></div>
     <div class="copy">
-      <h1>${L('Many agents, one thread', '여러 에이전트, 하나의 흐름')}</h1>
-      <p class="lead">${L('Run Claude Code, Codex, Antigravity, OpenCode, and Hermes side by side. They share context and memory, so you never explain the same thing twice.', 'Claude Code, Codex, Antigravity, OpenCode, Hermes를 한 화면에서. 하나로 이어지는 컨텍스트와 메모리로, 같은 설명은 한 번만.')}</p>
-      <div class="cta">${down}<a class="btn line" href="${REPO}">${L('View on GitHub', 'GitHub에서 보기')}</a></div>
-      <p class="fine">${L('macOS 13.3 or later on Apple Silicon, or Windows 11 x64. Also for VS Code.', 'macOS 13.3 이상의 Apple Silicon Mac 또는 Windows 11 x64. VS Code 익스텐션 제공.')}</p>
+      <h1>Many agents, one thread</h1>
+      <p class="lead">Run Claude Code, Codex, Antigravity, OpenCode, and Hermes side by side. They share context and memory, so you never explain the same thing twice.</p>
+      <div class="cta"><a class="btn" href="/docs/install/">Download</a><a class="btn line" href="https://github.com/h-taek/Ergane">View on GitHub</a></div>
+      <p class="fine">macOS 13.3 or later on Apple Silicon, or Windows 11 x64. Also for VS Code.</p>
     </div>
   </div>
   <div class="band">
-    <div class="player${STILL ? ' still' : ''}" id="player"><div class="rail" id="rail"><div class="htabs" role="tablist" id="htabs">${HERO.map((s, i) => `<button role="tab" aria-selected="${!i}">${s.name}</button>`).join('')}</div>
-        <div class="track" id="track" role="slider" tabindex="0" aria-label="${L('Demo progress', '시연 진행')}" aria-valuemin="0">${HERO.map(() => '<span><i></i></span>').join('')}</div></div></div>
+    <div class="player" id="player"><div class="rail" id="rail"><div class="htabs" role="tablist" id="htabs"><button role="tab" aria-selected="true">Shared context</button><button role="tab" aria-selected="false">Subagents</button><button role="tab" aria-selected="false">Code graph</button><button role="tab" aria-selected="false">Character board</button><button role="tab" aria-selected="false">Click to request changes</button><button role="tab" aria-selected="false">SSH remote</button></div>
+        <div class="track" id="track" role="slider" tabindex="0" aria-label="Demo progress" aria-valuemin="0"><span><i></i></span><span><i></i></span><span><i></i></span><span><i></i></span><span><i></i></span><span><i></i></span></div></div></div>
     <div class="fit" id="herofit"><div class="app" id="hero"></div></div>
   </div>
 </section>
 
 <section class="relay"><div class="wrap">
-  <h2>${L('What one learns, the others know', '한 번의 설명, 모든 에이전트에')}</h2>
-  ${relay.map(([h, id, n, d, q, p]) => `<div class="leg"><div class="who"><canvas width="26" height="30" data-h="${h}" data-id="${id}"></canvas><span><b>${n}</b>${d}</span></div><q>${q}</q><p>${p}</p></div>`).join('')}
+  <h2>What one learns, the others know</h2>
+  <div class="leg"><div class="who"><canvas width="26" height="30" data-h="claude" data-id="mem-1"></canvas><span><b>Claude Code</b>Monday</span></div><q>“Don’t commit until I’ve looked at it.”</q><p>You say it once. Claude writes it down.</p></div><div class="leg"><div class="who"><canvas width="26" height="30" data-h="codex" data-id="api-22"></canvas><span><b>Codex</b>Wednesday</span></div><q>“Fixed. I haven’t committed it, so take a look first.”</q><p>A different agent, a different session. It already knows.</p></div><div class="leg"><div class="who"><canvas width="26" height="30" data-h="agy" data-id="form-9"></canvas><span><b>Antigravity</b>Friday</span></div><q>“Two files changed, nothing committed. Ready for you to review.”</q><p>Nobody had to repeat it.</p></div>
 </div></section>
 
 <section id="features" class="split"><div class="wrap">
-  <h2>${L('Agents that share the work', '일을 나눠 맡기는 에이전트')}</h2>
+  <h2>Agents that share the work</h2>
   <div class="weave">
-    <div class="say s1"><h3>${TOUR[3].name}</h3><p>${TOUR[3].text}</p></div>
+    <div class="say s1"><h3>Subagents</h3><p>Ask an agent to bring in others. Each opens in its own tab under the parent session, and the parent reads the result.</p></div>
     <div class="wv a"><div class="fit"><div class="app wv-stage"></div></div></div>
-    ${[['Claude Code', 'fare-rules'], ['Codex', 'booking-api'], ['Antigravity', 'booking-ui']].map(([n, b], i) => `<div class="wv b b${i}"><div class="fit"><div class="app crop wv-stage"></div></div><div class="tag"><b>${n}</b><code>${b}</code></div></div>`).join('')}
-    <div class="say s2"><h3>${TOUR[4].name}</h3><p>${TOUR[4].text}</p></div>
+    <div class="wv b b0"><div class="fit"><div class="app crop wv-stage"></div></div><div class="tag"><b>Claude Code</b><code>fare-rules</code></div></div><div class="wv b b1"><div class="fit"><div class="app crop wv-stage"></div></div><div class="tag"><b>Codex</b><code>booking-api</code></div></div><div class="wv b b2"><div class="fit"><div class="app crop wv-stage"></div></div><div class="tag"><b>Antigravity</b><code>booking-ui</code></div></div>
+    <div class="say s2"><h3>Isolated worktrees</h3><p>Give each subagent its own git worktree so edits never collide. A merge lands completely or not at all.</p></div>
     <div class="wv c"><div class="fit"><div class="app wv-stage"></div></div></div>
-    <div class="say s3"><h3>${TOUR[5].name}</h3><p>${TOUR[5].text}</p></div>
+    <div class="say s3"><h3>Orchestration</h3><p>Hand over a plan. The main agent splits it and picks each subagent’s model by difficulty, scores, price, and remaining usage. Another model reviews the result, and what fails goes back to be fixed.</p></div>
     <div class="melt" aria-hidden="true"><i></i><i></i><i></i></div>
   </div>
 </div></section>
 
-<section class="sky" id="sky"><canvas></canvas><canvas class="over"></canvas><div class="wrap"><h2>${L('See the impact before you change it', '고치기 전에 보이는 영향 범위')}</h2><p class="lead">${TOUR[2].text}</p>
+<section class="sky" id="sky"><canvas></canvas><canvas class="over"></canvas><div class="wrap"><h2>See the impact before you change it</h2><p class="lead">Ergane maps how your files and functions connect. See the whole project at a glance, and let an agent find what a change affects before making it.</p>
   <div class="wv g"><div class="fit"><div class="app crop" id="gask"></div></div></div></div>
   <div class="trace"><b></b><span></span></div></section>
 
 <section><div class="wrap">
-  <h2>${L('Everything you need in one place', '작업에 필요한 것을 한 화면에')}</h2>
-  <div class="cards">${CARDS.map((s) => `<div><div class="fit"><div class="app crop card-stage"></div></div><h3>${s.name}</h3><p>${s.text}</p></div>`).join('')}</div>
+  <h2>Everything you need in one place</h2>
+  <div class="cards"><div><div class="fit"><div class="app crop card-stage"></div></div><h3>Split view</h3><p>Drag a tab to the edge to split the window. Keep sessions, terminals, browsers, and files side by side.</p></div><div><div class="fit"><div class="app crop card-stage"></div></div><h3>Search everything</h3><p>⌘K finds sessions, past conversations, files, and commands.</p></div><div><div class="fit"><div class="app crop card-stage"></div></div><h3>Review diffs</h3><p>Leave a note on a changed line and the session picks it up and fixes it.</p></div><div><div class="fit"><div class="app crop card-stage"></div></div><h3>Built-in GitHub</h3><p>Read, review, and merge pull requests without leaving the app.</p></div><div><div class="fit"><div class="app crop card-stage"></div></div><h3>Agents that browse</h3><p>Agents open pages, click through them, and check their own work.</p></div><div><div class="fit"><div class="app crop card-stage"></div></div><h3>Mobile screens</h3><p>Keep an iOS simulator or Android Emulator next to your agent.</p></div><div><div class="fit"><div class="app crop card-stage"></div></div><h3>Live monitor</h3><p>Ask an agent to chart a long job and watch it move.</p></div><div><div class="fit"><div class="app crop card-stage"></div></div><h3>Usage at a glance</h3><p>See what is left on each subscription and when it resets.</p></div><div><div class="fit"><div class="app crop card-stage"></div></div><h3>HTML viewer</h3><p>Open pages your agent wrote and point at what should change.</p></div></div>
 </div></section>
 
 <section class="weights" id="agents"><div class="wrap">
-  <h2>${L('The agents and plans you already have', '쓰던 에이전트, 쓰던 구독 그대로')}</h2>
-  <div class="own">${['Claude Code', 'Codex', 'Antigravity', 'OpenCode', 'Hermes'].map((n) => `<b>${n}</b>`).join('')}</div>
-  <p class="facts">${[L('Free and open source', '무료 오픈소스'), L('No extra subscription', '추가 구독 없음'), L('History stays on your computer', '기록은 내 컴퓨터에')].map((t) => `<span>${t}</span>`).join('')}</p>
+  <h2>The agents and plans you already have</h2>
+  <div class="own"><b>Claude Code</b><b>Codex</b><b>Antigravity</b><b>OpenCode</b><b>Hermes</b></div>
+  <p class="facts"><span>Free and open source</span><span>No extra subscription</span><span>History stays on your computer</span></p>
 </div><div class="melt up" aria-hidden="true"><i></i><i></i><i></i></div></section>
 
-<section id="faq"><div class="wrap faq"><h2>FAQ</h2><div>${[
-  [L('Is it free?', '무료인가요?'), L('Yes. Ergane is open source under the MIT license. You pay only for the agent subscriptions you already use.', '무료 오픈소스(MIT 라이선스). 에이전트 구독료 외 추가 비용 없음.')],
-  [L('Do I need an account?', '계정이 필요한가요?'), L('No. Sign in to each CLI the way you do today. Ergane has no account and no server.', '별도 계정 없이 각 CLI의 기존 로그인 사용. Ergane 자체 서버 없음.')],
-  [L('Where is my data?', '데이터는 어디에 저장되나요?'), L('In ~/ergane on your computer. Your messages go only to the services behind the CLIs you run.', '컴퓨터의 ~/ergane 폴더. 메시지는 실행한 CLI의 서비스로만 전송.')],
-  [L('What does it run on?', '어떤 환경에서 실행되나요?'), L('macOS 13.3 or later on Apple Silicon, or Windows 11 x64, with at least one supported CLI installed.', 'macOS 13.3 이상의 Apple Silicon Mac 또는 Windows 11 x64. Claude Code, Codex, Antigravity, OpenCode, Hermes 중 하나 이상 설치 필요.')],
-  [L('Desktop app or VS Code extension?', '데스크톱 앱과 VS Code 익스텐션은 무엇이 다른가요?'), L('Both share the same sessions, context, and memory. The desktop app adds the code graph screen, its own browser, mobile screens, monitor, GitHub, and SSH remotes.', '세션, 컨텍스트, 메모리는 공통. 코드 그래프 화면, 브라우저, 모바일 화면, 모니터, GitHub, SSH 원격은 데스크톱 앱 전용.')],
-  [L('What changes for AgentBridge users?', 'AgentBridge 사용자는 무엇이 바뀌나요?'), L('AgentBridge is now Ergane. Your sessions, memory, and settings move over the first time you open it.', 'AgentBridge의 새 이름이 Ergane입니다. 세션, 메모리, 설정은 첫 실행 시 자동 이전.')],
-].map(([q, a], i) => `<details ${i ? '' : 'open'}><summary>${q}</summary><p>${a}</p></details>`).join('')}</div></div></section>
+<section id="faq"><div class="wrap faq"><h2>FAQ</h2><div><details open><summary>Is it free?</summary><p>Yes. Ergane is open source under the MIT license. You pay only for the agent subscriptions you already use.</p></details><details ><summary>Do I need an account?</summary><p>No. Sign in to each CLI the way you do today. Ergane has no account and no server.</p></details><details ><summary>Where is my data?</summary><p>In ~/ergane on your computer. Your messages go only to the services behind the CLIs you run.</p></details><details ><summary>What does it run on?</summary><p>macOS 13.3 or later on Apple Silicon, or Windows 11 x64, with at least one supported CLI installed.</p></details><details ><summary>Desktop app or VS Code extension?</summary><p>Both share the same sessions, context, and memory. The desktop app adds the code graph screen, its own browser, mobile screens, monitor, GitHub, and SSH remotes.</p></details><details ><summary>What changes for AgentBridge users?</summary><p>AgentBridge is now Ergane. Your sessions, memory, and settings move over the first time you open it.</p></details></div></div></section>
 
 <footer class="finale" id="get"><div class="inner">
-  <img class="paint" src="assets/loom.jpg" alt="${L('Ergane weaving at her loom', '베틀로 천을 짜는 에르가네')}">
+  <img class="paint" src="/assets/loom.jpg" width="1536" height="1024" loading="lazy" alt="Ergane weaving at her loom">
   <div class="word" aria-hidden="true">Ergane</div>
   <div class="wrap end">
-    <nav><b>${L('For VS Code', 'VS Code용')}</b><a href="https://marketplace.visualstudio.com/items?itemName=h-taek.ergane">Marketplace</a><a href="https://open-vsx.org/extension/h-taek/ergane">Open VSX</a></nav>
-    <nav><b>${L('Project', '프로젝트')}</b><a href="/docs?lang=${KO ? 'ko' : 'en'}">Docs</a><a href="/brand?lang=${KO ? 'ko' : 'en'}">${L('Brand', '브랜드')}</a><a href="${REPO}">GitHub</a><a href="${REPO}/releases">${L('Changelog', '변경 내역')}</a><a href="${REPO}/issues">${L('Issues', '이슈')}</a><span>MIT License</span></nav>
-    <nav><b>${L('Language', '언어')}</b><a href="?lang=en#get" lang="en" ${KO ? '' : 'aria-current="true"'}>English</a><a href="?lang=ko#get" lang="ko" ${KO ? 'aria-current="true"' : ''}>한국어</a></nav></div>
+    <nav><b>For VS Code</b><a href="https://marketplace.visualstudio.com/items?itemName=h-taek.ergane">Marketplace</a><a href="https://open-vsx.org/extension/h-taek/ergane">Open VSX</a></nav>
+    <nav><b>Project</b><a href="/docs/">Docs</a><a href="/brand/">Brand</a><a href="https://github.com/h-taek/Ergane">GitHub</a><a href="https://github.com/h-taek/Ergane/releases">Changelog</a><a href="https://github.com/h-taek/Ergane/issues">Issues</a><span>MIT License</span></nav>
+    <nav><b>Language</b><a href="/#get" lang="en" data-set-lang="en" aria-current="true">English</a><a href="/ko/#get" lang="ko" data-set-lang="ko">한국어</a></nav></div>
 </div></footer>
-<canvas id="thread" aria-hidden="true"></canvas>`;
-
-// 시연 창: 실제 크기(첫 창 8:5, 나머지 5:3)로 그리고 칸 폭에 맞춰 통째로 줄인다.
-function fit(app, w, r = 0.6) { app.style.width = `${w}px`; app.style.height = `${w * r}px`; app.parentElement.style.aspectRatio = 1 / r; app.ro?.disconnect(); app.ro = new ResizeObserver(([e]) => { app.style.transform = `scale(${e.contentRect.width / w})`; }); app.ro.observe(app.parentElement); }
-const $ = (id) => document.getElementById(id);
-const heroSize = () => (SMALL ? [480, 0.6] : [1600, 0.625]), fitHero = () => fit($('hero'), ...heroSize()); fitHero(); document.querySelectorAll('.card-stage').forEach((e) => fit(e, 560));
-
-if (!STILL) { const io = new IntersectionObserver((es) => es.forEach(({ isIntersecting, target: t }) => { if (!isIntersecting) return; io.unobserve(t); t.classList.replace('far', 'come'); t.addEventListener('animationend', (e) => { if (e.target === t) t.classList.remove('come'); }); })); document.querySelectorAll('.cards .fit, .leg').forEach((t) => { t.classList.add('far'); io.observe(t); }); }
-function watch(el, on, off) { new IntersectionObserver(([e]) => (e.isIntersecting ? on() : off()), { threshold: 0.05 }).observe(el); }
-function tabs(boxId, stageId, scenes, attr, auto) {
-  const el = $(stageId), btns = [...document.querySelectorAll(`#${boxId} button`)];
-  let seen = false, stage, now = 0, paused = false;
-  const go = (i, from = 0) => {
-    now = i;
-    stage?.stop(); btns.forEach((b, k) => b.setAttribute(attr, k === i));
-    stage = new Stage(el, scenes[i], auto ? () => { go((i + 1) % scenes.length); return true; } : undefined, auto ? (t) => auto(now, t) : undefined); stage.pause(paused); stage.clock = from;
-    if (seen) stage.start(from); else el.innerHTML = scenes[i].html();
-  };
-  btns.forEach((b, i) => { b.onclick = () => go(i); });
-  go(0);
-  watch(el.parentElement, () => { seen = true; stage.start(auto ? stage.clock : 0); }, () => { seen = false; stage.stop(); });
-  return { go, seek: (i, ms) => (i === now && seen ? stage.seek(ms) : go(i, ms)), pause: (on) => { paused = on; stage.pause(on); }, at: () => [now, stage.clock] };
-}
-// 재생바: 장면 버튼과 한 몸이다. 버튼마다 바로 밑에 그 장면의 진행 막대가 붙어 한 줄의 시간축을 이룬다.
-const len = HERO.map(() => 0), mmss = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
-const cells2 = [...$('track').children], before = (i) => len.slice(0, i).reduce((a, b) => a + b, 0);
-let shown = -1, said = '';
-function tick(i, t) {
-  if (i !== shown) { shown = i; const r = $('rail'), b = $('htabs').children[i]; r.scrollTo({ left: b.offsetLeft - (r.clientWidth - b.offsetWidth) / 2, behavior: 'smooth' }); }
-  if (!len.at(-1)) return; const all = before(len.length), v = before(i) + Math.min(t, len[i]);
-  cells2.forEach((c, k) => { c.firstChild.style.transform = `scaleX(${k < i ? 1 : k > i ? 0 : Math.min(1, t / len[i])})`; });
-  const s = `${mmss(v)} / ${mmss(all)}`; if (s !== said) { said = s; $('track').setAttribute('aria-valuemax', Math.round(all / 1000)); $('track').setAttribute('aria-valuenow', Math.round(v / 1000)); $('track').setAttribute('aria-valuetext', `${HERO[i].name}, ${s}`); }
-}
-window.goHero = tabs('htabs', 'hero', HERO, 'aria-selected', tick);
-if (!STILL) (() => {
-  const track = $('track'); let held = false;
-  const to = (v) => { v = Math.max(0, Math.min(before(len.length) - 50, v)); let i = 0; while (i < len.length - 1 && v >= len[i]) v -= len[i++]; goHero.seek(i, v); tick(i, v); };
-  let want = null; const drag = (e) => { const go = want === null; want = e.clientX; if (go) requestAnimationFrame(() => { const x = want; want = null; if (!len.at(-1)) return; for (let i = 0; i < len.length; i++) { const b = cells2[i].getBoundingClientRect(); if (x < b.right + 2 || i === len.length - 1) { to(before(i) + Math.max(0, Math.min(0.999, (x - b.left) / b.width)) * len[i]); return; } } }); };
-  track.onpointerdown = (e) => { held = true; track.setPointerCapture(e.pointerId); goHero.pause(true); drag(e); };
-  track.onpointermove = (e) => { if (held) drag(e); };
-  track.onpointerup = track.onpointercancel = () => { held = false; requestAnimationFrame(() => goHero.pause(false)); };
-  track.onkeydown = (e) => { const d = { ArrowLeft: -3000, ArrowRight: 3000 }[e.key]; if (!d) return; e.preventDefault(); const [i, t] = goHero.at(); to(before(i) + t + d); };
-  window.measure = async () => { const [w, r] = heroSize(); for (let i = 0; i < len.length; i++) len[i] = await Stage.length(HERO[i], w, w * r); tick(...goHero.at()); };
-  setTimeout(measure);
-})();
-addEventListener('resize', () => { if (!innerWidth || phone() === SMALL) return; SMALL = phone(); fitHero(); goHero.go(goHero.at()[0]); redraw(); if (!STILL) measure(); });
-// 첫 화면은 제자리에 남고 아래 구획이 그 위를 덮으며 올라온다. 화면보다 길면 끝까지 보인 뒤에 멈춘다.
-(() => { const el = document.querySelector('.stagew'), set = () => { el.style.top = `${Math.min(document.querySelector('.top .wrap').offsetHeight, innerHeight - el.offsetHeight)}px`; }; new ResizeObserver(() => requestAnimationFrame(set)).observe(el); addEventListener('resize', set); })();
-const redraw = startWeave(); startImpact();
-document.querySelectorAll('.card-stage').forEach((el, i) => { const s = new Stage(el, CARDS[i]); watch(el.parentElement, () => s.start(), () => s.stop()); });
-// 시연을 누르면 화면 가득 크게 연다. 칸이 이미 화면 폭인 좁은 화면에서는 열지 않는다.
-(() => {
-  const d = document.createElement('dialog'); d.className = 'big'; d.tabIndex = -1; d.innerHTML = `<button class="shut" aria-label="${L('Close', '닫기')}">${icon('x', 20)}</button><div class="fit"><div class="app"></div></div><div class="cap"><h3></h3><p></p></div>`; document.body.append(d);
-  let s, busy = false; const root = document.documentElement;
-  const close = () => { if (busy || !d.open) return; busy = true; d.classList.add('bye'); setTimeout(() => { s.stop(); d.close(); d.classList.remove('bye'); root.classList.remove('locked'); d.querySelector('.app').innerHTML = ''; busy = false; }, STILL ? 0 : 200); };
-  const open = (scene, w, r, crop) => { const a = d.querySelector('.app'); d.style.setProperty('--r', 1 / r); a.classList.toggle('crop', crop); d.querySelector('h3').textContent = scene.name; d.querySelector('p').textContent = scene.text; d.setAttribute('aria-label', scene.name); root.classList.add('locked'); d.showModal(); d.focus(); fit(a, w, r); s = new Stage(a, scene); s.start(); };
-  d.addEventListener('cancel', (e) => { e.preventDefault(); close(); }); d.onclick = (e) => { if (e.target === d || e.target.closest('.shut')) close(); };
-  const hook = (el, get) => { el.classList.add('zoom'); el.tabIndex = 0; el.setAttribute('role', 'button'); el.setAttribute('aria-label', L('View larger', '크게 보기')); el.insertAdjacentHTML('beforeend', '<span class="grow"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg></span>'); const go = () => { if (innerWidth > 900) open(...get()); }; el.onclick = go; el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }; };
-  document.querySelectorAll('.card-stage').forEach((e, i) => hook(e.parentElement, () => [CARDS[i], CARDS[i].big ?? 760, 0.6, true]));
-})();
-
-// 시연 구획이 맨 위 줄에 닿으면 맨 위 줄도 밤이 된다. 맨 위 줄의 다운로드는 그때부터 마지막 장면의 다운로드가 보이기 전까지만 나온다. 한 화면에 하나만 보인다.
-(() => { const top = document.querySelector('.top'), band = document.querySelector('.band'), f = () => { const n = band.getBoundingClientRect().top < 92; top.classList.toggle('night', n); $('topdl').classList.toggle('off', !n); }; addEventListener('scroll', f, { passive: true }); addEventListener('resize', f); f(); })();
-
-// 실제 캐릭터 그림(packages/ui boardSprites.ts)
-(() => {
-  const pal = { run: '#5cc8ff', wait: '#ff5f57', done: '#5fd38d', quiet: '#f2b544', idle: '#8c92a6', fail: '#ff5f57' }; let f = 0;
-  const draw = () => document.querySelectorAll('.leg canvas').forEach((c, i) => drawSprite(c.getContext('2d'), c.dataset.h, i < 2 ? 'done' : 'running', f, pal, hatFor(c.dataset.id)));
-  draw(); if (!STILL) setInterval(() => { f++; draw(); }, 125);
-})();
-
-// 실이 지나는 길. 점마다의 값은 thread.js의 build에 적어 둔 순서다. 넓게 흩어져 시작해 카드마다 모이고, 그래프 위에서 사라졌다가 FAQ 위에서 금실로 다시 나온다
-silk($('thread'), pg, () => {
-  let cut, finish; const W = pg.clientWidth, small = W <= 900, all = [...document.querySelectorAll('.leg')]; if (all.length < 3) return;
-  const box = (q) => { const e = typeof q === 'string' ? document.querySelector(q) : q; let l = 0, t = 0; for (let n = e; n && n !== pg; n = n.offsetParent) { l += n.offsetLeft; t += n.offsetTop; } return { l, t, r: l + e.offsetWidth, b: t + e.offsetHeight, x: l + e.offsetWidth / 2 }; };
-  const leg = all.map(box), way = [small ? [leg[0].x, leg[0].t - 215, W * 0.5] : [W * 0.62, box('.band').b - 70, W * 0.62]];
-  // 넓은 화면에서는 카드의 가운데만 지난다. 강물처럼 굽이친다.
-  if (small) leg.forEach((b, i) => way.push([b.x, b.t + 50, i ? 0 : 6], [b.x, b.b - 50, 4])); else leg.forEach((b, i) => way.push([b.x, (b.t + b.b) / 2, i ? 2 : 5, 0, 0, 0, 0, [0, -0.07, 0.06][i]]));
-  if (small) way.push([leg[2].x, leg[2].b - 30, 0]);
-  else {
-    const a = box('.wv.a'), b0 = box('.wv.b0'), b1 = box('.wv.b1'), z = box('.wv.c'), ln = b1.x - b0.x, s = box('.sky'), f = box('.faq'), mx = W * 0.741, by = box('.finale').t + document.querySelector('.paint').offsetTop + W * 0.0724, wt = box('.weights');
-    way.push([b1.x, a.t + 10, 3], [b1.x, a.t + 60, 2, 1], [b1.x, a.b - 110, 2, 1], [b1.x, a.b - 70, 2], [b1.x, b1.t + 60, 2, 0, 0, ln], [b1.x, b1.b - 60, 2, 0, 0, ln], [b1.x, z.t + 70, 2], [b1.x, z.t + 110, 2, 1], [b1.x, z.b - 70, 3, 1], [b1.x, z.b - 20, 4],
-      [b1.x, z.b + 20, 3], [b1.x, s.t + 20, 3, 1], [b1.x, s.t + 220, 4, 1], // 그래프에서 사라진 실은 FAQ 위의 가운데에서 금실로 다시 나온다
-      [W / 2, wt.b + 40, 4, 1, 0, 0, 1], [W / 2, f.t - 60, 6, 0, 0, 0, 1], [W / 2, f.b - 60, 12, 0, 0, 0, 0.9], [mx, by - 270, 13, 0, 0, 0, 0.7], [mx, by + W * 0.03 + 30, W * 0.071, 0, 1, 0, 0.6]);
-    // 베틀 가로대의 높이와 기울기는 그림(loom.jpg)에서 잰 값이다
-    cut = [by, mx, -0.353]; finish = by;
-  }
-  return { way, sway: small ? null : [leg[0].b, box('.sky').t, box('.weave').t - 110], joins: [1, 2].map((k) => (leg[k].t + leg[k].b) / 2), scale: small ? 0.7 : 1.15, finish, cut, born: small ? [leg[0].t - 215, 150] : [box('.band').b, Math.min(320, (leg[0].t - box('.band').b) * 0.8)] };
-}, STILL);
-</script>
+<canvas id="thread" aria-hidden="true"></canvas>
+</div>
+<script defer src="/assets/icons.js"></script>
+<script defer src="/assets/board.js"></script>
+<script defer src="/assets/graph.js"></script>
+<script defer src="/assets/graph-night.js"></script>
+<script defer src="/assets/monitor.js"></script>
+<script defer src="/assets/scenes.js"></script>
+<script defer src="/assets/weave.js"></script>
+<script defer src="/assets/impact.js"></script>
+<script defer src="/assets/scroll.js"></script>
+<script defer src="/assets/thread.js"></script>
+<script defer src="/assets/home.js"></script>
 <!-- Cloudflare Web Analytics --><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "f6b2aa0abe4849d3be8090128d34ba5f"}'></script><!-- End Cloudflare Web Analytics -->
 </body>
 </html>

@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code graph — Ergane Docs</title>
+<meta name="description" content="See how your files and functions connect, and find what a change affects.">
+<link rel="canonical" href="https://ergane.work/docs/graph/">
+<link rel="alternate" hreflang="en" href="https://ergane.work/docs/graph/">
+<link rel="alternate" hreflang="ko" href="https://ergane.work/ko/docs/graph/">
+<link rel="alternate" hreflang="x-default" href="https://ergane.work/docs/graph/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Ergane">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="Code graph — Ergane Docs">
+<meta property="og:description" content="See how your files and functions connect, and find what a change affects.">
+<meta property="og:url" content="https://ergane.work/docs/graph/">
+<meta property="og:image" content="https://ergane.work/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Code graph — Ergane Docs">
+<meta name="twitter:description" content="See how your files and functions connect, and find what a change affects.">
+<meta name="twitter:image" content="https://ergane.work/assets/og-image.png">
+<link rel="icon" href="/assets/brand/icon-dark.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Ergane","item":"https://ergane.work/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://ergane.work/docs/overview/"},{"@type":"ListItem","position":3,"name":"Code graph","item":"https://ergane.work/docs/graph/"}]},{"@type":"TechArticle","headline":"Code graph","description":"See how your files and functions connect, and find what a change affects.","inLanguage":"en","url":"https://ergane.work/docs/graph/","isPartOf":{"@id":"https://ergane.work/#website"}}]}</script>
+<link rel="stylesheet" href="/assets/fonts/pretendard.css">
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/assets/board.css">
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="stylesheet" href="/assets/docs.css">
+</head>
+<body class="docs">
+<header class="dhead"><div>
+  <a class="dlogo" href="/"><img src="/assets/figure.svg" alt="">Ergane <span>Docs</span></a>
+  <button class="dsearch" aria-label="Search docs"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><span>Search docs</span></button>
+  <nav class="dlinks"><a href="https://github.com/h-taek/Ergane">GitHub</a><a class="get" href="/docs/install/">Download</a></nav>
+  <button class="dmenu" aria-label="Menu" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+</div></header>
+<div class="dwrap">
+  <nav class="dnav" aria-label="Docs"><h2>Get started</h2><a href="/docs/overview/" data-id="overview">Overview</a><a href="/docs/install/" data-id="install">Install</a><a href="/docs/quickstart/" data-id="quickstart">Quickstart</a><h2>Basics</h2><a href="/docs/sessions/" data-id="sessions">Sessions</a><a href="/docs/layout/" data-id="layout">Tabs and split view</a><a href="/docs/board/" data-id="board">Character board</a><a href="/docs/search/" data-id="search">Search and command palette</a><a href="/docs/attachments/" data-id="attachments">Attachments</a><h2>Context and memory</h2><a href="/docs/context/" data-id="context">Working context</a><a href="/docs/memory/" data-id="memory">Memory</a><h2>Multiple agents</h2><a href="/docs/subagents/" data-id="subagents">Subagents</a><a href="/docs/worktrees/" data-id="worktrees">Isolated worktrees</a><a href="/docs/orchestration/" data-id="orchestration">Orchestration</a><h2>Developer tools</h2><a href="/docs/files/" data-id="files">Files and editor</a><a href="/docs/graph/" data-id="graph" aria-current="page">Code graph</a><a href="/docs/git/" data-id="git">Git and diffs</a><a href="/docs/github/" data-id="github">GitHub</a><a href="/docs/browser/" data-id="browser">Browser</a><a href="/docs/mobile/" data-id="mobile">Mobile screens</a><a href="/docs/monitor/" data-id="monitor">Monitor</a><h2>Remote</h2><a href="/docs/ssh/" data-id="ssh">SSH remote</a><h2>Reference</h2><a href="/docs/vscode/" data-id="vscode">VS Code extension</a><a href="/docs/settings/" data-id="settings">Settings</a><a href="/docs/shortcuts/" data-id="shortcuts">Keyboard shortcuts</a><a href="/docs/cli/" data-id="cli">ergane command</a><a href="/docs/privacy/" data-id="privacy">Data and privacy</a><a href="/docs/troubleshooting/" data-id="troubleshooting">Troubleshooting</a></nav>
+  <main class="dmain">
+    <p class="crumb">Developer tools</p>
+    <h1>Code graph</h1>
+    <p class="lead">See how your files and functions connect, and find what a change affects.</p>
+    <div class="dbody"><figure class="ddemo"><div class="fit" role="img"><div class="app" data-set="HERO" data-k="2"></div></div></figure><h2 id="s1"><a href="#s1">What the graph shows</a></h2><p>Select <b>Code graph</b> in the left panel to open the whole graph of the current project.</p><div class="dtable"><table><thead><tr><th>Element</th><th>Meaning</th></tr></thead><tbody><tr><td>Node</td><td>One file. The more files it connects to, the larger and brighter it is</td></tr><tr><td>Edge</td><td>An import or a function call between two files</td></tr><tr><td>Dashed edge</td><td>A connection inferred from the name alone</td></tr><tr><td>Outer nodes</td><td>Files that are not connected to any other file</td></tr></tbody></table></div><p>Zoom in to see more file names.</p><h2 id="s2"><a href="#s2">Look inside a file</a></h2><p>Click a file node to open its local graph, where the file expands into a large circle.</p><ul><li><b>Inside the circle:</b> the functions defined in the file and the calls between them. Callers are on the left, and the functions they call are on the right</li><li><b>Around the circle:</b> the files connected to this one, with edges to the functions involved</li><li><b>Select a function:</b> only what calls it and what it calls stays highlighted</li></ul><h2 id="s3"><a href="#s3">Controls</a></h2><div class="dtable"><table><thead><tr><th>Action</th><th>Result</th></tr></thead><tbody><tr><td>Click a file node</td><td>Opens its local graph</td></tr><tr><td>Click a function node</td><td>Highlights its connections</td></tr><tr><td>Double-click a node</td><td>Opens it in the editor</td></tr><tr><td>Double-click an empty area</td><td>Returns to the whole graph</td></tr></tbody></table></div><p>To find a file or function by name, select the search icon at the top right.</p><h2 id="s4"><a href="#s4">Ask an agent</a></h2><figure class="ddemo"><div class="fit" role="img"><div class="app" data-set="TOUR" data-k="2"></div></div></figure><div class="dcode"><pre tabindex="0"><code>What does changing legFare affect?
+Which tests should I run if I change fares.ts?
+Trace the calls from the booking button to checkout.</code></pre><button aria-label="Copy"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div><p>The agent looks up the connections with <code>ergane graph</code> commands. See <a href="/docs/cli/">ergane command</a> for the full list.</p><aside class="dnote note"><b class="k">Note</b>A connection marked <code>(추정)</code>, meaning inferred, may not be a real call.</aside><h2 id="s5"><a href="#s5">What is indexed</a></h2><p>Ergane indexes a project when you open it and updates the index as files change. The index stays on your computer.</p><div class="dtable"><table><thead><tr><th>Coverage</th><th>Files</th></tr></thead><tbody><tr><td>Functions and calls</td><td>TypeScript, JavaScript, Python, Rust, Go, Java, Kotlin, Swift, C, C++, C#, PHP, Ruby, Scala, Dart, Lua, Objective-C, R, Solidity</td></tr><tr><td>Node only</td><td>Vue, Svelte, Astro, shell scripts, Terraform, files over 16 MiB, minified code</td></tr><tr><td>Not included</td><td>Files in <code>.gitignore</code> unless already committed to Git, hidden folders, <b>No folder</b> sessions</td></tr></tbody></table></div><h2 id="s6"><a href="#s6">Settings</a></h2><p>Turn off <b>Use code graph</b> in <b>Settings &gt; Code graph</b> to stop indexing. This also disables the menu in the left panel and the agent commands.</p><p>Choose the shape and color of the nodes in <b>Settings &gt; Appearance &gt; Graph style</b>.</p><div class="dtable"><table><thead><tr><th>Style</th><th>Nodes</th><th>Colored by folder</th></tr></thead><tbody><tr><td>Mono (default)</td><td>Gray</td><td>No</td></tr><tr><td>Constellations</td><td>Hollow rings</td><td>No</td></tr><tr><td>Deep Space</td><td>Circles with a soft glow</td><td>Yes</td></tr><tr><td>Nord</td><td>Muted circles</td><td>Yes</td></tr><tr><td>Golden Lights</td><td>Gold circles with a soft glow</td><td>No</td></tr></tbody></table></div></div>
+    <nav class="dnext"><a href="/docs/files/"><span>Previous</span>Files and editor</a><a class="n" href="/docs/git/"><span>Next</span>Git and diffs</a></nav>
+  </main>
+  <nav class="dtoc" aria-label="On this page"><b>On this page</b><a href="#s1" data-s="s1">What the graph shows</a><a href="#s2" data-s="s2">Look inside a file</a><a href="#s3" data-s="s3">Controls</a><a href="#s4" data-s="s4">Ask an agent</a><a href="#s5" data-s="s5">What is indexed</a><a href="#s6" data-s="s6">Settings</a></nav>
+</div>
+<dialog class="dfind" aria-label="Search docs"><input type="text" placeholder="Search docs" aria-label="Search docs" autocomplete="off" spellcheck="false"><div class="dres"></div></dialog>
+<script defer src="/assets/icons.js"></script>
+<script defer src="/assets/board.js"></script>
+<script defer src="/assets/graph.js"></script>
+<script defer src="/assets/monitor.js"></script>
+<script defer src="/assets/scenes.js"></script>
+<script defer src="/assets/docs.js"></script>
+<script defer src="/assets/scroll.js"></script>
+<!-- Cloudflare Web Analytics --><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "f6b2aa0abe4849d3be8090128d34ba5f"}'></script><!-- End Cloudflare Web Analytics -->
+</body>
+</html>

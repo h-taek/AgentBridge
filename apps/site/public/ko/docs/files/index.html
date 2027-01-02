@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>파일과 편집기 — Ergane Docs</title>
+<meta name="description" content="프로젝트 파일 탐색과 편집(데스크톱 앱 전용)">
+<link rel="canonical" href="https://ergane.work/ko/docs/files/">
+<link rel="alternate" hreflang="en" href="https://ergane.work/docs/files/">
+<link rel="alternate" hreflang="ko" href="https://ergane.work/ko/docs/files/">
+<link rel="alternate" hreflang="x-default" href="https://ergane.work/docs/files/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Ergane">
+<meta property="og:locale" content="ko_KR">
+<meta property="og:title" content="파일과 편집기 — Ergane Docs">
+<meta property="og:description" content="프로젝트 파일 탐색과 편집(데스크톱 앱 전용)">
+<meta property="og:url" content="https://ergane.work/ko/docs/files/">
+<meta property="og:image" content="https://ergane.work/assets/og-image-ko.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="파일과 편집기 — Ergane Docs">
+<meta name="twitter:description" content="프로젝트 파일 탐색과 편집(데스크톱 앱 전용)">
+<meta name="twitter:image" content="https://ergane.work/assets/og-image-ko.png">
+<link rel="icon" href="/assets/brand/icon-dark.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Ergane","item":"https://ergane.work/ko/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://ergane.work/ko/docs/overview/"},{"@type":"ListItem","position":3,"name":"파일과 편집기","item":"https://ergane.work/ko/docs/files/"}]},{"@type":"TechArticle","headline":"파일과 편집기","description":"프로젝트 파일 탐색과 편집(데스크톱 앱 전용)","inLanguage":"ko","url":"https://ergane.work/ko/docs/files/","isPartOf":{"@id":"https://ergane.work/#website"}}]}</script>
+<link rel="stylesheet" href="/assets/fonts/pretendard.css">
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="stylesheet" href="/assets/docs.css">
+</head>
+<body class="docs">
+<header class="dhead"><div>
+  <a class="dlogo" href="/ko/"><img src="/assets/figure.svg" alt="">Ergane <span>Docs</span></a>
+  <button class="dsearch" aria-label="문서 검색"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><span>문서 검색</span></button>
+  <nav class="dlinks"><a href="https://github.com/h-taek/Ergane">GitHub</a><a class="get" href="/ko/docs/install/">다운로드</a></nav>
+  <button class="dmenu" aria-label="메뉴" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+</div></header>
+<div class="dwrap">
+  <nav class="dnav" aria-label="문서"><h2>시작하기</h2><a href="/ko/docs/overview/" data-id="overview">개요</a><a href="/ko/docs/install/" data-id="install">설치</a><a href="/ko/docs/quickstart/" data-id="quickstart">빠른 시작</a><h2>기본 사용법</h2><a href="/ko/docs/sessions/" data-id="sessions">세션</a><a href="/ko/docs/layout/" data-id="layout">탭과 분할 보기</a><a href="/ko/docs/board/" data-id="board">캐릭터 보드</a><a href="/ko/docs/search/" data-id="search">검색과 명령 팔레트</a><a href="/ko/docs/attachments/" data-id="attachments">파일 첨부</a><h2>컨텍스트와 메모리</h2><a href="/ko/docs/context/" data-id="context">작업 컨텍스트</a><a href="/ko/docs/memory/" data-id="memory">메모리</a><h2>멀티 에이전트</h2><a href="/ko/docs/subagents/" data-id="subagents">서브에이전트</a><a href="/ko/docs/worktrees/" data-id="worktrees">격리 워크트리</a><a href="/ko/docs/orchestration/" data-id="orchestration">오케스트레이션</a><h2>개발 도구</h2><a href="/ko/docs/files/" data-id="files" aria-current="page">파일과 편집기</a><a href="/ko/docs/graph/" data-id="graph">코드 그래프</a><a href="/ko/docs/git/" data-id="git">Git과 diff</a><a href="/ko/docs/github/" data-id="github">GitHub</a><a href="/ko/docs/browser/" data-id="browser">브라우저</a><a href="/ko/docs/mobile/" data-id="mobile">모바일 화면</a><a href="/ko/docs/monitor/" data-id="monitor">모니터</a><h2>원격 작업</h2><a href="/ko/docs/ssh/" data-id="ssh">SSH 원격</a><h2>참고</h2><a href="/ko/docs/vscode/" data-id="vscode">VS Code 익스텐션</a><a href="/ko/docs/settings/" data-id="settings">설정</a><a href="/ko/docs/shortcuts/" data-id="shortcuts">단축키</a><a href="/ko/docs/cli/" data-id="cli">ergane 명령</a><a href="/ko/docs/privacy/" data-id="privacy">데이터와 개인정보</a><a href="/ko/docs/troubleshooting/" data-id="troubleshooting">문제 해결</a></nav>
+  <main class="dmain">
+    <p class="crumb">개발 도구</p>
+    <h1>파일과 편집기</h1>
+    <p class="lead">프로젝트 파일 탐색과 편집(데스크톱 앱 전용)</p>
+    <div class="dbody"><h2 id="s1"><a href="#s1">파일 패널</a></h2><p>오른쪽 패널에서 <b>파일</b>을 선택합니다. 파일을 클릭하면 편집기 탭이 열립니다.</p><p>우클릭 메뉴에서 파일과 폴더를 생성, 삭제하거나 이름을 변경하고 경로를 복사할 수 있습니다. 삭제한 파일은 휴지통으로 이동합니다. Finder나 파일 탐색기에서 파일을 <b>파일</b> 패널로 드래그하면 프로젝트로 복사됩니다. 패널 안에서 파일을 다른 폴더로 드래그하면 이동합니다.</p><h2 id="s2"><a href="#s2">섹션과 외부 폴더</a></h2><p>자주 쓰는 파일과 폴더를 섹션으로 묶거나, 프로젝트 밖의 폴더를 함께 표시할 수 있습니다. 화면 표시만 바뀌고 디스크의 파일은 그대로입니다.</p><div class="dcode"><pre tabindex="0"><code>파일 패널에 문서 섹션 만들어서 docs랑 README 넣어</code></pre><button aria-label="복사"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div><p>직접 바꾸려면 패널 아래의 <b>프로젝트 편집</b>을 클릭합니다.</p><div class="dtable"><table><thead><tr><th>메뉴</th><th>동작</th></tr></thead><tbody><tr><td>프로젝트에 폴더 추가</td><td>프로젝트 밖의 폴더 표시</td></tr><tr><td>프로젝트 구성 파일 열기</td><td>섹션과 폴더 구성을 담은 <code>layout.json</code> 편집</td></tr></tbody></table></div><p><code>layout.json</code>은 다음 형식입니다. 프로젝트 안의 항목은 상대 경로로, 밖의 항목은 절대 경로로 적습니다.</p><div class="dcode"><pre tabindex="0"><code>{
+  &quot;folders&quot;: [&quot;/Users/me/dev/shared&quot;],
+  &quot;sections&quot;: [{ &quot;name&quot;: &quot;문서&quot;, &quot;items&quot;: [&quot;docs&quot;, &quot;README.md&quot;] }]
+}</code></pre><button aria-label="복사"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div><h2 id="s3"><a href="#s3">편집기</a></h2><p>문법 강조와 파일 내 검색을 지원하는 편집기입니다. 입력을 멈추면 1초 뒤 자동으로 저장됩니다.</p><p>변경 사항이 저장되기 전에 에이전트가 같은 파일을 수정하면 자동 저장이 중단되고 다음 중 하나를 선택할 수 있습니다.</p><div class="dtable"><table><thead><tr><th>선택</th><th>결과</th></tr></thead><tbody><tr><td>비교</td><td>두 버전의 차이 표시</td></tr><tr><td>디스크 버전 사용</td><td>에이전트가 수정한 버전 사용</td></tr><tr><td>내 버전 유지</td><td>편집기의 버전 저장</td></tr></tbody></table></div><aside class="dnote note"><b class="k">참고</b>언어 서버와 디버거는 지원하지 않습니다.</aside><h2 id="s4"><a href="#s4">지원하는 파일</a></h2><div class="dtable"><table><thead><tr><th>종류</th><th>형식과 기능</th></tr></thead><tbody><tr><td>Markdown</td><td>미리보기와 소스 전환</td></tr><tr><td>CSV, TSV, JSONL, NDJSON</td><td>표와 원문 전환, 셀 편집</td></tr><tr><td>이미지</td><td>JPG, PNG, GIF, WebP, AVIF, SVG, BMP, ICO</td></tr><tr><td>동영상, 오디오</td><td>MP4, WebM, MP3, WAV, OGG</td></tr><tr><td>PDF</td><td>보기 전용</td></tr><tr><td>Jupyter 노트북</td><td>셀 편집과 실행. Python 환경에 <code>ipykernel</code> 필요</td></tr></tbody></table></div></div>
+    <nav class="dnext"><a href="/ko/docs/orchestration/"><span>이전</span>오케스트레이션</a><a class="n" href="/ko/docs/graph/"><span>다음</span>코드 그래프</a></nav>
+  </main>
+  <nav class="dtoc" aria-label="이 페이지에서"><b>이 페이지에서</b><a href="#s1" data-s="s1">파일 패널</a><a href="#s2" data-s="s2">섹션과 외부 폴더</a><a href="#s3" data-s="s3">편집기</a><a href="#s4" data-s="s4">지원하는 파일</a></nav>
+</div>
+<dialog class="dfind" aria-label="문서 검색"><input type="text" placeholder="문서 검색" aria-label="문서 검색" autocomplete="off" spellcheck="false"><div class="dres"></div></dialog>
+<script defer src="/assets/docs.js"></script>
+<script defer src="/assets/scroll.js"></script>
+<!-- Cloudflare Web Analytics --><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "f6b2aa0abe4849d3be8090128d34ba5f"}'></script><!-- End Cloudflare Web Analytics -->
+</body>
+</html>

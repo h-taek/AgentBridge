@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Files and editor — Ergane Docs</title>
+<meta name="description" content="View and edit the files in your project. Available in the desktop app.">
+<link rel="canonical" href="https://ergane.work/docs/files/">
+<link rel="alternate" hreflang="en" href="https://ergane.work/docs/files/">
+<link rel="alternate" hreflang="ko" href="https://ergane.work/ko/docs/files/">
+<link rel="alternate" hreflang="x-default" href="https://ergane.work/docs/files/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Ergane">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="Files and editor — Ergane Docs">
+<meta property="og:description" content="View and edit the files in your project. Available in the desktop app.">
+<meta property="og:url" content="https://ergane.work/docs/files/">
+<meta property="og:image" content="https://ergane.work/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Files and editor — Ergane Docs">
+<meta name="twitter:description" content="View and edit the files in your project. Available in the desktop app.">
+<meta name="twitter:image" content="https://ergane.work/assets/og-image.png">
+<link rel="icon" href="/assets/brand/icon-dark.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Ergane","item":"https://ergane.work/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://ergane.work/docs/overview/"},{"@type":"ListItem","position":3,"name":"Files and editor","item":"https://ergane.work/docs/files/"}]},{"@type":"TechArticle","headline":"Files and editor","description":"View and edit the files in your project. Available in the desktop app.","inLanguage":"en","url":"https://ergane.work/docs/files/","isPartOf":{"@id":"https://ergane.work/#website"}}]}</script>
+<link rel="stylesheet" href="/assets/fonts/pretendard.css">
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="stylesheet" href="/assets/docs.css">
+</head>
+<body class="docs">
+<header class="dhead"><div>
+  <a class="dlogo" href="/"><img src="/assets/figure.svg" alt="">Ergane <span>Docs</span></a>
+  <button class="dsearch" aria-label="Search docs"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><span>Search docs</span></button>
+  <nav class="dlinks"><a href="https://github.com/h-taek/Ergane">GitHub</a><a class="get" href="/docs/install/">Download</a></nav>
+  <button class="dmenu" aria-label="Menu" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+</div></header>
+<div class="dwrap">
+  <nav class="dnav" aria-label="Docs"><h2>Get started</h2><a href="/docs/overview/" data-id="overview">Overview</a><a href="/docs/install/" data-id="install">Install</a><a href="/docs/quickstart/" data-id="quickstart">Quickstart</a><h2>Basics</h2><a href="/docs/sessions/" data-id="sessions">Sessions</a><a href="/docs/layout/" data-id="layout">Tabs and split view</a><a href="/docs/board/" data-id="board">Character board</a><a href="/docs/search/" data-id="search">Search and command palette</a><a href="/docs/attachments/" data-id="attachments">Attachments</a><h2>Context and memory</h2><a href="/docs/context/" data-id="context">Working context</a><a href="/docs/memory/" data-id="memory">Memory</a><h2>Multiple agents</h2><a href="/docs/subagents/" data-id="subagents">Subagents</a><a href="/docs/worktrees/" data-id="worktrees">Isolated worktrees</a><a href="/docs/orchestration/" data-id="orchestration">Orchestration</a><h2>Developer tools</h2><a href="/docs/files/" data-id="files" aria-current="page">Files and editor</a><a href="/docs/graph/" data-id="graph">Code graph</a><a href="/docs/git/" data-id="git">Git and diffs</a><a href="/docs/github/" data-id="github">GitHub</a><a href="/docs/browser/" data-id="browser">Browser</a><a href="/docs/mobile/" data-id="mobile">Mobile screens</a><a href="/docs/monitor/" data-id="monitor">Monitor</a><h2>Remote</h2><a href="/docs/ssh/" data-id="ssh">SSH remote</a><h2>Reference</h2><a href="/docs/vscode/" data-id="vscode">VS Code extension</a><a href="/docs/settings/" data-id="settings">Settings</a><a href="/docs/shortcuts/" data-id="shortcuts">Keyboard shortcuts</a><a href="/docs/cli/" data-id="cli">ergane command</a><a href="/docs/privacy/" data-id="privacy">Data and privacy</a><a href="/docs/troubleshooting/" data-id="troubleshooting">Troubleshooting</a></nav>
+  <main class="dmain">
+    <p class="crumb">Developer tools</p>
+    <h1>Files and editor</h1>
+    <p class="lead">View and edit the files in your project. Available in the desktop app.</p>
+    <div class="dbody"><h2 id="s1"><a href="#s1">Files panel</a></h2><p>Select <b>Files</b> in the right panel. Select a file to open it in an editor tab.</p><p>Right-click to create files and folders, rename, copy paths, or delete. Deleted files go to the Trash. Drag files from Finder or File Explorer to the <b>Files</b> panel to copy them into the project. Drag a file to another folder in the panel to move it.</p><h2 id="s2"><a href="#s2">Sections and outside folders</a></h2><p>You can group files and folders into sections, and show folders from outside the project. This changes only the display. Files on disk stay where they are.</p><div class="dcode"><pre tabindex="0"><code>Add a Docs section to the file panel with docs and README.</code></pre><button aria-label="Copy"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div><p>To change it yourself, select <b>Edit project</b> at the bottom of the panel.</p><div class="dtable"><table><thead><tr><th>Menu item</th><th>Action</th></tr></thead><tbody><tr><td>Add folder to project</td><td>Show a folder from outside the project</td></tr><tr><td>Open project layout file</td><td>Edit <code>layout.json</code>, which holds the sections and folders</td></tr></tbody></table></div><p><code>layout.json</code> looks like this. Use relative paths for items inside the project and absolute paths for items outside it.</p><div class="dcode"><pre tabindex="0"><code>{
+  &quot;folders&quot;: [&quot;/Users/me/dev/shared&quot;],
+  &quot;sections&quot;: [{ &quot;name&quot;: &quot;Docs&quot;, &quot;items&quot;: [&quot;docs&quot;, &quot;README.md&quot;] }]
+}</code></pre><button aria-label="Copy"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div><h2 id="s3"><a href="#s3">Editor</a></h2><p>An editor with syntax highlighting and in-file search. Changes save automatically one second after you stop typing.</p><p>If an agent changes the same file before your changes are saved, autosave stops and you choose what to do.</p><div class="dtable"><table><thead><tr><th>Choice</th><th>Result</th></tr></thead><tbody><tr><td>Compare</td><td>See the differences</td></tr><tr><td>Use disk version</td><td>Use the agent's changes</td></tr><tr><td>Keep mine</td><td>Save your version</td></tr></tbody></table></div><aside class="dnote note"><b class="k">Note</b>Language servers and debuggers are not supported.</aside><h2 id="s4"><a href="#s4">Supported files</a></h2><div class="dtable"><table><thead><tr><th>Kind</th><th>Formats and features</th></tr></thead><tbody><tr><td>Markdown</td><td>Switch between preview and source</td></tr><tr><td>CSV, TSV, JSONL, NDJSON</td><td>Switch between table and source, edit cells</td></tr><tr><td>Images</td><td>JPG, PNG, GIF, WebP, AVIF, SVG, BMP, ICO</td></tr><tr><td>Video and audio</td><td>MP4, WebM, MP3, WAV, OGG</td></tr><tr><td>PDF</td><td>View only</td></tr><tr><td>Jupyter notebooks</td><td>Edit and run cells. Requires <code>ipykernel</code> in your Python environment</td></tr></tbody></table></div></div>
+    <nav class="dnext"><a href="/docs/orchestration/"><span>Previous</span>Orchestration</a><a class="n" href="/docs/graph/"><span>Next</span>Code graph</a></nav>
+  </main>
+  <nav class="dtoc" aria-label="On this page"><b>On this page</b><a href="#s1" data-s="s1">Files panel</a><a href="#s2" data-s="s2">Sections and outside folders</a><a href="#s3" data-s="s3">Editor</a><a href="#s4" data-s="s4">Supported files</a></nav>
+</div>
+<dialog class="dfind" aria-label="Search docs"><input type="text" placeholder="Search docs" aria-label="Search docs" autocomplete="off" spellcheck="false"><div class="dres"></div></dialog>
+<script defer src="/assets/docs.js"></script>
+<script defer src="/assets/scroll.js"></script>
+<!-- Cloudflare Web Analytics --><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "f6b2aa0abe4849d3be8090128d34ba5f"}'></script><!-- End Cloudflare Web Analytics -->
+</body>
+</html>

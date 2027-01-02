@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ergane — 오픈소스 AI 코딩 에이전트 워크스페이스</title>
+<meta name="description" content="Claude Code, Codex, Antigravity, OpenCode, Hermes를 한 화면에서 실행. 공유 컨텍스트, 메모리, 코드 그래프, 멀티 에이전트 오케스트레이션 지원. macOS 무료 오픈소스.">
+<link rel="canonical" href="https://ergane.work/ko/">
+<link rel="alternate" hreflang="en" href="https://ergane.work/">
+<link rel="alternate" hreflang="ko" href="https://ergane.work/ko/">
+<link rel="alternate" hreflang="x-default" href="https://ergane.work/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Ergane">
+<meta property="og:locale" content="ko_KR">
+<meta property="og:title" content="Ergane — 오픈소스 AI 코딩 에이전트 워크스페이스">
+<meta property="og:description" content="여러 에이전트, 하나의 흐름. Claude Code, Codex, Antigravity, OpenCode, Hermes를 위한 공유 컨텍스트와 메모리.">
+<meta property="og:url" content="https://ergane.work/ko/">
+<meta property="og:image" content="https://ergane.work/assets/og-image-ko.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Ergane — 오픈소스 AI 코딩 에이전트 워크스페이스">
+<meta name="twitter:description" content="여러 에이전트, 하나의 흐름. Claude Code, Codex, Antigravity, OpenCode, Hermes를 위한 공유 컨텍스트와 메모리.">
+<meta name="twitter:image" content="https://ergane.work/assets/og-image-ko.png">
+<link rel="icon" href="/assets/brand/icon-dark.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://ergane.work/#website","name":"Ergane","url":"https://ergane.work/","inLanguage":["en","ko"]},{"@type":"SoftwareApplication","@id":"https://ergane.work/#software","name":"Ergane","alternateName":"AgentBridge","url":"https://ergane.work/ko/","inLanguage":"ko","description":"Claude Code, Codex, Antigravity, OpenCode, Hermes를 한 화면에서 실행하고 컨텍스트와 메모리를 공유하는 오픈소스 AI 코딩 에이전트 워크스페이스.","applicationCategory":"DeveloperApplication","operatingSystem":"macOS 13.3+","softwareVersion":"0.13.0","license":"https://opensource.org/license/mit","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"sameAs":["https://github.com/h-taek/Ergane","https://marketplace.visualstudio.com/items?itemName=h-taek.ergane","https://open-vsx.org/extension/h-taek/ergane"]}]}</script>
+<script>(()=>{const q=new URLSearchParams(location.search).get('lang');if(q==='en'){try{localStorage.setItem('ergane-lang','en')}catch{}location.replace('/'+location.hash);return}if(q==='ko')history.replaceState(null,'','/ko/'+location.hash)})();</script>
+<link rel="preload" href="/assets/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/fonts/pretendard.css">
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/assets/board.css">
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+<div id="page" class="pg">
+<header class="top"><nav class="wrap">
+  <a href="/ko/brand/">브랜드</a><a href="#features">기능</a>
+  <a class="logo" href="#top"><img src="/assets/figure.svg" alt="">Ergane</a>
+  <a href="#agents">에이전트</a><a href="/ko/docs/">Docs</a>
+</nav><a class="btn off" id="topdl" href="/ko/docs/install/">다운로드</a></header>
+
+<section class="hero" id="top">
+  <div class="stagew">
+    <div class="fig"><img src="/assets/figure.svg" width="1024" height="1024" alt=""></div>
+    <div class="copy">
+      <h1>여러 에이전트, 하나의 흐름</h1>
+      <p class="lead">Claude Code, Codex, Antigravity, OpenCode, Hermes를 한 화면에서. 하나로 이어지는 컨텍스트와 메모리로, 같은 설명은 한 번만.</p>
+      <div class="cta"><a class="btn" href="/ko/docs/install/">다운로드</a><a class="btn line" href="https://github.com/h-taek/Ergane">GitHub에서 보기</a></div>
+      <p class="fine">macOS 13.3 이상의 Apple Silicon Mac 또는 Windows 11 x64. VS Code 익스텐션 제공.</p>
+    </div>
+  </div>
+  <div class="band">
+    <div class="player" id="player"><div class="rail" id="rail"><div class="htabs" role="tablist" id="htabs"><button role="tab" aria-selected="true">컨텍스트 공유</button><button role="tab" aria-selected="false">서브에이전트</button><button role="tab" aria-selected="false">코드 그래프</button><button role="tab" aria-selected="false">캐릭터 보드</button><button role="tab" aria-selected="false">클릭으로 수정 요청</button><button role="tab" aria-selected="false">SSH 원격</button></div>
+        <div class="track" id="track" role="slider" tabindex="0" aria-label="시연 진행" aria-valuemin="0"><span><i></i></span><span><i></i></span><span><i></i></span><span><i></i></span><span><i></i></span><span><i></i></span></div></div></div>
+    <div class="fit" id="herofit"><div class="app" id="hero"></div></div>
+  </div>
+</section>
+
+<section class="relay"><div class="wrap">
+  <h2>한 번의 설명, 모든 에이전트에</h2>
+  <div class="leg"><div class="who"><canvas width="26" height="30" data-h="claude" data-id="mem-1"></canvas><span><b>Claude Code</b>월요일</span></div><q>“내가 보기 전에는 커밋하지 마.”</q><p>한 번 말하면 메모리에 저장</p></div><div class="leg"><div class="who"><canvas width="26" height="30" data-h="codex" data-id="api-22"></canvas><span><b>Codex</b>수요일</span></div><q>“고쳤습니다. 커밋은 안 했으니 먼저 봐 주세요.”</q><p>다른 에이전트, 다른 세션에도 그대로</p></div><div class="leg"><div class="who"><canvas width="26" height="30" data-h="agy" data-id="form-9"></canvas><span><b>Antigravity</b>금요일</span></div><q>“파일 두 개를 바꿨고 커밋은 아직입니다. 확인해 주세요.”</q><p>반복 설명 없이</p></div>
+</div></section>
+
+<section id="features" class="split"><div class="wrap">
+  <h2>일을 나눠 맡기는 에이전트</h2>
+  <div class="weave">
+    <div class="say s1"><h3>서브에이전트</h3><p>대화 중에 다른 에이전트를 실행해 작업 위임. 진행 상황은 별도 탭에서, 결과 확인은 메인 에이전트가.</p></div>
+    <div class="wv a"><div class="fit"><div class="app wv-stage"></div></div></div>
+    <div class="wv b b0"><div class="fit"><div class="app crop wv-stage"></div></div><div class="tag"><b>Claude Code</b><code>fare-rules</code></div></div><div class="wv b b1"><div class="fit"><div class="app crop wv-stage"></div></div><div class="tag"><b>Codex</b><code>booking-api</code></div></div><div class="wv b b2"><div class="fit"><div class="app crop wv-stage"></div></div><div class="tag"><b>Antigravity</b><code>booking-ui</code></div></div>
+    <div class="say s2"><h3>격리 워크트리</h3><p>서브에이전트마다 별도의 Git 워크트리. 같은 파일도 서로 영향 없이 수정하고, 원하는 결과만 병합.</p></div>
+    <div class="wv c"><div class="fit"><div class="app wv-stage"></div></div></div>
+    <div class="say s3"><h3>오케스트레이션</h3><p>계획 하나를 여러 서브에이전트로 분배. 난이도, 모델 점수, 가격, 남은 사용량에 맞춘 모델 선택부터 다른 모델의 검토, 수정, 병합까지.</p></div>
+    <div class="melt" aria-hidden="true"><i></i><i></i><i></i></div>
+  </div>
+</div></section>
+
+<section class="sky" id="sky"><canvas></canvas><canvas class="over"></canvas><div class="wrap"><h2>고치기 전에 보이는 영향 범위</h2><p class="lead">파일과 함수의 관계를 한눈에. 고치기 전에 영향받는 곳과 돌려야 할 테스트까지 에이전트가 확인.</p>
+  <div class="wv g"><div class="fit"><div class="app crop" id="gask"></div></div></div></div>
+  <div class="trace"><b></b><span></span></div></section>
+
+<section><div class="wrap">
+  <h2>작업에 필요한 것을 한 화면에</h2>
+  <div class="cards"><div><div class="fit"><div class="app crop card-stage"></div></div><h3>분할 보기</h3><p>탭을 가장자리로 끌어 화면 분할. 세션, 터미널, 브라우저, 파일을 나란히.</p></div><div><div class="fit"><div class="app crop card-stage"></div></div><h3>통합 검색</h3><p>세션, 지난 대화, 파일, 명령까지 ⌘K 하나로.</p></div><div><div class="fit"><div class="app crop card-stage"></div></div><h3>Diff 리뷰</h3><p>변경된 줄에 메모를 남겨 바로 수정 요청.</p></div><div><div class="fit"><div class="app crop card-stage"></div></div><h3>GitHub 연동</h3><p>PR 확인부터 리뷰, 병합까지 앱 안에서.</p></div><div><div class="fit"><div class="app crop card-stage"></div></div><h3>브라우저 조작</h3><p>페이지를 직접 열고 클릭하며 결과를 확인하는 에이전트.</p></div><div><div class="fit"><div class="app crop card-stage"></div></div><h3>모바일 화면</h3><p>iOS 시뮬레이터와 Android 에뮬레이터를 에이전트와 한 화면에.</p></div><div><div class="fit"><div class="app crop card-stage"></div></div><h3>모니터</h3><p>오래 걸리는 작업의 진행 상황을 실시간 차트로.</p></div><div><div class="fit"><div class="app crop card-stage"></div></div><h3>사용량</h3><p>구독별 남은 사용량과 초기화 시각을 한눈에.</p></div><div><div class="fit"><div class="app crop card-stage"></div></div><h3>HTML 뷰어</h3><p>에이전트가 만든 HTML을 열고 클릭으로 수정 요청.</p></div></div>
+</div></section>
+
+<section class="weights" id="agents"><div class="wrap">
+  <h2>쓰던 에이전트, 쓰던 구독 그대로</h2>
+  <div class="own"><b>Claude Code</b><b>Codex</b><b>Antigravity</b><b>OpenCode</b><b>Hermes</b></div>
+  <p class="facts"><span>무료 오픈소스</span><span>추가 구독 없음</span><span>기록은 내 컴퓨터에</span></p>
+</div><div class="melt up" aria-hidden="true"><i></i><i></i><i></i></div></section>
+
+<section id="faq"><div class="wrap faq"><h2>FAQ</h2><div><details open><summary>무료인가요?</summary><p>무료 오픈소스(MIT 라이선스). 에이전트 구독료 외 추가 비용 없음.</p></details><details ><summary>계정이 필요한가요?</summary><p>별도 계정 없이 각 CLI의 기존 로그인 사용. Ergane 자체 서버 없음.</p></details><details ><summary>데이터는 어디에 저장되나요?</summary><p>컴퓨터의 ~/ergane 폴더. 메시지는 실행한 CLI의 서비스로만 전송.</p></details><details ><summary>어떤 환경에서 실행되나요?</summary><p>macOS 13.3 이상의 Apple Silicon Mac 또는 Windows 11 x64. Claude Code, Codex, Antigravity, OpenCode, Hermes 중 하나 이상 설치 필요.</p></details><details ><summary>데스크톱 앱과 VS Code 익스텐션은 무엇이 다른가요?</summary><p>세션, 컨텍스트, 메모리는 공통. 코드 그래프 화면, 브라우저, 모바일 화면, 모니터, GitHub, SSH 원격은 데스크톱 앱 전용.</p></details><details ><summary>AgentBridge 사용자는 무엇이 바뀌나요?</summary><p>AgentBridge의 새 이름이 Ergane입니다. 세션, 메모리, 설정은 첫 실행 시 자동 이전.</p></details></div></div></section>
+
+<footer class="finale" id="get"><div class="inner">
+  <img class="paint" src="/assets/loom.jpg" width="1536" height="1024" loading="lazy" alt="베틀로 천을 짜는 에르가네">
+  <div class="word" aria-hidden="true">Ergane</div>
+  <div class="wrap end">
+    <nav><b>VS Code용</b><a href="https://marketplace.visualstudio.com/items?itemName=h-taek.ergane">Marketplace</a><a href="https://open-vsx.org/extension/h-taek/ergane">Open VSX</a></nav>
+    <nav><b>프로젝트</b><a href="/ko/docs/">Docs</a><a href="/ko/brand/">브랜드</a><a href="https://github.com/h-taek/Ergane">GitHub</a><a href="https://github.com/h-taek/Ergane/releases">변경 내역</a><a href="https://github.com/h-taek/Ergane/issues">이슈</a><span>MIT License</span></nav>
+    <nav><b>언어</b><a href="/#get" lang="en" data-set-lang="en">English</a><a href="/ko/#get" lang="ko" data-set-lang="ko" aria-current="true">한국어</a></nav></div>
+</div></footer>
+<canvas id="thread" aria-hidden="true"></canvas>
+</div>
+<script defer src="/assets/icons.js"></script>
+<script defer src="/assets/board.js"></script>
+<script defer src="/assets/graph.js"></script>
+<script defer src="/assets/graph-night.js"></script>
+<script defer src="/assets/monitor.js"></script>
+<script defer src="/assets/scenes.js"></script>
+<script defer src="/assets/weave.js"></script>
+<script defer src="/assets/impact.js"></script>
+<script defer src="/assets/scroll.js"></script>
+<script defer src="/assets/thread.js"></script>
+<script defer src="/assets/home.js"></script>
+<!-- Cloudflare Web Analytics --><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "f6b2aa0abe4849d3be8090128d34ba5f"}'></script><!-- End Cloudflare Web Analytics -->
+</body>
+</html>

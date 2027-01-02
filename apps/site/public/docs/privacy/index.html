@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data and privacy — Ergane Docs</title>
+<meta name="description" content="Ergane needs no account and has no server of its own. Your work stays on your computer.">
+<link rel="canonical" href="https://ergane.work/docs/privacy/">
+<link rel="alternate" hreflang="en" href="https://ergane.work/docs/privacy/">
+<link rel="alternate" hreflang="ko" href="https://ergane.work/ko/docs/privacy/">
+<link rel="alternate" hreflang="x-default" href="https://ergane.work/docs/privacy/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Ergane">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="Data and privacy — Ergane Docs">
+<meta property="og:description" content="Ergane needs no account and has no server of its own. Your work stays on your computer.">
+<meta property="og:url" content="https://ergane.work/docs/privacy/">
+<meta property="og:image" content="https://ergane.work/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Data and privacy — Ergane Docs">
+<meta name="twitter:description" content="Ergane needs no account and has no server of its own. Your work stays on your computer.">
+<meta name="twitter:image" content="https://ergane.work/assets/og-image.png">
+<link rel="icon" href="/assets/brand/icon-dark.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Ergane","item":"https://ergane.work/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://ergane.work/docs/overview/"},{"@type":"ListItem","position":3,"name":"Data and privacy","item":"https://ergane.work/docs/privacy/"}]},{"@type":"TechArticle","headline":"Data and privacy","description":"Ergane needs no account and has no server of its own. Your work stays on your computer.","inLanguage":"en","url":"https://ergane.work/docs/privacy/","isPartOf":{"@id":"https://ergane.work/#website"}}]}</script>
+<link rel="stylesheet" href="/assets/fonts/pretendard.css">
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="stylesheet" href="/assets/docs.css">
+</head>
+<body class="docs">
+<header class="dhead"><div>
+  <a class="dlogo" href="/"><img src="/assets/figure.svg" alt="">Ergane <span>Docs</span></a>
+  <button class="dsearch" aria-label="Search docs"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><span>Search docs</span></button>
+  <nav class="dlinks"><a href="https://github.com/h-taek/Ergane">GitHub</a><a class="get" href="/docs/install/">Download</a></nav>
+  <button class="dmenu" aria-label="Menu" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+</div></header>
+<div class="dwrap">
+  <nav class="dnav" aria-label="Docs"><h2>Get started</h2><a href="/docs/overview/" data-id="overview">Overview</a><a href="/docs/install/" data-id="install">Install</a><a href="/docs/quickstart/" data-id="quickstart">Quickstart</a><h2>Basics</h2><a href="/docs/sessions/" data-id="sessions">Sessions</a><a href="/docs/layout/" data-id="layout">Tabs and split view</a><a href="/docs/board/" data-id="board">Character board</a><a href="/docs/search/" data-id="search">Search and command palette</a><a href="/docs/attachments/" data-id="attachments">Attachments</a><h2>Context and memory</h2><a href="/docs/context/" data-id="context">Working context</a><a href="/docs/memory/" data-id="memory">Memory</a><h2>Multiple agents</h2><a href="/docs/subagents/" data-id="subagents">Subagents</a><a href="/docs/worktrees/" data-id="worktrees">Isolated worktrees</a><a href="/docs/orchestration/" data-id="orchestration">Orchestration</a><h2>Developer tools</h2><a href="/docs/files/" data-id="files">Files and editor</a><a href="/docs/graph/" data-id="graph">Code graph</a><a href="/docs/git/" data-id="git">Git and diffs</a><a href="/docs/github/" data-id="github">GitHub</a><a href="/docs/browser/" data-id="browser">Browser</a><a href="/docs/mobile/" data-id="mobile">Mobile screens</a><a href="/docs/monitor/" data-id="monitor">Monitor</a><h2>Remote</h2><a href="/docs/ssh/" data-id="ssh">SSH remote</a><h2>Reference</h2><a href="/docs/vscode/" data-id="vscode">VS Code extension</a><a href="/docs/settings/" data-id="settings">Settings</a><a href="/docs/shortcuts/" data-id="shortcuts">Keyboard shortcuts</a><a href="/docs/cli/" data-id="cli">ergane command</a><a href="/docs/privacy/" data-id="privacy" aria-current="page">Data and privacy</a><a href="/docs/troubleshooting/" data-id="troubleshooting">Troubleshooting</a></nav>
+  <main class="dmain">
+    <p class="crumb">Reference</p>
+    <h1>Data and privacy</h1>
+    <p class="lead">Ergane needs no account and has no server of its own. Your work stays on your computer.</p>
+    <div class="dbody"><h2 id="s1"><a href="#s1">Where data is stored</a></h2><div class="dtable"><table><thead><tr><th>Location</th><th>Contents</th></tr></thead><tbody><tr><td><code>~/ergane/workspaces</code></td><td>Conversations, summaries, snapshots, the code graph index, and isolated worktrees for each project</td></tr><tr><td><code>~/ergane/global</code></td><td>Memory</td></tr><tr><td><code>~/ergane/attachments</code></td><td>Attachments</td></tr><tr><td><code>~/ergane/settings.json</code></td><td>Settings</td></tr><tr><td><code>~/Library/Application Support/com.h-taek.ergane</code> (macOS), <code>%APPDATA%\com.h-taek.ergane</code> (Windows)</td><td>Desktop app settings and window state</td></tr></tbody></table></div><p>Conversations and memories are plain files and are not encrypted.</p><h2 id="s2"><a href="#s2">What leaves your computer</a></h2><div class="dtable"><table><thead><tr><th>Destination</th><th>When</th></tr></thead><tbody><tr><td>Each CLI's model provider</td><td>When sessions, subagents, or summaries run</td></tr><tr><td>Anthropic, OpenAI, Google</td><td>When checking remaining usage</td></tr><tr><td>GitHub</td><td>App updates, the GitHub panel, and Git pushes</td></tr><tr><td>llm-stats.com</td><td>When an agent looks up model scores</td></tr></tbody></table></div><aside class="dnote note"><b class="k">Note</b>When a different harness reads your context or memory, that content is sent to that harness's model provider.</aside><h2 id="s3"><a href="#s3">What is deleted automatically</a></h2><ul><li>Attachments: after 30 days</li><li>Session terminal output: 7 days after last use. The conversation is kept and you can still resume it</li><li>Snapshots: oldest first, once you pass the limit</li></ul><h2 id="s4"><a href="#s4">What Ergane adds to CLI settings</a></h2><p>Ergane adds hooks and skills to each CLI's global settings so it can save conversations and agents can run its commands. It does not add files to your project folders.</p><div class="dtable"><table><thead><tr><th>Harness</th><th>Location</th></tr></thead><tbody><tr><td>Claude Code</td><td><code>~/.claude/settings.json</code>, <code>~/.claude/skills</code></td></tr><tr><td>Codex</td><td><code>~/.codex</code>, <code>~/.agents/skills</code></td></tr><tr><td>Antigravity</td><td><code>~/.gemini/config</code></td></tr><tr><td>OpenCode</td><td><code>~/.config/opencode/plugins</code>, <code>~/.config/opencode/skills</code></td></tr><tr><td>Hermes</td><td><code>~/.hermes/plugins/ergane</code>, <code>~/.hermes/skills</code>, <code>~/.hermes/config.yaml</code> (on Windows, under <code>%LOCALAPPDATA%\hermes</code>)</td></tr></tbody></table></div><h2 id="s5"><a href="#s5">Remove Ergane completely</a></h2><ol><li>Quit Ergane and close every open IDE window.</li><li>Run <code>~/ergane/bin/ergane uninstall</code> in a terminal (on Windows, <code>~/ergane/bin/ergane.exe uninstall</code>) to remove what Ergane added to CLI settings.</li><li>Delete the app and the extension.</li><li>To delete conversations and memory too, delete the <code>~/ergane</code> folder.</li></ol></div>
+    <nav class="dnext"><a href="/docs/cli/"><span>Previous</span>ergane command</a><a class="n" href="/docs/troubleshooting/"><span>Next</span>Troubleshooting</a></nav>
+  </main>
+  <nav class="dtoc" aria-label="On this page"><b>On this page</b><a href="#s1" data-s="s1">Where data is stored</a><a href="#s2" data-s="s2">What leaves your computer</a><a href="#s3" data-s="s3">What is deleted automatically</a><a href="#s4" data-s="s4">What Ergane adds to CLI settings</a><a href="#s5" data-s="s5">Remove Ergane completely</a></nav>
+</div>
+<dialog class="dfind" aria-label="Search docs"><input type="text" placeholder="Search docs" aria-label="Search docs" autocomplete="off" spellcheck="false"><div class="dres"></div></dialog>
+<script defer src="/assets/docs.js"></script>
+<script defer src="/assets/scroll.js"></script>
+<!-- Cloudflare Web Analytics --><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "f6b2aa0abe4849d3be8090128d34ba5f"}'></script><!-- End Cloudflare Web Analytics -->
+</body>
+</html>

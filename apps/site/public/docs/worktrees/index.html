@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Isolated worktrees — Ergane Docs</title>
+<meta name="description" content="Give each subagent its own Git worktree so several agents can edit the same files independently.">
+<link rel="canonical" href="https://ergane.work/docs/worktrees/">
+<link rel="alternate" hreflang="en" href="https://ergane.work/docs/worktrees/">
+<link rel="alternate" hreflang="ko" href="https://ergane.work/ko/docs/worktrees/">
+<link rel="alternate" hreflang="x-default" href="https://ergane.work/docs/worktrees/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Ergane">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="Isolated worktrees — Ergane Docs">
+<meta property="og:description" content="Give each subagent its own Git worktree so several agents can edit the same files independently.">
+<meta property="og:url" content="https://ergane.work/docs/worktrees/">
+<meta property="og:image" content="https://ergane.work/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Isolated worktrees — Ergane Docs">
+<meta name="twitter:description" content="Give each subagent its own Git worktree so several agents can edit the same files independently.">
+<meta name="twitter:image" content="https://ergane.work/assets/og-image.png">
+<link rel="icon" href="/assets/brand/icon-dark.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Ergane","item":"https://ergane.work/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://ergane.work/docs/overview/"},{"@type":"ListItem","position":3,"name":"Isolated worktrees","item":"https://ergane.work/docs/worktrees/"}]},{"@type":"TechArticle","headline":"Isolated worktrees","description":"Give each subagent its own Git worktree so several agents can edit the same files independently.","inLanguage":"en","url":"https://ergane.work/docs/worktrees/","isPartOf":{"@id":"https://ergane.work/#website"}}]}</script>
+<link rel="stylesheet" href="/assets/fonts/pretendard.css">
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/assets/board.css">
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="stylesheet" href="/assets/docs.css">
+</head>
+<body class="docs">
+<header class="dhead"><div>
+  <a class="dlogo" href="/"><img src="/assets/figure.svg" alt="">Ergane <span>Docs</span></a>
+  <button class="dsearch" aria-label="Search docs"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><span>Search docs</span></button>
+  <nav class="dlinks"><a href="https://github.com/h-taek/Ergane">GitHub</a><a class="get" href="/docs/install/">Download</a></nav>
+  <button class="dmenu" aria-label="Menu" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+</div></header>
+<div class="dwrap">
+  <nav class="dnav" aria-label="Docs"><h2>Get started</h2><a href="/docs/overview/" data-id="overview">Overview</a><a href="/docs/install/" data-id="install">Install</a><a href="/docs/quickstart/" data-id="quickstart">Quickstart</a><h2>Basics</h2><a href="/docs/sessions/" data-id="sessions">Sessions</a><a href="/docs/layout/" data-id="layout">Tabs and split view</a><a href="/docs/board/" data-id="board">Character board</a><a href="/docs/search/" data-id="search">Search and command palette</a><a href="/docs/attachments/" data-id="attachments">Attachments</a><h2>Context and memory</h2><a href="/docs/context/" data-id="context">Working context</a><a href="/docs/memory/" data-id="memory">Memory</a><h2>Multiple agents</h2><a href="/docs/subagents/" data-id="subagents">Subagents</a><a href="/docs/worktrees/" data-id="worktrees" aria-current="page">Isolated worktrees</a><a href="/docs/orchestration/" data-id="orchestration">Orchestration</a><h2>Developer tools</h2><a href="/docs/files/" data-id="files">Files and editor</a><a href="/docs/graph/" data-id="graph">Code graph</a><a href="/docs/git/" data-id="git">Git and diffs</a><a href="/docs/github/" data-id="github">GitHub</a><a href="/docs/browser/" data-id="browser">Browser</a><a href="/docs/mobile/" data-id="mobile">Mobile screens</a><a href="/docs/monitor/" data-id="monitor">Monitor</a><h2>Remote</h2><a href="/docs/ssh/" data-id="ssh">SSH remote</a><h2>Reference</h2><a href="/docs/vscode/" data-id="vscode">VS Code extension</a><a href="/docs/settings/" data-id="settings">Settings</a><a href="/docs/shortcuts/" data-id="shortcuts">Keyboard shortcuts</a><a href="/docs/cli/" data-id="cli">ergane command</a><a href="/docs/privacy/" data-id="privacy">Data and privacy</a><a href="/docs/troubleshooting/" data-id="troubleshooting">Troubleshooting</a></nav>
+  <main class="dmain">
+    <p class="crumb">Multiple agents</p>
+    <h1>Isolated worktrees</h1>
+    <p class="lead">Give each subagent its own Git worktree so several agents can edit the same files independently.</p>
+    <div class="dbody"><figure class="ddemo"><div class="fit" role="img"><div class="app" data-set="TOUR" data-k="4"></div></div></figure><h2 id="s1"><a href="#s1">Use worktrees</a></h2><div class="dcode"><pre tabindex="0"><code>Start two subagents in worktrees and build option A and option B.</code></pre><button aria-label="Copy"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div><p>Each subagent gets a worktree and an <code>ergane/&lt;name&gt;</code> branch from the current commit. Files in your original folder do not change.</p><aside class="dnote note"><b class="k">Note</b>Uncommitted changes and files ignored by Git are not included in the worktree, and dependencies are not installed.</aside><h2 id="s2"><a href="#s2">See the changes</a></h2><p>When you select a subagent's tab, the <b>Git</b> panel shows the changes in its worktree.</p><h2 id="s3"><a href="#s3">Merge</a></h2><div class="dcode"><pre tabindex="0"><code>Merge the one Codex made.</code></pre><button aria-label="Copy"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div><p>The changes are applied to your original folder.</p><ul><li>Either everything is applied or nothing is. If there is a conflict, your folder is left unchanged and the conflicting files are listed.</li><li>Nothing is committed. Review the changes and commit them yourself.</li><li>You cannot merge only some of the files.</li></ul></div>
+    <nav class="dnext"><a href="/docs/subagents/"><span>Previous</span>Subagents</a><a class="n" href="/docs/orchestration/"><span>Next</span>Orchestration</a></nav>
+  </main>
+  <nav class="dtoc" aria-label="On this page"><b>On this page</b><a href="#s1" data-s="s1">Use worktrees</a><a href="#s2" data-s="s2">See the changes</a><a href="#s3" data-s="s3">Merge</a></nav>
+</div>
+<dialog class="dfind" aria-label="Search docs"><input type="text" placeholder="Search docs" aria-label="Search docs" autocomplete="off" spellcheck="false"><div class="dres"></div></dialog>
+<script defer src="/assets/icons.js"></script>
+<script defer src="/assets/board.js"></script>
+<script defer src="/assets/graph.js"></script>
+<script defer src="/assets/monitor.js"></script>
+<script defer src="/assets/scenes.js"></script>
+<script defer src="/assets/docs.js"></script>
+<script defer src="/assets/scroll.js"></script>
+<!-- Cloudflare Web Analytics --><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "f6b2aa0abe4849d3be8090128d34ba5f"}'></script><!-- End Cloudflare Web Analytics -->
+</body>
+</html>

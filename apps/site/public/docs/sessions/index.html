@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sessions — Ergane Docs</title>
+<meta name="description" content="A session is one conversation with a harness. Each session has its own tab, and you can close it and resume later.">
+<link rel="canonical" href="https://ergane.work/docs/sessions/">
+<link rel="alternate" hreflang="en" href="https://ergane.work/docs/sessions/">
+<link rel="alternate" hreflang="ko" href="https://ergane.work/ko/docs/sessions/">
+<link rel="alternate" hreflang="x-default" href="https://ergane.work/docs/sessions/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Ergane">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="Sessions — Ergane Docs">
+<meta property="og:description" content="A session is one conversation with a harness. Each session has its own tab, and you can close it and resume later.">
+<meta property="og:url" content="https://ergane.work/docs/sessions/">
+<meta property="og:image" content="https://ergane.work/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Sessions — Ergane Docs">
+<meta name="twitter:description" content="A session is one conversation with a harness. Each session has its own tab, and you can close it and resume later.">
+<meta name="twitter:image" content="https://ergane.work/assets/og-image.png">
+<link rel="icon" href="/assets/brand/icon-dark.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Ergane","item":"https://ergane.work/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://ergane.work/docs/overview/"},{"@type":"ListItem","position":3,"name":"Sessions","item":"https://ergane.work/docs/sessions/"}]},{"@type":"TechArticle","headline":"Sessions","description":"A session is one conversation with a harness. Each session has its own tab, and you can close it and resume later.","inLanguage":"en","url":"https://ergane.work/docs/sessions/","isPartOf":{"@id":"https://ergane.work/#website"}}]}</script>
+<link rel="stylesheet" href="/assets/fonts/pretendard.css">
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="stylesheet" href="/assets/docs.css">
+</head>
+<body class="docs">
+<header class="dhead"><div>
+  <a class="dlogo" href="/"><img src="/assets/figure.svg" alt="">Ergane <span>Docs</span></a>
+  <button class="dsearch" aria-label="Search docs"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><span>Search docs</span></button>
+  <nav class="dlinks"><a href="https://github.com/h-taek/Ergane">GitHub</a><a class="get" href="/docs/install/">Download</a></nav>
+  <button class="dmenu" aria-label="Menu" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+</div></header>
+<div class="dwrap">
+  <nav class="dnav" aria-label="Docs"><h2>Get started</h2><a href="/docs/overview/" data-id="overview">Overview</a><a href="/docs/install/" data-id="install">Install</a><a href="/docs/quickstart/" data-id="quickstart">Quickstart</a><h2>Basics</h2><a href="/docs/sessions/" data-id="sessions" aria-current="page">Sessions</a><a href="/docs/layout/" data-id="layout">Tabs and split view</a><a href="/docs/board/" data-id="board">Character board</a><a href="/docs/search/" data-id="search">Search and command palette</a><a href="/docs/attachments/" data-id="attachments">Attachments</a><h2>Context and memory</h2><a href="/docs/context/" data-id="context">Working context</a><a href="/docs/memory/" data-id="memory">Memory</a><h2>Multiple agents</h2><a href="/docs/subagents/" data-id="subagents">Subagents</a><a href="/docs/worktrees/" data-id="worktrees">Isolated worktrees</a><a href="/docs/orchestration/" data-id="orchestration">Orchestration</a><h2>Developer tools</h2><a href="/docs/files/" data-id="files">Files and editor</a><a href="/docs/graph/" data-id="graph">Code graph</a><a href="/docs/git/" data-id="git">Git and diffs</a><a href="/docs/github/" data-id="github">GitHub</a><a href="/docs/browser/" data-id="browser">Browser</a><a href="/docs/mobile/" data-id="mobile">Mobile screens</a><a href="/docs/monitor/" data-id="monitor">Monitor</a><h2>Remote</h2><a href="/docs/ssh/" data-id="ssh">SSH remote</a><h2>Reference</h2><a href="/docs/vscode/" data-id="vscode">VS Code extension</a><a href="/docs/settings/" data-id="settings">Settings</a><a href="/docs/shortcuts/" data-id="shortcuts">Keyboard shortcuts</a><a href="/docs/cli/" data-id="cli">ergane command</a><a href="/docs/privacy/" data-id="privacy">Data and privacy</a><a href="/docs/troubleshooting/" data-id="troubleshooting">Troubleshooting</a></nav>
+  <main class="dmain">
+    <p class="crumb">Basics</p>
+    <h1>Sessions</h1>
+    <p class="lead">A session is one conversation with a harness. Each session has its own tab, and you can close it and resume later.</p>
+    <div class="dbody"><h2 id="s1"><a href="#s1">Open a new session</a></h2><p>Press <kbd>⌘</kbd><kbd>N</kbd>, <kbd>Ctrl</kbd><kbd>N</kbd> or select <b>New session</b> in the left panel.</p><div class="dtable"><table><thead><tr><th>Option</th><th>Description</th></tr></thead><tbody><tr><td>Folder</td><td>The project to work in. Defaults to <b>No folder</b></td></tr><tr><td>Harness</td><td>Claude, Codex, Antigravity, OpenCode, or Hermes. Harnesses that are not installed cannot be selected</td></tr><tr><td>Model</td><td><b>Default</b> uses the model set in the CLI</td></tr><tr><td>Reasoning effort</td><td>Shows only the levels the model supports</td></tr></tbody></table></div><p>To open a session without a first prompt, select <b>+</b> next to a project name and choose a harness.</p><aside class="dnote note"><b class="k">Note</b><b>No folder</b> sessions run in <code>~/ergane/scratchpad</code> and share one context and project memory. Find them under <b>Recent</b> in the left panel.</aside><h2 id="s2"><a href="#s2">Session status</a></h2><p>The left panel, tabs, and character board show the status of each session.</p><div class="dtable"><table><thead><tr><th>Status</th><th>Meaning</th></tr></thead><tbody><tr><td>Working</td><td>The agent is responding</td></tr><tr><td>Done</td><td>The response finished and you have not checked it yet</td></tr><tr><td>Failed</td><td>The response stopped due to an error, such as a usage limit or API error</td></tr><tr><td>Unknown</td><td>No output for over a minute during a response. The agent may be waiting for approval</td></tr><tr><td>Idle</td><td>Nothing new</td></tr></tbody></table></div><h2 id="s3"><a href="#s3">Resume a session</a></h2><p>Select a closed session in the left panel. Ergane uses the CLI's own resume feature to load the conversation. When you reopen the app, your last projects and tabs are restored.</p><h2 id="s4"><a href="#s4">Rename a session</a></h2><p>Right-click a session and select <b>Rename</b>. The name stored in the CLI changes too.</p><h2 id="s5"><a href="#s5">Close and delete</a></h2><p>Closing a tab ends the session but keeps its history. If the same session is open in several windows, it ends when you close its tab in the last one. Ergane asks for confirmation before it closes a session that is still working.</p><p>To remove a session completely, right-click it and select <b>Delete session</b>.</p><aside class="dnote warn"><b class="k">Warning</b>Deleting a session also deletes the conversation stored in the CLI, its subagents, isolated worktrees, and attachments. This cannot be undone. Conversations already saved to the project context remain.</aside></div>
+    <nav class="dnext"><a href="/docs/quickstart/"><span>Previous</span>Quickstart</a><a class="n" href="/docs/layout/"><span>Next</span>Tabs and split view</a></nav>
+  </main>
+  <nav class="dtoc" aria-label="On this page"><b>On this page</b><a href="#s1" data-s="s1">Open a new session</a><a href="#s2" data-s="s2">Session status</a><a href="#s3" data-s="s3">Resume a session</a><a href="#s4" data-s="s4">Rename a session</a><a href="#s5" data-s="s5">Close and delete</a></nav>
+</div>
+<dialog class="dfind" aria-label="Search docs"><input type="text" placeholder="Search docs" aria-label="Search docs" autocomplete="off" spellcheck="false"><div class="dres"></div></dialog>
+<script defer src="/assets/docs.js"></script>
+<script defer src="/assets/scroll.js"></script>
+<!-- Cloudflare Web Analytics --><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "f6b2aa0abe4849d3be8090128d34ba5f"}'></script><!-- End Cloudflare Web Analytics -->
+</body>
+</html>

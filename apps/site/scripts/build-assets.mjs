@@ -16,14 +16,14 @@ for (const f of files) {
 }
 fs.writeFileSync(`${OUT}/app.src.css`, `${frames}\n.app {\n${body}\n}\n`);
 const esb = path.join('node_modules/.pnpm', fs.readdirSync('node_modules/.pnpm').filter((d) => d.startsWith('esbuild@')).sort().at(-1), 'node_modules/esbuild/bin/esbuild');
-execFileSync(esb, [`${OUT}/app.src.css`, '--target=safari16', `--outfile=${OUT}/app.css`], { stdio: 'inherit' });
+execFileSync(esb, [`${OUT}/app.src.css`, '--minify', '--target=safari16', `--outfile=${OUT}/app.css`], { stdio: 'inherit' });
 fs.unlinkSync(`${OUT}/app.src.css`);
 // graph.js = 데스크톱 앱의 코드 그래프 배치와 그리기 코드. 시연이 그대로 돌린다.
 execFileSync(esb, ['--bundle', '--minify', '--format=iife', '--global-name=GRAPH', '--target=safari16', `--outfile=${OUT}/graph.js`], { input: `export { GraphScene } from './${SRC}screens/graph/scene'; export { createLayout } from './${SRC}screens/graph/layout'; export { folderOf } from './${SRC}screens/graph/style';`, stdio: ['pipe', 'inherit', 'inherit'] });
 // board.js · board.css = 데스크톱과 익스텐션이 함께 쓰는 캐릭터 보드
 const UI = 'packages/ui/src/board';
-execFileSync(esb, ['--bundle', '--format=iife', '--target=safari16', `--outfile=${OUT}/board.js`], { input: `import { mountBoard } from './${UI}/board'; import { drawSprite } from './${UI}/boardSprites'; import { hatFor } from './${UI}/boardHats'; Object.assign(window, { mountBoard, drawSprite, hatFor });`, stdio: ['pipe', 'inherit', 'inherit'] });
-execFileSync(esb, [`${UI}/board.css`, '--target=safari16', `--outfile=${OUT}/board.css`], { stdio: 'inherit' });
+execFileSync(esb, ['--bundle', '--minify', '--format=iife', '--target=safari16', `--outfile=${OUT}/board.js`], { input: `import { mountBoard } from './${UI}/board'; import { drawSprite } from './${UI}/boardSprites'; import { hatFor } from './${UI}/boardHats'; Object.assign(window, { mountBoard, drawSprite, hatFor });`, stdio: ['pipe', 'inherit', 'inherit'] });
+execFileSync(esb, [`${UI}/board.css`, '--minify', '--target=safari16', `--outfile=${OUT}/board.css`], { stdio: 'inherit' });
 // monitor.js = 데스크톱 앱의 모니터 카드(Cards.tsx)와 칸 배치(layout.ts). 시연은 항목만 넘긴다. 문구는 모니터 것만 싣는다
 {
   const desk = path.resolve('apps/desktop'), req = createRequire(`${desk}/package.json`), load = async (n) => (await import(pathToFileURL(req.resolve(n)).href));

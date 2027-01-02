@@ -1,21 +1,13 @@
-// 실: 명주실 수백 올이 흩어져 있다가 한 줄기로 모인다. 한 올마다 3차원 위치와 결 방향을 셈해 빛을 받는다(Kajiya-Kay).
-// 한 가닥으로 시작해 에이전트 카드를 지날 때마다 그 색의 가닥이 더해진다. 스크롤만큼 풀려 나온다.
-function silk(canvas, pg, waypoints, still) {
-  const gl = canvas.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: true }); if (!gl) return;
-  const STEP = 8, N = 600, PAD = 220;
-  const common = `#version 300 es
+function silk(T,Y,mt,et){const t=T.getContext("webgl2",{antialias:!0,alpha:!0,premultipliedAlpha:!0});if(!t)return;const w=8,ut=600,ot=220,it=`#version 300 es
 precision highp float; precision highp int;
 uniform highp sampler2D path; uniform int count, first; uniform float time, tip, k; uniform vec2 view, joins; uniform float top; uniform vec3 cut; uniform vec2 born;
-float h(float n){ return fract(sin(n*127.1+11.7)*43758.5453); }`;
-  // cut = 베틀 가로대의 높이, 가운데, 기울기. 실은 가로대 선에서 끝난다
-  const fade = `
-float fade(vec2 p){ float y = cut.x + cut.z*(p.x-cut.y); return 1.-smoothstep(y-6., y+5., p.y); }`;
-  const body = `
-// 세 갈래로 갈라질 때 갈래마다 옆으로 비키는 거리
+float h(float n){ return fract(sin(n*127.1+11.7)*43758.5453); }`,nt=`
+float fade(vec2 p){ float y = cut.x + cut.z*(p.x-cut.y); return 1.-smoothstep(y-6., y+5., p.y); }`,pt=`
+// \uC138 \uAC08\uB798\uB85C \uAC08\uB77C\uC9C8 \uB54C \uAC08\uB798\uB9C8\uB2E4 \uC606\uC73C\uB85C \uBE44\uD0A4\uB294 \uAC70\uB9AC
 float off(int i, int g){ vec2 e = texelFetch(path, ivec2(clamp(i, 0, count-1),2), 0).xy; return g==0 ? -e.x : g==2 ? e.y : 0.; }
 vec3 at(int i, float f, int g){
   i = clamp(i, 0, count-1); vec4 p = texelFetch(path, ivec2(i,0), 0); vec4 st = texelFetch(path, ivec2(i,1), 0); float open = st.x;
-  float s = float(i)*${STEP}.0, a = h(f), b = h(f+.31), c = h(f+.73), t = time;
+  float s = float(i)*${w}.0, a = h(f), b = h(f+.31), c = h(f+.73), t = time;
   float loose = exp(-max(0., tip-s)/110.); open += loose*46.*k;
   float plies = smoothstep(joins.x-12., joins.x+12., float(i));
   float A = (s+85.*sin(s/290.)+30.*sin(s/127.))/(80.*k) - t*.35 + float(g)*2.0944, B = A*1.9 + a*6.283, r = sqrt(b);
@@ -24,17 +16,16 @@ vec3 at(int i, float f, int g){
   float wave = sin(s/(150.+190.*b)+c*6.283+t*(.25+.3*a))*.5 + sin(s/(61.+70.*c)+a*6.283-t*.4)*.16;
   o.x += open*(side + wave*.55); o.y += open*.5*cos(s/210.+b*6.283+t*.2);
   if (c > .91) { o.x += k*20.*sin(s/(90.+80.*a)+b*6.283+t*.5); o.y += k*14.*cos(s/110.+a*6.283); }
-  float u = a+b+c, rank = u<1. ? u*u*u/6. : u<2. ? (-2.*u*u*u+9.*u*u-9.*u+3.)/6. : 1.-pow(3.-u,3.)/6.; // 다발 안의 순서 그대로 펼쳐 서로 엇갈리지 않는다
+  float u = a+b+c, rank = u<1. ? u*u*u/6. : u<2. ? (-2.*u*u*u+9.*u*u-9.*u+3.)/6. : 1.-pow(3.-u,3.)/6.; // \uB2E4\uBC1C \uC548\uC758 \uC21C\uC11C \uADF8\uB300\uB85C \uD3BC\uCCD0 \uC11C\uB85C \uC5C7\uAC08\uB9AC\uC9C0 \uC54A\uB294\uB2E4
   o = mix(o, vec2((rank-.5)*st.x*2.2 + sin(s/90.+t*.8+a*6.283)*.6, (h(f+.47)-.5)*16.), st.z);
-  // 갈래는 저마다의 길과 그 직각을 쓴다
+  // \uAC08\uB798\uB294 \uC800\uB9C8\uB2E4\uC758 \uAE38\uACFC \uADF8 \uC9C1\uAC01\uC744 \uC4F4\uB2E4
   vec4 sp = texelFetch(path, ivec2(i,2), 0); o.x += k*11.*sin(s/(170.+45.*float(g))+float(g)*2.4+t*.12)*smoothstep(0.,120.,sp.x);
   if (sp.x+sp.y > .5) { vec2 T = vec2(p.w,-p.z)*48. + vec2(off(i+3,g)-off(i-3,g), 0.); p.zw = normalize(vec2(-T.y, T.x)); }
   return vec3(p.xy + p.zw*o.x + vec2(off(i,g), 0.), o.y);
-}`;
-  const thread = [common + body + `
+}`,xt=[it+pt+`
 out vec4 color; out vec2 pos;
 void main(){
-  int f = gl_InstanceID, i = first + gl_VertexID/2, g = f%3; float id = float(f), a = h(id+.17), b = h(id+.57), s = float(i)*${STEP}.0;
+  int f = gl_InstanceID, i = first + gl_VertexID/2, g = f%3; float id = float(f), a = h(id+.17), b = h(id+.57), s = float(i)*${w}.0;
   vec3 p = at(i,id,g), q = at(i+1,id,g), T = normalize(q-p+vec3(0,.0001,0)); vec2 n = normalize(vec2(-T.y,T.x)+1e-5);
   vec2 way = texelFetch(path, ivec2(min(i,count-1),1), 0).xy; float open = way.x;
   float w = mix(.75,1.55,b*b)*(1.-.3*smoothstep(60.,300.,open));
@@ -51,82 +42,21 @@ void main(){
   float end = tip - h(id+.41)*300.*k, vis = smoothstep(0.,70.,end-s);
   if (g>0 && float(i) < (g==1?joins.x:joins.y)) vis = 0.;
   float al = vis*mix(1.,.72,smoothstep(50.,420.,open)*(1.-texelFetch(path, ivec2(min(i,count-1),1), 0).z))*smoothstep(0.,60.,s);
-  // 뭉친 다발은 투명도를 낮춰도 겹쳐서 진해 보인다. 색을 바탕색으로 섞어 고르게 옅어지게 한다
+  // \uBB49\uCE5C \uB2E4\uBC1C\uC740 \uD22C\uBA85\uB3C4\uB97C \uB0AE\uCDB0\uB3C4 \uACB9\uCCD0\uC11C \uC9C4\uD574 \uBCF4\uC778\uB2E4. \uC0C9\uC744 \uBC14\uD0D5\uC0C9\uC73C\uB85C \uC11E\uC5B4 \uACE0\uB974\uAC8C \uC605\uC5B4\uC9C0\uAC8C \uD55C\uB2E4
   float tied = smoothstep(60.,20.,way.x); col = mix(col, mix(vec3(.043), col, pow(max(0., .5+sin(asin(clamp(1.-2.*way.y,-1.,1.))/3.)), 1.25)), tied); al *= mix(1.-way.y, smoothstep(0., .05, 1.-way.y), tied); 
-  al *= smoothstep(0., .6, (p.y-born.x)/born.y - h(id+.61)*.4); // 올마다 다른 높이에서 어둠 속으로부터 떠오른다
+  al *= smoothstep(0., .6, (p.y-born.x)/born.y - h(id+.61)*.4); // \uC62C\uB9C8\uB2E4 \uB2E4\uB978 \uB192\uC774\uC5D0\uC11C \uC5B4\uB460 \uC18D\uC73C\uB85C\uBD80\uD130 \uB5A0\uC624\uB978\uB2E4
   pos = p.xy; color = vec4(col,1.)*al;
   gl_Position = vec4(p.x/view.x*2.-1., 1.-(p.y-top)/view.y*2., -p.z/900., 1.);
-}`, `#version 300 es
-precision highp float; uniform vec3 cut; in vec4 color; in vec2 pos; out vec4 o;${fade}
-void main(){ o = color*fade(pos); if (o.a < .002) discard; }`];
-  // 실 둘레에 번지는 빛
-  const glow = [common + fade + `
+}`,`#version 300 es
+precision highp float; uniform vec3 cut; in vec4 color; in vec2 pos; out vec4 o;${nt}
+void main(){ o = color*fade(pos); if (o.a < .002) discard; }`],vt=[it+nt+`
 out vec2 uv; out vec4 color;
 void main(){
-  int i = min(first + gl_VertexID/2, count-1); vec4 p = texelFetch(path, ivec2(i,0), 0); float open = texelFetch(path, ivec2(i,1), 0).x, s = float(i)*${STEP}.0, d = gl_VertexID%2==0 ? -1. : 1.;
+  int i = min(first + gl_VertexID/2, count-1); vec4 p = texelFetch(path, ivec2(i,0), 0); float open = texelFetch(path, ivec2(i,1), 0).x, s = float(i)*${w}.0, d = gl_VertexID%2==0 ? -1. : 1.;
   float w = 74.*k + open*.7; vec2 q = p.xy + p.zw*d*w; uv = vec2(d,0.);
   vec3 c = vec3(.95,.5,.3); if (float(i)>joins.x) c = mix(c,vec3(.35,.5,1.),.55); if (float(i)>joins.y) c = mix(c,vec3(.6,.4,1.),.4);
   vec4 sp = texelFetch(path, ivec2(i,2), 0); c = mix(c, vec3(.95,.62,.28), sp.z);
   color = vec4(c,0.)*.17*(1.-smoothstep(0.,70.,sp.x))*(1.-texelFetch(path, ivec2(i,1), 0).y)*smoothstep(0.,200.,tip-s)*smoothstep(0.,160.,s)/(1.+open/90.)*fade(q);
   gl_Position = vec4(q.x/view.x*2.-1., 1.-(q.y-top)/view.y*2., 0., 1.);
-}`, `#version 300 es
-precision mediump float; in vec2 uv; in vec4 color; out vec4 o; void main(){ float e = 1.-abs(uv.x); o = color*e*e*(3.-2.*e); }`];
-  const make = ([v, f]) => { const p = gl.createProgram(); [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]].forEach(([t, src]) => { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s)); gl.attachShader(p, s); }); gl.linkProgram(p); return { p, u: (n) => gl.getUniformLocation(p, n) }; };
-  const A = make(thread), G = make(glow), tex = gl.createTexture(); gl.bindVertexArray(gl.createVertexArray());
-  let pts = [], joins = [0, 0], reach = [], was = 0, at = 0, tip = 0, finish = Infinity, cut, born = [0, 1], W = 0, HH = 0, k = 1;
-  function build() {
-    const plan = waypoints(); if (!plan) return; W = pg.clientWidth; HH = pg.scrollHeight; k = plan.scale; finish = plan.finish ?? Infinity; cut = plan.cut; born = plan.born; pts = []; let low = 0;
-    // 길의 점: [x, y, 벌어진 폭, 어두움(0~1), 베틀에 걸림(0~1), 세 갈래 사이, 금빛(0~1), 굽이의 치우침]
-    const way = plan.way, ease = (t) => t * t * (3 - 2 * t);
-    for (let j = 1; j < way.length; j++) {
-      const [x0, y0, o0 = 0, m0 = 0, q0 = 0, ...e0] = way[j - 1], [x1, y1, o1 = 0, m1 = 0, q1 = 0, ...e1] = way[j], c = Math.max(Math.abs(y1 - y0) * 0.55, Math.min(170, Math.abs(x1 - x0) * 0.3));
-      if (e1[2]) { // 굽이: 방향이 사인으로 변하는 강물 곡선. 휘는 정도가 끊기지 않는다
-        const M = 400, dx = x1 - x0, dy = y1 - y0, run = (w) => { let x = 0, y = 0; const q = [[0, 0]]; for (let i = 0; i < M; i++) { const u = (i + 0.5) / M, a = w * Math.sin(Math.PI * (u + e1[2] * Math.sin(Math.PI * u) ** 2)); x += Math.sin(a) / M; y += Math.cos(a) / M; q.push([x, y]); } return q; };
-        let lo = 0, hi = 1.62; for (let n = 0; n < 24; n++) { const m = (lo + hi) / 2, [x, y] = run(m).at(-1); if (x / y < Math.abs(dx) / dy) lo = m; else hi = m; }
-        const q = run(lo), [ex, ey] = q.at(-1), xy = q.map(([x, y]) => [x0 + (x / ex) * dx, y0 + (y / ey) * dy]), sum = [0]; for (let i = 1; i <= M; i++) sum.push(sum[i - 1] + Math.hypot(xy[i][0] - xy[i - 1][0], xy[i][1] - xy[i - 1][1]));
-        const n = Math.max(1, Math.round(sum[M] / STEP)); for (let i = 0, m = 0; i < n; i++) { const l = (i / n) * sum[M]; while (sum[m + 1] < l) m++; const f = (l - sum[m]) / (sum[m + 1] - sum[m]), x = xy[m][0] + (xy[m + 1][0] - xy[m][0]) * f, y = xy[m][1] + (xy[m + 1][1] - xy[m][1]) * f; low = Math.max(low, y); pts.push([x, y, o0 + (o1 - o0) * ease(i / n), low, m0 + (m1 - m0) * ease(i / n), q0 + (q1 - q0) * ease(i / n), 0, 0, 0]); }
-        continue;
-      }
-      const g = document.createElementNS('http://www.w3.org/2000/svg', 'path'); g.setAttribute('d', `M${x0} ${y0}C${x0} ${y0 + c} ${x1} ${y1 - c} ${x1} ${y1}`); const len = g.getTotalLength(), n = Math.max(1, Math.round(len / STEP));
-      for (let i = 0; i < n; i++) { const l = (i / n) * len, p = g.getPointAtLength(l); low = Math.max(low, p.y); pts.push([p.x, p.y, o0 + (o1 - o0) * ease(i / n), low, m0 + (m1 - m0) * ease(i / n), q0 + (q1 - q0) * ease(i / n), ...[0, 0, 1].map((q, m) => { const v = i / n, u = v + [0.035, -0.035, 0][m] * Math.sin(Math.PI * v) ** 2; return (e0[q] ?? 0) + ((e1[q] ?? 0) - (e0[q] ?? 0)) * (q ? ease(v) : u * u * u * (u * (u * 6 - 15) + 10)); })]); }
-    }
-    // 자로 댄 듯 곧은 곳이 없게 조금씩 흔들리고, 굵기도 느슨해졌다 조여진다
-    if (plan.sway) { const [from, to, y0] = plan.sway, env = (y) => ease(Math.max(0, Math.min(1, (y - from) / 260))) * ease(Math.max(0, Math.min(1, (to - y) / 260))), raw = pts.map((p) => [p[0], p[1]]);
-      pts.forEach((p, i) => { const e = env(p[3]); if (!e) return; const w = Math.min(14, i, pts.length - 1 - i); let x = 0, y = 0; for (let n = -w; n <= w; n++) { x += raw[i + n][0]; y += raw[i + n][1]; } const u = p[3] - y0; p[0] += (x / (2 * w + 1) - p[0]) * e + e * k * (10 * Math.cos(u / 290) + 5 * Math.cos(u / 137)); p[1] += (y / (2 * w + 1) - p[1]) * e; p[2] += e * k * (5 + 5 * Math.sin((i * STEP) / 210)); }); }
-    // 옆으로 길게 가는 곳에서 실 끝이 내달리지 않도록 높이를 앞뒤로 고르게 편다
-    let r = pts.map((p) => p[3]); for (let n = 0; n < 2; n++) { const sum = [0]; r.forEach((v) => sum.push(sum.at(-1) + v)); r = r.map((_, i) => { const w = Math.min(70, i, r.length - 1 - i); return (sum[i + w + 1] - sum[i - w]) / (2 * w + 1); }); } reach = r;
-    joins = plan.joins.map((y) => pts.findIndex((p) => p[3] > y));
-    const n = pts.length, d = new Float32Array(n * 12);
-    pts.forEach((p, i) => { const a = pts[Math.max(0, i - 3)], b = pts[Math.min(n - 1, i + 3)], m = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-      // 넓게 퍼진 곳에서 길의 직각으로 벌리면 길이 휠 때 바깥 올이 뒤로 접힌다. 넓을수록 옆으로만 벌린다
-      const u = ease(Math.max(0, Math.min(1, (p[2] - 50) / 110))), nx = -(b[1] - a[1]) / m * (1 - u) - u, ny = (b[0] - a[0]) / m * (1 - u), l = Math.hypot(nx, ny) || 1; d.set([p[0], p[1], nx / l, ny / l], i * 4); d[(n + i) * 4] = p[2]; d[(n + i) * 4 + 1] = p[4]; d[(n + i) * 4 + 2] = p[5]; d.set(p.slice(6, 9), (n * 2 + i) * 4); });
-    gl.bindTexture(gl.TEXTURE_2D, tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, n, 3, 0, gl.RGBA, gl.FLOAT, d); [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach((q) => gl.texParameteri(gl.TEXTURE_2D, q, gl.NEAREST));
-    if (still) draw(0);
-  }
-  function draw(t) {
-    if (!pts.length) return; const h = Math.min(innerHeight + PAD * 2, HH), top = Math.max(0, Math.min(scrollY - PAD, HH - h)), r = Math.min(devicePixelRatio || 1, 2), w = Math.round(W * r), hh = Math.round(h * r);
-    if (canvas.width !== w || canvas.height !== hh) { canvas.width = w; canvas.height = hh; canvas.style.width = `${W}px`; canvas.style.height = `${h}px`; }
-    canvas.style.transform = `translateY(${top}px)`; gl.viewport(0, 0, w, hh); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    let a = 0, b = pts.length - 1; while (a < b && pts[a][3] < top - 60) a++; while (b > a && pts[b][1] > top + h + 60) b--; b = Math.min(b, Math.ceil(tip)); const n = b - a + 1; if (n < 3) return;
-    const pass = (q) => { gl.useProgram(q.p); gl.uniform1i(q.u('count'), pts.length); gl.uniform1i(q.u('first'), a); gl.uniform1f(q.u('time'), t); gl.uniform1f(q.u('tip'), tip * STEP); gl.uniform1f(q.u('k'), k); gl.uniform1f(q.u('top'), top); gl.uniform2f(q.u('view'), W, h); gl.uniform2f(q.u('joins'), joins[0], joins[1]); gl.uniform2f(q.u('born'), ...born); gl.uniform3f(q.u('cut'), ...(cut ?? [1e9, 0, 0])); };
-    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.disable(gl.DEPTH_TEST); pass(G); gl.drawArrays(gl.TRIANGLE_STRIP, 0, n * 2);
-    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); pass(A); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, n * 2, N);
-  }
-  // 스크롤 위치에서 실 끝이 있어야 할 자리. 마지막 2400px에서는 조금씩 앞서 내려가 finish가 화면에 들어올 때 끝에 닿는다.
-  function goal() {
-    const see = scrollY + innerHeight, lead = innerHeight * 0.2, last = reach.length - 1, full = reach[last] + 460 * k; let y = see - lead;
-    if (finish < Infinity) { const u = Math.max(0, Math.min(1, (see - finish + 2400) / 2400)); y += u ** 1.5 * (full - finish + lead); }
-    if (y >= reach[last]) return last + (Math.min(y, full) - reach[last]) / STEP;
-    let lo = 0, hi = last; while (lo < hi) { const m = (lo + hi) >> 1; if (reach[m] < y) lo = m + 1; else hi = m; } return lo;
-  }
-  function frame(t) {
-    const dt = Math.min(50, t - was) / 16.7; was = t;
-    const jump = Math.abs(scrollY - at) > innerHeight * 0.6, cap = Math.max(3 * dt, (Math.abs(scrollY - at) * 2.5) / STEP); at = scrollY; // 실 끝은 스크롤의 2.5배보다 빨리 움직이지 않는다. 한 번에 건너뛰었을 때만 바로 옮긴다
-    if (pts.length) { const d = goal() - tip; tip = jump || Math.abs(d) > 500 ? tip + d : tip + Math.max(-cap, Math.min(cap, d * (1 - Math.exp(-0.1 * dt)))); draw(t / 1000); }
-    requestAnimationFrame(frame);
-  }
-  if (still) { tip = 1e6; addEventListener('scroll', () => draw(0), { passive: true }); }
-  else requestAnimationFrame(frame);
-  let wait; new ResizeObserver(() => { clearTimeout(wait); wait = setTimeout(build, 120); }).observe(pg);
-}
+}`,`#version 300 es
+precision mediump float; in vec2 uv; in vec4 color; out vec4 o; void main(){ float e = 1.-abs(uv.x); o = color*e*e*(3.-2.*e); }`],at=([l,h])=>{const s=t.createProgram();return[[t.VERTEX_SHADER,l],[t.FRAGMENT_SHADER,h]].forEach(([n,f])=>{const a=t.createShader(n);if(t.shaderSource(a,f),t.compileShader(a),!t.getShaderParameter(a,t.COMPILE_STATUS))throw Error(t.getShaderInfoLog(a));t.attachShader(s,a)}),t.linkProgram(s),{p:s,u:n=>t.getUniformLocation(s,n)}},dt=at(xt),yt=at(vt),Mt=t.createTexture();t.bindVertexArray(t.createVertexArray());let u=[],q=[0,0],L=[],W=0,Q=0,F=0,O=1/0,ct,st=[0,1],C=0,J=0,D=1;function gt(){const l=mt();if(!l)return;C=Y.clientWidth,J=Y.scrollHeight,D=l.scale,O=l.finish??1/0,ct=l.cut,st=l.born,u=[];let h=0;const s=l.way,n=e=>e*e*(3-2*e);for(let e=1;e<s.length;e++){const[i,p,o=0,v=0,c=0,...M]=s[e-1],[d,y,$=0,j=0,N=0,...E]=s[e],lt=Math.max(Math.abs(y-p)*.55,Math.min(170,Math.abs(d-i)*.3));if(E[2]){const X=d-i,k=y-p,I=r=>{let m=0,R=0;const P=[[0,0]];for(let V=0;V<400;V++){const G=(V+.5)/400,ft=r*Math.sin(Math.PI*(G+E[2]*Math.sin(Math.PI*G)**2));m+=Math.sin(ft)/400,R+=Math.cos(ft)/400,P.push([m,R])}return P};let U=0,z=1.62;for(let r=0;r<24;r++){const m=(U+z)/2,[R,P]=I(m).at(-1);R/P<Math.abs(X)/k?U=m:z=m}const A=I(U),[Tt,Et]=A.at(-1),g=A.map(([r,m])=>[i+r/Tt*X,p+m/Et*k]),_=[0];for(let r=1;r<=400;r++)_.push(_[r-1]+Math.hypot(g[r][0]-g[r-1][0],g[r][1]-g[r-1][1]));const B=Math.max(1,Math.round(_[400]/w));for(let r=0,m=0;r<B;r++){const R=r/B*_[400];for(;_[m+1]<R;)m++;const P=(R-_[m])/(_[m+1]-_[m]),V=g[m][0]+(g[m+1][0]-g[m][0])*P,G=g[m][1]+(g[m+1][1]-g[m][1])*P;h=Math.max(h,G),u.push([V,G,o+($-o)*n(r/B),h,v+(j-v)*n(r/B),c+(N-c)*n(r/B),0,0,0])}continue}const tt=document.createElementNS("http://www.w3.org/2000/svg","path");tt.setAttribute("d",`M${i} ${p}C${i} ${p+lt} ${d} ${y-lt} ${d} ${y}`);const ht=tt.getTotalLength(),S=Math.max(1,Math.round(ht/w));for(let b=0;b<S;b++){const X=b/S*ht,k=tt.getPointAtLength(X);h=Math.max(h,k.y),u.push([k.x,k.y,o+($-o)*n(b/S),h,v+(j-v)*n(b/S),c+(N-c)*n(b/S),...[0,0,1].map((I,U)=>{const z=b/S,A=z+[.035,-.035,0][U]*Math.sin(Math.PI*z)**2;return(M[I]??0)+((E[I]??0)-(M[I]??0))*(I?n(z):A*A*A*(A*(A*6-15)+10))})])}}if(l.sway){const[e,i,p]=l.sway,o=c=>n(Math.max(0,Math.min(1,(c-e)/260)))*n(Math.max(0,Math.min(1,(i-c)/260))),v=u.map(c=>[c[0],c[1]]);u.forEach((c,M)=>{const d=o(c[3]);if(!d)return;const y=Math.min(14,M,u.length-1-M);let $=0,j=0;for(let E=-y;E<=y;E++)$+=v[M+E][0],j+=v[M+E][1];const N=c[3]-p;c[0]+=($/(2*y+1)-c[0])*d+d*D*(10*Math.cos(N/290)+5*Math.cos(N/137)),c[1]+=(j/(2*y+1)-c[1])*d,c[2]+=d*D*(5+5*Math.sin(M*w/210))})}let f=u.map(e=>e[3]);for(let e=0;e<2;e++){const i=[0];f.forEach(p=>i.push(i.at(-1)+p)),f=f.map((p,o)=>{const v=Math.min(70,o,f.length-1-o);return(i[o+v+1]-i[o-v])/(2*v+1)})}L=f,q=l.joins.map(e=>u.findIndex(i=>i[3]>e));const a=u.length,x=new Float32Array(a*12);u.forEach((e,i)=>{const p=u[Math.max(0,i-3)],o=u[Math.min(a-1,i+3)],v=Math.hypot(o[0]-p[0],o[1]-p[1])||1,c=n(Math.max(0,Math.min(1,(e[2]-50)/110))),M=-(o[1]-p[1])/v*(1-c)-c,d=(o[0]-p[0])/v*(1-c),y=Math.hypot(M,d)||1;x.set([e[0],e[1],M/y,d/y],i*4),x[(a+i)*4]=e[2],x[(a+i)*4+1]=e[4],x[(a+i)*4+2]=e[5],x.set(e.slice(6,9),(a*2+i)*4)}),t.bindTexture(t.TEXTURE_2D,Mt),t.texImage2D(t.TEXTURE_2D,0,t.RGBA32F,a,3,0,t.RGBA,t.FLOAT,x),[t.TEXTURE_MIN_FILTER,t.TEXTURE_MAG_FILTER].forEach(e=>t.texParameteri(t.TEXTURE_2D,e,t.NEAREST)),et&&K(0)}function K(l){if(!u.length)return;const h=Math.min(innerHeight+ot*2,J),s=Math.max(0,Math.min(scrollY-ot,J-h)),n=Math.min(devicePixelRatio||1,2),f=Math.round(C*n),a=Math.round(h*n);(T.width!==f||T.height!==a)&&(T.width=f,T.height=a,T.style.width=`${C}px`,T.style.height=`${h}px`),T.style.transform=`translateY(${s}px)`,t.viewport(0,0,f,a),t.clearColor(0,0,0,0),t.clear(t.COLOR_BUFFER_BIT|t.DEPTH_BUFFER_BIT);let x=0,e=u.length-1;for(;x<e&&u[x][3]<s-60;)x++;for(;e>x&&u[e][1]>s+h+60;)e--;e=Math.min(e,Math.ceil(F));const i=e-x+1;if(i<3)return;const p=o=>{t.useProgram(o.p),t.uniform1i(o.u("count"),u.length),t.uniform1i(o.u("first"),x),t.uniform1f(o.u("time"),l),t.uniform1f(o.u("tip"),F*w),t.uniform1f(o.u("k"),D),t.uniform1f(o.u("top"),s),t.uniform2f(o.u("view"),C,h),t.uniform2f(o.u("joins"),q[0],q[1]),t.uniform2f(o.u("born"),...st),t.uniform3f(o.u("cut"),...ct??[1e9,0,0])};t.enable(t.BLEND),t.blendFunc(t.ONE,t.ONE_MINUS_SRC_ALPHA),t.disable(t.DEPTH_TEST),p(yt),t.drawArrays(t.TRIANGLE_STRIP,0,i*2),t.enable(t.DEPTH_TEST),t.depthFunc(t.LEQUAL),p(dt),t.drawArraysInstanced(t.TRIANGLE_STRIP,0,i*2,ut)}function wt(){const l=scrollY+innerHeight,h=innerHeight*.2,s=L.length-1,n=L[s]+460*D;let f=l-h;if(O<1/0){const e=Math.max(0,Math.min(1,(l-O+2400)/2400));f+=e**1.5*(n-O+h)}if(f>=L[s])return s+(Math.min(f,n)-L[s])/w;let a=0,x=s;for(;a<x;){const e=a+x>>1;L[e]<f?a=e+1:x=e}return a}let H=0;function Z(l){if(H=0,document.hidden)return;const h=Math.min(50,l-W)/16.7;W=l;const s=Math.abs(scrollY-Q)>innerHeight*.6,n=Math.max(3*h,Math.abs(scrollY-Q)*2.5/w);if(Q=scrollY,u.length){const f=wt()-F;F=s||Math.abs(f)>500?F+f:F+Math.max(-n,Math.min(n,f*(1-Math.exp(-.1*h)))),K(l/1e3)}H=requestAnimationFrame(Z)}et?(F=1e6,addEventListener("scroll",()=>K(0),{passive:!0})):(H=requestAnimationFrame(Z),document.addEventListener("visibilitychange",()=>{!document.hidden&&!H&&(W=performance.now(),H=requestAnimationFrame(Z))}));let rt;new ResizeObserver(()=>{clearTimeout(rt),rt=setTimeout(gt,120)}).observe(Y)}
