@@ -29,7 +29,7 @@ try {
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(`${cmd} failed (${result.status ?? result.signal})`);
   };
-  if (!process.argv.includes('--desktop')) run('cargo', ['test', '--workspace', '--', '--test-threads=1']);
+  if (!process.argv.includes('--desktop')) run('cargo', ['test', '--workspace', '--', '--test-threads=3']);
   if (!process.argv.includes('--core')) {
     const coreDir = resolve(repo, process.env.CARGO_TARGET_DIR || 'target');
     const exe = windows ? 'ergane.exe' : 'ergane';
@@ -39,6 +39,7 @@ try {
     mkdirSync(bin, { recursive: true });
     copyFileSync(core, join(bin, exe));
     run(process.execPath, ['scripts/build-notice.mjs', '--desktop']);
+    // 데스크톱 시험은 함께 돌리면 포트를 쓰는 시험이 가끔 실패해 하나씩 돌린다.
     const desktopEnv = process.env.ERGANE_DESKTOP_TARGET_DIR
       ? { ...env, CARGO_TARGET_DIR: process.env.ERGANE_DESKTOP_TARGET_DIR } : env;
     run('cargo', ['test', '--manifest-path', 'apps/desktop/src-tauri/Cargo.toml', '--', '--test-threads=1'], desktopEnv);

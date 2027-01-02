@@ -6,6 +6,7 @@ on:
 jobs:
   screen:
     strategy:
+      fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -29,9 +30,13 @@ jobs:
 
   rust:
     strategy:
+      fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
+        part: [core, desktop]
     runs-on: ${{ matrix.os }}
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -42,6 +47,15 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: rustup toolchain install 1.96 --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.part }}
+          workspaces: |
+            .
+            apps/desktop/src-tauri
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @ergane/ui build
-      - run: node scripts/test-rust.mjs
+      # 데스크톱 시험은 core 실행 파일을 띄운다
+      - if: matrix.part == 'desktop'
+        run: cargo build -p ergane
+      - run: node scripts/test-rust.mjs --${{ matrix.part }}
