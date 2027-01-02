@@ -179,6 +179,8 @@ pub fn is_private(path: &Path) -> bool {
     let out = Command::new("powershell.exe")
         .args(["-NoProfile", "-Command", script])
         .env("ERGANE_TEST_PATH", path)
+        // PowerShell 7에서 시작한 시험(GitHub Actions)이면 7의 모듈을 먼저 찾아 Get-Acl을 싣지 못한다.
+        .env_remove("PSModulePath")
         .output()
         .expect("powershell");
     let who = String::from_utf8_lossy(&out.stdout).into_owned();

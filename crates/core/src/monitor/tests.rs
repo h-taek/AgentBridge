@@ -563,13 +563,14 @@ async fn gone(pid: u32) -> bool {
 #[tokio::test]
 async fn run_once_reads_the_item_and_leaves_no_process_behind() {
     use std::time::Duration;
-    // 차례로: 자식을 남기고 항목을 내는 명령, 자식과 함께 끝나지 않는 명령, 오류 글을 내고 3으로 끝나는 명령, 그것들의 시한(초).
+    // 차례로: 자식을 남기고 항목을 내는 명령, 자식과 함께 끝나지 않는 명령, 오류 글을 내고 3으로 끝나는 명령, 둘째 명령의 시한(초).
+    // Windows PowerShell은 뜨는 데만 5초가 걸리기도 한다.
     let (leaves, hangs, fails, secs) = if cfg!(windows) {
         (
             r#"$p = Start-Process ping '-n 30 127.0.0.1' -PassThru -WindowStyle Hidden; Set-Content bg $p.Id; '{"kind":"text","title":"t","text":"ok"}'"#,
             "$p = Start-Process ping '-n 30 127.0.0.1' -PassThru -WindowStyle Hidden; Set-Content slow $p.Id; Start-Sleep 30",
             "[Console]::Error.WriteLine('nope'); exit 3",
-            5,
+            15,
         )
     } else {
         (
@@ -585,7 +586,7 @@ async fn run_once_reads_the_item_and_leaves_no_process_behind() {
         let pid = std::fs::read_to_string(cwd.join(file)).unwrap();
         pid.trim().parse().unwrap()
     };
-    let item = watch::run_once(leaves, cwd, "k", Duration::from_secs(5))
+    let item = watch::run_once(leaves, cwd, "k", watch::RUN_LIMIT)
         .await
         .unwrap();
     assert!(matches!(item.body, MonitorBody::Text { ref text } if text == "ok"));
@@ -599,11 +600,11 @@ async fn run_once_reads_the_item_and_leaves_no_process_behind() {
     assert!(started.elapsed() < Duration::from_secs(secs + 4));
     assert!(gone(left("slow")).await, "시간을 넘긴 명령의 자식");
 
-    let e = watch::run_once(fails, cwd, "k", Duration::from_secs(5))
+    let e = watch::run_once(fails, cwd, "k", watch::RUN_LIMIT)
         .await
         .unwrap_err();
     assert_eq!(e, "명령이 3로 끝났다: nope");
-    let e = watch::run_once("echo '{}'", cwd, "k", Duration::from_secs(5))
+    let e = watch::run_once("echo '{}'", cwd, "k", watch::RUN_LIMIT)
         .await
         .unwrap_err();
     assert!(e.starts_with("명령 출력이 모니터 항목이 아니다: "), "{e}");

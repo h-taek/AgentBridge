@@ -2,18 +2,20 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use ergane_core::Core;
 use ergane_core::contracts::fake::FakeSessionDirectory;
 use ergane_core::harness::Harness;
 use ergane_core::install::hook_entry;
 use ergane_core::paths::HomeEnv;
 use ergane_core::protocol::{HookOutput, methods};
 use ergane_core::templates::render_run_command;
+use ergane_core::{StartOptions, start_with};
 use serde_json::Value;
 
 /// 공백과 한글이 든 임시 홈.
@@ -92,7 +94,14 @@ async fn hooks_reach_core_through_each_harness_shell() {
     let exe = common::install_into(tmp.path());
     let seen: Arc<Mutex<Vec<(Harness, String, String)>>> = Arc::default();
     let record = seen.clone();
-    let core = Core::start_in_process_with(tmp.path(), false, move |r| {
+    let mut options = StartOptions::with_env(
+        home.clone(),
+        false,
+        BTreeMap::from([("ERGANE_USAGE_LOOKUP".to_owned(), "off".to_owned())]),
+    );
+    // 화면이 붙지 않은 core는 5초 뒤 내려가는데, Windows PowerShell은 뜨는 데만 그만큼 걸리기도 한다.
+    options.idle_grace = Duration::from_secs(120);
+    let core = start_with(options, move |r| {
         r.provide_session_directory(Arc::new(FakeSessionDirectory::all_exist()));
         r.handle::<methods::HookEvent, _, _>(move |_ctx, p| {
             record.lock().unwrap().push((p.agent, p.event, p.stdin));
