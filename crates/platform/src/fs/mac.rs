@@ -10,6 +10,10 @@ pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::rename(from, to)
 }
 
+pub fn maybe_leaving(_e: &io::Error) -> bool {
+    false
+}
+
 pub fn private(options: &mut OpenOptions) -> &mut OpenOptions {
     options.mode(0o600)
 }

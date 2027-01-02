@@ -50,7 +50,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8], access: Access) -> io::Result<()>
 const TEMP_ATTEMPTS: u32 = 100;
 
 /// `path` 옆에 임시 파일을 새로 만든다. 이름은 `<파일>.<pid>.<ms>.tmp`다 — 감시기는 `.tmp`로 끝나는 이름을 건너뛴다. 같은 이름이
-/// 이미 있으면(같은 밀리초의 다른 쓰기) 밀리초를 올린다. 그래서 같은 대상에 동시에 써도 임시 파일을 같이 쓰지 않는다.
+/// 이미 있거나 지워지는 중이면(같은 밀리초의 다른 쓰기) 밀리초를 올린다. 그래서 같은 대상에 동시에 써도 임시 파일을 같이 쓰지 않는다.
 pub fn create_temp(path: &Path, access: &Access) -> io::Result<(PathBuf, File)> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     create_temp_at(path, now.map_or(0, |d| d.as_millis()), access)
@@ -59,6 +59,7 @@ pub fn create_temp(path: &Path, access: &Access) -> io::Result<(PathBuf, File)> 
 /// `create_temp`의 본체. 시작 밀리초를 받아 시험이 시각과 무관하게 고정할 수 있다.
 fn create_temp_at(path: &Path, mut ms: u128, access: &Access) -> io::Result<(PathBuf, File)> {
     let name = path.file_name().map(OsString::from).unwrap_or_default();
+    let mut refused = None;
     for _ in 0..TEMP_ATTEMPTS {
         let mut temp = name.clone();
         temp.push(format!(".{}.{ms}.tmp", std::process::id()));
@@ -76,16 +77,23 @@ fn create_temp_at(path: &Path, mut ms: u128, access: &Access) -> io::Result<(Pat
         match options.open(&temp) {
             Ok(file) => return Ok((temp, file)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => ms += 1,
+            Err(e) if imp::maybe_leaving(&e) => {
+                ms += 1;
+                refused = Some(e);
+            }
             Err(e) => return Err(e),
         }
     }
-    Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        format!(
-            "임시 파일 이름을 {TEMP_ATTEMPTS}번 시도해도 모두 이미 있다: {}",
-            path.display()
-        ),
-    ))
+    // 이름을 바꿔도 거부되면 쓸 수 없는 폴더다.
+    Err(refused.unwrap_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "임시 파일 이름을 {TEMP_ATTEMPTS}번 시도해도 모두 이미 있다: {}",
+                path.display()
+            ),
+        )
+    }))
 }
 
 /// 새로 만들 파일을 이 계정만 읽고 쓰게 한다.

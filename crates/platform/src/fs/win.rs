@@ -43,6 +43,11 @@ fn held(e: &io::Error) -> bool {
         .contains(&e.raw_os_error())
 }
 
+/// 새로 만들려는 이름의 파일이 지워지는 중일 수 있는가. Windows는 그때 '이미 있다'가 아니라 '접근 거부'를 준다.
+pub fn maybe_leaving(e: &io::Error) -> bool {
+    e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32)
+}
+
 pub fn private(options: &mut OpenOptions) -> &mut OpenOptions {
     options
 }
