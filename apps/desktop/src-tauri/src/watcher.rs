@@ -180,7 +180,9 @@ impl Inner {
                 }
                 Err(e) => {
                     on.remove(path);
-                    if failed.insert(path.clone()) {
+                    // 아직 없는 폴더는 생기면 건다. 처음 켤 때의 저장 루트가 그렇다.
+                    let missing = matches!(e.kind, notify::ErrorKind::PathNotFound);
+                    if failed.insert(path.clone()) && !missing {
                         tracing::warn!("{}를 감시하지 못했다(다시 건다): {e}", path.display());
                     }
                 }
