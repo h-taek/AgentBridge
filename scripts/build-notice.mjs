@@ -113,10 +113,13 @@ const DESKTOP_TARGET = rustTarget;
 function rustEntries(rootName, manifest, target) {
   const host = target ?? /^host: (.+)$/m.exec(execFileSync('rustc', ['-vV'], { encoding: 'utf8' }))?.[1];
   if (!host) throw new Error('rustc -vV에서 host를 읽지 못했다');
+  const from = manifest ? ['--manifest-path', manifest] : [];
+  // cargo metadata --offline이 읽을 크레이트 소스를 먼저 받아 둔다(이미 있으면 바로 끝난다).
+  execFileSync('cargo', ['fetch', '--locked', '--target', host, ...from], { cwd: repo, stdio: 'inherit' });
   const meta = JSON.parse(
     execFileSync(
       'cargo',
-      ['metadata', '--offline', '--format-version', '1', '--filter-platform', host, ...(manifest ? ['--manifest-path', manifest] : [])],
+      ['metadata', '--offline', '--format-version', '1', '--filter-platform', host, ...from],
       { cwd: repo, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 },
     ),
   );
@@ -325,11 +328,6 @@ if (wantExtension) {
 
 if (wantDesktop) {
   // apps/desktop/src-tauri/resources/NOTICE — 데스크톱 앱 묶음용(ergane 실행 파일을 함께 싣는다).
-  // cargo metadata --offline이 읽을 크레이트 소스를 먼저 받아 둔다(이미 있으면 바로 끝난다).
-  execFileSync('cargo', ['fetch', '--locked', '--target', DESKTOP_TARGET, '--manifest-path', 'apps/desktop/src-tauri/Cargo.toml'], {
-    cwd: repo,
-    stdio: 'inherit',
-  });
   const desktopRust = [
     ...new Map(
       [...rust, ...rustEntries('ergane-desktop', 'apps/desktop/src-tauri/Cargo.toml', DESKTOP_TARGET)].map((e) => [`${e.name}@${e.version}`, e]),
