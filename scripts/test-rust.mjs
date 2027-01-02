@@ -29,7 +29,7 @@ try {
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(`${cmd} failed (${result.status ?? result.signal})`);
   };
-  if (!process.argv.includes('--desktop')) run('cargo', ['test', '--workspace', '--', '--test-threads=3']);
+  if (!process.argv.includes('--desktop')) run('cargo', ['test', '--workspace']);
   if (!process.argv.includes('--core')) {
     const coreDir = resolve(repo, process.env.CARGO_TARGET_DIR || 'target');
     const exe = windows ? 'ergane.exe' : 'ergane';
