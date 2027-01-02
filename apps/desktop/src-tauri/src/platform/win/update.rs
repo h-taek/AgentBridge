@@ -53,7 +53,7 @@ pub fn running_from(dir: &Path, own: u32) -> bool {
 }
 
 /// 프로세스의 실행 파일. 열 수 없는 것(시스템, 다른 계정)은 없다 — 앱은 계정마다 따로 설치된다.
-fn image(pid: u32) -> Option<PathBuf> {
+pub(super) fn image(pid: u32) -> Option<PathBuf> {
     let mut buf = vec![0u16; 32768];
     let mut len = buf.len() as u32;
     // SAFETY: 방금 연 손잡이는 여기서만 쥐고, `buf`는 `len` 글자를 가진다.

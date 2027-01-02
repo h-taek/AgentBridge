@@ -262,6 +262,11 @@ pub fn run() {
         })
         .on_menu_event(quit::on_menu_event)
         .setup(|app| {
+            if let Some(root) = core_link::root_of(app.handle())
+                && !platform::instance::claim(&app.config().identifier, &root)
+            {
+                std::process::exit(0);
+            }
             // 받아 둔 업데이트는 core에 붙기 · 창 띄우기 · 창 상태 쓰기보다 먼저 바꿔 넣는다.
             updater::apply_on_launch(app.handle());
             setup_app(app.handle(), create_main_window)?;
@@ -282,6 +287,7 @@ pub fn run() {
                 exit_modules(app);
                 // 업데이트 뒤 재시작(spec/02 6.11절). 모듈 정리를 마친 뒤 새로 설치된 앱을 띄우고 끝난다.
                 if quit::restart_requested(app) {
+                    platform::instance::release();
                     tauri::process::restart(&app.env());
                 }
             }

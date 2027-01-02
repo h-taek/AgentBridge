@@ -3,6 +3,7 @@ pub mod display;
 pub mod fs;
 pub mod git;
 pub mod glass;
+pub mod instance;
 pub mod kernel;
 pub mod keys;
 pub mod mobile;
