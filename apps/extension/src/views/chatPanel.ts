@@ -1903,7 +1903,7 @@ export class ChatPanel implements TabView {
 
     // 입력 규칙(Shift+Enter → ESC CR, 한글 조합 중 Shift+Enter는 조합 글자가 나간 직후)은 데스크톱 앱과 같은 코드다
     // (packages/ui/src/terminal/input.ts → out/terminal/terminalWebview.js).
-    const clipboard = ErganeTerminal.hostOs === 'windows' ? ErganeTerminal.attachWindowsClipboard(term) : null;
+    const clipboard = ErganeTerminal.hostOs === 'windows' ? ErganeTerminal.attachWindowsClipboard(term, undefined, { vscode: true }) : null;
     ErganeTerminal.attachInputRules(term, (data) => vscode.postMessage({ type: 'input', data }), (event) => clipboard ? clipboard.onKey(event) : true);
 
     // 키보드 포커스 위치를 확장에 알린다 — 서브 칸을 끼운 뒤 포커스를 돌려줄 탭을 고르는 데 쓴다.

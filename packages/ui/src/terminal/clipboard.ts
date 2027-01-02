@@ -13,6 +13,7 @@ type TextClipboard = Pick<Clipboard, 'readText' | 'writeText'>;
 export function attachWindowsClipboard(
   term: ClipboardTerminal,
   getClipboard: () => TextClipboard | undefined = () => term.element?.ownerDocument.defaultView?.navigator.clipboard,
+  options: { vscode?: boolean } = {},
 ): { onKey(event: KeyboardEvent): boolean; dispose(): void } {
   const element = term.element;
   let disposed = false;
@@ -53,6 +54,21 @@ export function attachWindowsClipboard(
     onKey(event) {
       if (event.type !== 'keydown' || event.defaultPrevented || !event.ctrlKey || event.altKey || event.metaKey) return true;
       const key = event.key.toLowerCase();
+      // VS Code는 이 키들을 본체에서 처리한 뒤 웹뷰에 copy/paste 이벤트를 다시 보낸다.
+      // 복사는 선택을 남겨 xterm의 copy 이벤트가 실제 선택을 기록하게 한다.
+      if (options.vscode && key === 'c' && !event.shiftKey && term.getSelection()) return false;
+      if (options.vscode && key === 'v') {
+        event.preventDefault();
+        if (event.shiftKey) {
+          // Ctrl+Shift+V는 본체가 paste를 돌려주지 않는다.
+          paste(false);
+        } else {
+          void getClipboard()?.readText().then((text) => {
+            if (!disposed && !text) term.input('\x16', true);
+          }, () => undefined);
+        }
+        return false;
+      }
       if (key === 'c' && !event.shiftKey && copySelection()) {
         event.preventDefault();
         return false;
