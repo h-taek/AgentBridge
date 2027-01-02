@@ -107,7 +107,7 @@ function PrRow(props: { h: GithubHandle; group: GroupId; pr: PrItem }) {
           data-probe="github.pr.checkout"
           onClick={(e) => {
             e.stopPropagation();
-            void checkoutPr(props.h.workspacePath, props.h.cwd, props.pr.number, props.h.repo());
+            void checkoutPr(props.h.cwd, props.pr.number, props.h.repo());
           }}
         >
           <BranchIcon />

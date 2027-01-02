@@ -3,7 +3,8 @@
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
 import { openNewSession, openTab } from '../../state/store';
-import { canSwitchBranch } from '../git/guard';
+import { gitStatus } from '../git/api';
+import { confirmSwitch } from '../git/guard';
 import { githubIssue, githubPrCheckout, type IssueDetail } from './api';
 import { guideOf } from './guide';
 
@@ -46,20 +47,21 @@ export async function startWorkingOnIssue(workspacePath: string, cwd: string, nu
 const checkingOut = new Set<string>();
 
 /**
- * PR 브랜치로 옮긴다. 6.6절의 브랜치 옮기기와 같은 조건(도는 세션 · 충돌 처리 중 · 커밋하지 않은 변경)에서 막고 이유를 알린다.
+ * PR 브랜치로 옮긴다. 6.6절의 브랜치 옮기기처럼 작업 중인 세션이 있으면 먼저 묻는다. gh가 쓰는 `git checkout`은 `git switch`와
+ * 달리 rebase · merge 도중에도 옮기므로 그때는 여기서 막는다.
  * 옮겼으면 true.
  */
-export async function checkoutPr(workspacePath: string, cwd: string, number: number, repo?: string): Promise<boolean> {
+export async function checkoutPr(cwd: string, number: number, repo?: string): Promise<boolean> {
   const key = `${cwd}#${number}`;
   if (checkingOut.has(key)) return false;
   checkingOut.add(key);
   try {
-    const guard = await canSwitchBranch(workspacePath, cwd);
-    if (!guard.ok) {
-      void toast({ kind: 'warn', message: guard.reason });
-      return false;
-    }
     try {
+      if ((await gitStatus(cwd)).operation !== null) {
+        void toast({ kind: 'warn', message: t('git.guard.conflict') });
+        return false;
+      }
+      if (!(await confirmSwitch(cwd))) return false;
       await githubPrCheckout(cwd, number, repo);
     } catch (e) {
       void toast({ kind: 'error', message: guideOf(e).message });

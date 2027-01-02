@@ -7,7 +7,7 @@ import { toast } from '../../overlays';
 import { sessionIdOf } from '../../state/actions';
 import { openWorkspace, state } from '../../state/store';
 import { gitCommit, gitPush, gitSwitch, gitStage, gitUnstage, type Change, type CommitMode } from './api';
-import { canSwitchBranch } from './guard';
+import { confirmSwitch } from './guard';
 import type { GitHandle } from './model';
 
 /** 에이전트에게 보내는 말(spec/02 6.6절 •1.5 그대로). */
@@ -122,20 +122,14 @@ export type SwitchTarget = { kind: 'local' | 'remote' | 'new'; name: string; /**
 
 /**
  * 브랜치를 옮긴다. 다른 worktree에 걸린 브랜치는 옮기는 대신 그 워크스페이스를 연다. 새 브랜치는 지금 커밋에서 만들어 파일이
- * 바뀌지 않으므로 막지 않는다(VS Code와 같다). 지역·원격 브랜치는 `canSwitchBranch`가 막는다.
+ * 바뀌지 않으므로 묻지 않는다(VS Code와 같다). 지역·원격 브랜치는 작업 중인 세션이 있으면 먼저 묻는다.
  */
 export async function switchTo(h: GitHandle, target: SwitchTarget): Promise<boolean> {
   if (target.worktree) {
     openWorkspace(target.worktree);
     return true;
   }
-  if (target.kind !== 'new') {
-    const check = await canSwitchBranch(h.workspacePath, h.cwd);
-    if (!check.ok) {
-      void toast({ kind: 'warn', message: check.reason });
-      return false;
-    }
-  }
+  if (target.kind !== 'new' && !(await confirmSwitch(h.cwd))) return false;
   try {
     await gitSwitch(h.cwd, target.kind, target.name);
     return true;

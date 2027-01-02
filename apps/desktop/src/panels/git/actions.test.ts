@@ -15,6 +15,8 @@ const api = vi.hoisted(() => ({
 const toast = vi.hoisted(() => vi.fn(async () => null));
 const request = vi.hoisted(() => vi.fn(async (method: string): Promise<unknown> => (method === 'session.list' ? [] : null)));
 vi.mock('./api', () => api);
+const confirmSwitch = vi.hoisted(() => vi.fn(async () => true));
+vi.mock('./guard', () => ({ confirmSwitch }));
 vi.mock('../../overlays', () => ({ toast, openMenu: async () => null, openPopover: () => () => {}, confirm: async () => null }));
 vi.mock('../../core/client', () => ({
   conn: () => ({ epoch: 1, state: 'ready' }),
@@ -72,6 +74,7 @@ async function load() {
 beforeEach(() => {
   for (const f of Object.values(api)) f.mockClear();
   toast.mockClear();
+  confirmSwitch.mockClear();
   request.mockClear();
 });
 
@@ -84,35 +87,30 @@ describe('switchTo', () => {
     expect(store.state.workspaces.map((w) => w.path)).toContain('/trees/feat');
     expect(store.state.focusPath).toBe('/trees/feat');
     expect(api.gitSwitch).not.toHaveBeenCalled();
-    expect(api.gitStatus).not.toHaveBeenCalled();
+    expect(confirmSwitch).not.toHaveBeenCalled();
   });
 
-  // 잡는 결함: 막는 조건이 있는데도 옮겨 버리거나, 막은 이유를 안 보인다.
-  it('refuses to move to a local or remote branch when changes exist and shows the reason', async () => {
+  // 잡는 결함: 작업 중인 세션이 있다고 물었는데 취소해도 옮긴다. git이 거절한 이유가 안 보인다.
+  it('moves only after the question, and shows why git refused', async () => {
     const { actions } = await load();
-    api.gitStatus.mockResolvedValue(clean({ changes: staged }));
-    for (const kind of ['local', 'remote'] as const) {
-      expect(await actions.switchTo(fakeHandle(clean()), { kind, name: 'x' })).toBe(false);
-    }
+    const go = (kind: 'local' | 'remote') => actions.switchTo(fakeHandle(clean()), { kind, name: 'x' });
+    confirmSwitch.mockResolvedValueOnce(false);
+    expect(await go('local')).toBe(false);
     expect(api.gitSwitch).not.toHaveBeenCalled();
-    expect(toast).toHaveBeenCalledTimes(2);
+    expect(await go('remote')).toBe(true);
+    expect(api.gitSwitch).toHaveBeenCalledWith('/ws', 'remote', 'x');
+    api.gitSwitch.mockRejectedValueOnce(new Error('would be overwritten'));
+    expect(await go('local')).toBe(false);
+    expect(toast).toHaveBeenCalledWith({ kind: 'error', message: expect.stringContaining('would be overwritten') });
   });
 
-  // 결정: 새 브랜치는 파일이 바뀌지 않으므로 변경이 있어도 만든다(VS Code와 같다).
-  it('creates a new branch even with uncommitted changes, without asking git for status', async () => {
+  // 결정: 새 브랜치는 파일이 바뀌지 않으므로 묻지 않고 만든다(VS Code와 같다).
+  it('creates a new branch without asking, then re-reads the panel', async () => {
     const { actions } = await load();
-    api.gitStatus.mockResolvedValue(clean({ changes: staged }));
-    expect(await actions.switchTo(fakeHandle(clean()), { kind: 'new', name: 'topic' })).toBe(true);
-    expect(api.gitSwitch).toHaveBeenCalledWith('/ws', 'new', 'topic');
-    expect(api.gitStatus).not.toHaveBeenCalled();
-  });
-
-  it('moves when clean, then re-reads the panel', async () => {
-    const { actions } = await load();
-    api.gitStatus.mockResolvedValue(clean());
     const h = fakeHandle(clean());
-    expect(await actions.switchTo(h, { kind: 'remote', name: 'origin/x' })).toBe(true);
-    expect(api.gitSwitch).toHaveBeenCalledWith('/ws', 'remote', 'origin/x');
+    expect(await actions.switchTo(h, { kind: 'new', name: 'topic' })).toBe(true);
+    expect(api.gitSwitch).toHaveBeenCalledWith('/ws', 'new', 'topic');
+    expect(confirmSwitch).not.toHaveBeenCalled();
     expect(h.refresh).toHaveBeenCalled();
   });
 });

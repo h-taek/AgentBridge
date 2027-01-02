@@ -287,7 +287,7 @@ describe('PR tab body', () => {
     const h = await mount();
     btn(h, 'pr.btn.checkout').click();
     await flush();
-    expect(m.checkout).toHaveBeenCalledWith(WS, WS, 14, 'octo/demo');
+    expect(m.checkout).toHaveBeenCalledWith(WS, 14, 'octo/demo');
   });
 
   // 잡는 결함: 저장소를 모르는 탭이 영영 고정되지 않아 나중에 origin이 바뀌어도 다른 저장소로 쓴다. 처음 읽은 저장소로 고정한다.

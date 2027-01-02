@@ -6,8 +6,7 @@
 import { For, Match, Show, Switch, createEffect, createSignal, on, onCleanup, onMount } from 'solid-js';
 import { t, language } from '../../i18n';
 import { confirm, openPopover, toast } from '../../overlays';
-import { findTab } from '../../state/actions';
-import { errorText, setTabData, state } from '../../state/store';
+import { errorText, setTabData } from '../../state/store';
 import type { Tab } from '../../state/model';
 import { MarkdownDoc } from '../../ui/markdown';
 import { Icon } from '../../ui/icons';
@@ -113,7 +112,6 @@ export function PrBody(props: { tab: Tab & { data: PrTabData }; visible: boolean
   const cwd = () => props.tab.data.cwd;
   const number = () => props.tab.data.number;
   const repo = () => props.tab.data.repo;
-  const workspacePath = () => findTab(state, props.tab.id)?.path ?? cwd();
   const [load, setLoad] = createSignal<Load>({ kind: 'loading' });
   const [busy, setBusy] = createSignal(false);
   const [reply, setReply] = createSignal('');
@@ -331,7 +329,7 @@ export function PrBody(props: { tab: Tab & { data: PrTabData }; visible: boolean
                         class="btn"
                         data-probe="pr.btn.checkout"
                         disabled={busy()}
-                        onClick={() => void act(async () => void (await checkoutPr(workspacePath(), cwd(), number(), repo())))}
+                        onClick={() => void act(async () => void (await checkoutPr(cwd(), number(), repo())))}
                       >
                         {t('pr.btn.checkout')}
                       </button>

@@ -1,12 +1,10 @@
 // 브랜치 목록(목업 11 branch): 맨 위 찾기 칸, '브랜치'(지금 것 ✓), '원격 브랜치', 맨 아래 '새 브랜치 만들기'.
-// 옮기기가 막힌 상태(도는 세션 · 충돌 처리 중 · 커밋하지 않은 변경)면 이유를 보이고 지역·원격 브랜치 줄은 꺼진다.
-// 다른 워크스페이스(worktree)에 걸린 브랜치는 꺼지지 않는다 — 누르면 그 워크스페이스를 연다.
+// 다른 워크스페이스(worktree)에 걸린 브랜치를 누르면 그 워크스페이스를 연다.
 import { For, Show, createMemo, createSignal, onMount } from 'solid-js';
 import { t } from '../../i18n';
 import { Icon } from '../../ui/icons';
 import { gitBranches, type Branches } from './api';
 import { switchTo, type SwitchTarget } from './actions';
-import { canSwitchBranch, type SwitchCheck } from './guard';
 import type { GitHandle } from './model';
 
 interface Item {
@@ -14,15 +12,15 @@ interface Item {
   label: string;
   target: SwitchTarget;
   current: boolean;
-  /** 막힘으로 꺼진 줄. */
-  off: boolean;
   hint?: string;
 }
 
-/** 목록 줄을 만든다. 순수 함수로 둬 막힘·worktree 처리를 따로 잴 수 있게 한다. */
-export function buildItems(b: Branches, query: string, guard: SwitchCheck | null): { local: Item[]; remote: Item[] } {
+/** 격리 서브의 브랜치(`ergane/<이름>`). */
+const SUB_BRANCH = 'ergane/';
+
+/** 목록 줄을 만든다. 순수 함수로 둬 worktree 처리를 따로 잴 수 있게 한다. */
+export function buildItems(b: Branches, query: string): { local: Item[]; remote: Item[] } {
   const q = query.trim().toLowerCase();
-  const blocked = guard !== null && !guard.ok;
   const match = (name: string) => !q || name.toLowerCase().includes(q);
   const local: Item[] = b.local
     .filter((l) => match(l.name))
@@ -31,8 +29,7 @@ export function buildItems(b: Branches, query: string, guard: SwitchCheck | null
       label: l.name,
       target: { kind: 'local', name: l.name, worktree: l.worktree },
       current: l.name === b.current,
-      off: blocked && !l.worktree && l.name !== b.current,
-      hint: l.worktree ? t('git.branch.elsewhere') : undefined,
+      hint: l.worktree ? t(l.name.startsWith(SUB_BRANCH) ? 'git.branch.bySub' : 'git.branch.elsewhere') : undefined,
     }));
   const remote: Item[] = b.remote
     .filter((r) => match(r.name))
@@ -45,7 +42,6 @@ export function buildItems(b: Branches, query: string, guard: SwitchCheck | null
         label: r.name,
         target: { kind: 'remote', name: r.name, worktree },
         current: false,
-        off: blocked && !worktree,
         hint: worktree ? t('git.branch.elsewhere') : undefined,
       };
     });
@@ -55,7 +51,6 @@ export function buildItems(b: Branches, query: string, guard: SwitchCheck | null
 export function BranchPicker(props: { handle: GitHandle; close: () => void }) {
   let input!: HTMLInputElement;
   const [branches, setBranches] = createSignal<Branches | null>(null);
-  const [guard, setGuard] = createSignal<SwitchCheck | null>(null);
   const [query, setQuery] = createSignal('');
   const [naming, setNaming] = createSignal(false);
   const [hi, setHi] = createSignal(0);
@@ -63,24 +58,19 @@ export function BranchPicker(props: { handle: GitHandle; close: () => void }) {
   onMount(() => {
     input.focus();
     void gitBranches(props.handle.cwd).then(setBranches, () => setBranches({ current: null, local: [], remote: [] }));
-    void canSwitchBranch(props.handle.workspacePath, props.handle.cwd).then(setGuard);
   });
 
-  const items = createMemo(() => (branches() ? buildItems(branches()!, query(), guard()) : { local: [], remote: [] }));
-  /** 키보드로 오가는 줄(꺼진 줄은 건너뛴다). 마지막은 '새 브랜치 만들기'. */
+  const items = createMemo(() => (branches() ? buildItems(branches()!, query()) : { local: [], remote: [] }));
+  /** 키보드로 오가는 줄. 마지막은 '새 브랜치 만들기'. */
   const flat = createMemo<(Item | 'create')[]>(() => [
-    ...items().local.filter((i) => !i.off),
-    ...items().remote.filter((i) => !i.off),
+    ...items().local,
+    ...items().remote,
     'create',
   ]);
 
   const choose = (item: Item) => {
-    if (item.off || item.current) {
-      if (item.current) props.close();
-      return;
-    }
     props.close();
-    void switchTo(props.handle, item.target);
+    if (!item.current) void switchTo(props.handle, item.target);
   };
   const startNaming = () => {
     setNaming(true);
@@ -113,7 +103,7 @@ export function BranchPicker(props: { handle: GitHandle; close: () => void }) {
   const Row = (p: { item: Item }) => (
     <div
       class="it"
-      classList={{ hi: flat()[hi()] === p.item, off: p.item.off }}
+      classList={{ hi: flat()[hi()] === p.item }}
       data-probe="git.branch.item"
       onMouseEnter={() => {
         const i = flat().indexOf(p.item);
@@ -149,9 +139,6 @@ export function BranchPicker(props: { handle: GitHandle; close: () => void }) {
         />
       </div>
       <Show when={!naming()}>
-        <Show when={guard() && !guard()!.ok ? (guard() as { ok: false; reason: string }).reason : null}>
-          {(reason) => <div class="note" data-probe="git.branch.blocked">{reason()}</div>}
-        </Show>
         <Show when={items().local.length > 0}>
           <div class="hd">{t('git.branch.local')}</div>
           <For each={items().local}>{(item) => <Row item={item} />}</For>

@@ -36,7 +36,9 @@ beforeEach(() => {
   );
 });
 afterEach(() => vi.unstubAllGlobals());
-vi.mock('../git/guard', () => ({ canSwitchBranch: guard }));
+vi.mock('../git/guard', () => ({ confirmSwitch: guard }));
+const gitStatus = vi.hoisted(() => vi.fn());
+vi.mock('../git/api', async (original) => ({ ...(await original<typeof import('../git/api')>()), gitStatus }));
 vi.mock('../../overlays', () => ({ toast, openMenu: async () => null, openPopover: () => () => {}, confirm: async () => null }));
 vi.mock('../../core/client', () => ({
   conn: () => ({ epoch: 1, state: 'ready' }),
@@ -330,25 +332,29 @@ describe('GitHub panel body', () => {
     m.dispose();
   });
 
-  // 잡는 결함: Checkout이 도는 세션·커밋하지 않은 변경 때문에 막혀야 하는데 그냥 나가거나, 막은 이유가 사용자에게 안 보인다.
-  it('blocks Checkout with the branch-switch guard and tells why', async () => {
+  // 잡는 결함: 작업 중인 세션 때문에 물었는데 취소해도 Checkout이 나가거나, rebase · merge 도중에 옮겨 그 작업이 깨진다.
+  it('runs Checkout only after the switch question and never during a rebase or merge', async () => {
     const m = await mount();
     const checkout = () => m.qa('[data-probe="github.pr.checkout"]')[0];
-    guard.mockResolvedValueOnce({ ok: false, reason: '커밋하지 않은 변경이 있어 옮길 수 없다' });
+    gitStatus.mockResolvedValue({ operation: 'rebase' });
     checkout().click();
     await flush();
-    expect(guard).toHaveBeenCalledWith('/ws', '/ws');
+    expect(toast).toHaveBeenCalledWith({ kind: 'warn', message: 'Resolve the conflicts before switching branches.' });
+    gitStatus.mockResolvedValue({ operation: null });
+    guard.mockResolvedValueOnce(false);
+    checkout().click();
+    await flush();
+    expect(guard).toHaveBeenCalledWith('/ws');
     expect(api.githubPrCheckout).not.toHaveBeenCalled();
-    expect(toast).toHaveBeenCalledWith({ kind: 'warn', message: '커밋하지 않은 변경이 있어 옮길 수 없다' });
     expect(m.tabs('pr')).toEqual([]);
 
-    guard.mockResolvedValueOnce({ ok: true });
+    guard.mockResolvedValueOnce(true);
     checkout().click();
     await flush();
     expect(api.githubPrCheckout).toHaveBeenCalledWith('/ws', 14, 'octo/demo');
     expect(toast).toHaveBeenLastCalledWith({ kind: 'info', message: 'Checked out #14' });
 
-    guard.mockResolvedValueOnce({ ok: true });
+    guard.mockResolvedValueOnce(true);
     api.githubPrCheckout.mockRejectedValueOnce(external('error: pathspec did not match'));
     checkout().click();
     await flush();
