@@ -112,7 +112,7 @@ opens, before doing any work, until a person answers in its tab.
 your working folder, so several subs can edit files
 without colliding. Skip it for research or review — a fresh checkout has no
 dependencies and no instruction files, and paying that cost buys nothing when
-nothing is edited. The worktree and its branch stay until the sub is closed.
+nothing is edited. The worktree and its branch stay until they are deleted.
 
 <!-- if coordinator -->
 `--orchestrator` lets the sub start subs of its own, for work big enough to be
@@ -124,7 +124,9 @@ merge into it, and you merge the whole result once. Its subs are not in your
 <!-- end -->
 `agent stop <name>` ends a sub but keeps its conversation, worktree and branch.
 `agent send` to a stopped sub reopens it where it left off, with your
-instructions as its next prompt.
+instructions as its next prompt. If its worktree was deleted, it is created
+again: from the sub's branch if that is still there, otherwise from your last
+commit.
 
 `agent close <name>` ends a sub and cleans up what it left. For an isolated
 sub it removes the worktree and its branch, and tells you how to recover the

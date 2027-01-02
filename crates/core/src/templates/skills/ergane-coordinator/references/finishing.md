@@ -22,10 +22,6 @@ A change is merged only after the user accepts it.
 6. Commit the files `agent merge` listed, and only those, by the project's
    commit rules. Write the documents git does not track from the thread's
    report. Pushing and publishing wait for the user to ask.
-7. Have the thread move its branch to the commit you just made: with nothing
-   uncommitted in its worktree, `git reset --hard <project branch>`. Its own
-   commits are not in the project's history, so until then they show in the
-   git graph as a side branch that repeats what you committed.
 
 In a project without git there is no worktree, so the change is already in the
 project folder: do steps 1 and 2, and skip the rest.
@@ -42,13 +38,26 @@ over. If in doubt, keep it open.
 | a change | it is merged and committed (without git: the user accepted it), or the user drops it |
 
 - When a later message shows that it is over, end it in that turn.
-- End it with `agent stop`: its conversation and worktree stay, and
-  `agent send` reopens it when the user comes back to that result. First have
-  a thread with a worktree delete the build output and dependencies it put
-  there.
-- When you reopen a change thread, tell it in that message to merge the
-  project's current branch into its own before it edits anything, and to take
-  out any earlier change the user dropped.
+- End it with `agent stop`: its conversation stays, and `agent send` reopens it
+  when the user comes back to that result.
+- Once a thread with a worktree is stopped and its change is merged and
+  committed, delete the worktree and then its branch. Otherwise the branch
+  stays in the git graph as a side branch that repeats what you committed. In
+  the project folder:
+
+      git worktree list
+      git worktree remove <the path that ends in /trees/<name>>
+      git branch -D ergane/<name>
+
+  If git refuses to remove the worktree because it holds changes, do not force
+  it: look at what was left out, and merge it or ask the user. For an
+  orchestrator, do the same for the subs it left. Delete a change that the user
+  dropped only when they say so.
+- `agent send` to such a thread creates the worktree again from the project's
+  current commit and tells the thread so. If you kept the worktree, tell the
+  thread in that message to merge the project's current branch into its own
+  before it edits anything, and to take out any earlier change the user
+  dropped.
 - `agent close` deletes the conversation, the worktree and its branch, and for
   an orchestrator its subs as well. Use it only when the user asks you to
   delete threads. Name the ones that will go first, and say which of them hold
