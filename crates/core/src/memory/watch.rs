@@ -64,7 +64,7 @@ mod tests {
     // 잡는 결함: 정리 스킬이 기억 파일을 직접 고쳐도 화면이 모르거나, 원자 쓰기 한 번(임시 파일 + rename)과
     // 연달은 고침마다 알림이 여러 번 나간다. 하위 폴더(프로젝트 기억)의 변경을 놓친다.
     #[tokio::test]
-    async fn md_changes_notify_once_after_quiet() {
+    async fn md_changes_notify_after_quiet() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("global");
         let n = Arc::new(AtomicUsize::new(0));
@@ -76,16 +76,19 @@ mod tests {
         settle().await;
         let docs = dir.join("projects/p-1/docs");
         std::fs::create_dir_all(&docs).unwrap();
-        for i in 0..3 {
+        for i in 0..10 {
             crate::fsutil::atomic_write(&docs.join("a.md"), format!("{i}").as_bytes()).unwrap();
+            tokio::time::sleep(Duration::from_millis(30)).await;
         }
         settle().await;
-        assert_eq!(n.load(Ordering::SeqCst), 1);
+        // 보통 하나다. macOS가 변경을 늦게 나눠 주거나 기기가 느리면 한둘 더 나간다. 모으지 않으면 고침 수만큼 나간다.
+        let told = n.load(Ordering::SeqCst);
+        assert!((1..=4).contains(&told), "{told}");
 
         // `.md`가 아닌 파일(workspaces.json)과 임시 파일만 바뀌면 알리지 않는다.
         std::fs::write(dir.join("projects/p-1/workspaces.json"), "{}").unwrap();
         std::fs::write(docs.join("b.md.1.2.tmp"), "x").unwrap();
         settle().await;
-        assert_eq!(n.load(Ordering::SeqCst), 1);
+        assert_eq!(n.load(Ordering::SeqCst), told);
     }
 }

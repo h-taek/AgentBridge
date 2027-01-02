@@ -746,9 +746,10 @@ async fn stays_still(folder: &std::path::Path, ms: u64) -> bool {
     count(folder) == before
 }
 
+/// Windows PowerShell은 뜨는 데만 5초가 걸리기도 해 20초까지 기다린다.
 async fn grows(folder: &std::path::Path) -> bool {
     let before = count(folder);
-    for _ in 0..60 {
+    for _ in 0..200 {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         if count(folder) > before {
             return true;

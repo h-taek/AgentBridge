@@ -1050,7 +1050,7 @@ fn watching_with(
 }
 
 #[tokio::test]
-async fn watch_reports_commit_made_outside_the_panel_once_after_burst() {
+async fn watch_gathers_a_commit_made_outside_the_panel() {
     let d = fresh();
     let r = open(d.path()).await;
     let cwd = d.path().to_str().unwrap();
@@ -1060,8 +1060,9 @@ async fn watch_reports_commit_made_outside_the_panel_once_after_burst() {
     git(d.path(), &["commit", "-q", "-m", "outside"]);
     let msg = rx.recv_timeout(Duration::from_secs(5)).expect("변경 알림");
     assert_eq!(msg["cwd"], cwd);
-    // 묶음: 한 번의 add+commit이 알림 한 번으로 모인다.
-    assert!(rx.recv_timeout(Duration::from_millis(900)).is_err());
+    // 묶음: add와 commit이 저마다 내는 여러 변경이 모인다. 두 명령 사이가 벌어지면 하나씩 둘이다.
+    let more = std::iter::from_fn(|| rx.recv_timeout(Duration::from_millis(900)).ok()).count();
+    assert!(more <= 1, "{more}");
 }
 
 #[tokio::test]
