@@ -18,8 +18,8 @@ const PLACES = [
   /^apps\/extension\/src\/core\/platform\.ts$/,
   /(^|\/)(mac|win)\.(rs|mjs)$/,
 ];
-/** 시험 코드와 들여온 코드. */
-const EXEMPT = [/(^|\/)tests?(\/|\.rs$)/, /_tests\.rs$/, /\.test\.\w+$/, /^crates\/vt100\//, /(^|\/)vendor\//];
+/** 시험 코드와 들여온 코드, 앱 코드를 묶어 만든 사이트 파일. */
+const EXEMPT = [/(^|\/)tests?(\/|\.rs$)/, /_tests\.rs$/, /\.test\.\w+$/, /^crates\/vt100\//, /(^|\/)vendor\//, /^apps\/site\/public\/assets\//];
 
 const RUST = /\bcfg(?:!|_attr)?\s*\([^\]]*?(?:(?<![\"\w])(?:windows|unix)\b|\btarget_(?:os|family)\b)/;
 const SCRIPT = /\bprocess\.platform\b|\bnavigator\??\.platform\b|\bos\.platform\(/;

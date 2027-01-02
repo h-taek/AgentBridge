@@ -279,6 +279,8 @@ mod tests {
             .unwrap();
         let whoami = String::from_utf8_lossy(&whoami.stdout);
         let me = whoami.trim().rsplit('"').nth(1).unwrap();
+        // Windows는 기본 관리자 계정(끝 번호 500)을 약자로 적는다. GitHub의 실행기가 이 계정이다.
+        let me = if me.ends_with("-500") { "LA" } else { me };
 
         let (mut listener, endpoint) = bind(Path::new("")).unwrap();
         for _ in 0..2 {
