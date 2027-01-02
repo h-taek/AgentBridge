@@ -631,7 +631,12 @@ fn browser_set_visible<R: Runtime>(
     let parked = !visible && live;
     browser.place(&webview, &id, |layout| layout.parked = parked)?;
     webview
-        .with_webview(move |platform| web::draw_while_covered(view(&platform), parked))
+        .with_webview(move |platform| {
+            if !visible {
+                layer::give_back_keyboard(view(&platform));
+            }
+            web::draw_while_covered(view(&platform), parked);
+        })
         .map_err(tauri_error)?;
     if visible || live {
         webview.show()

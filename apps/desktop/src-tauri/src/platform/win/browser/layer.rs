@@ -296,6 +296,17 @@ pub fn focus_main(main: View) {
     };
 }
 
+/// 탭을 숨기기 전에 부른다. 초점을 쥔 탭이 그대로 사라지면 창이 그 탭에 초점을 되돌려, 키가 숨은 페이지로 가고 사용자가 그 탭을 누른
+/// 것처럼 보인다.
+pub fn give_back_keyboard(tab: View) {
+    let parent = parent_of(tab.hwnd);
+    if !stage::unattended(&tab)
+        && let Some(host) = host(|h| h.parent == parent)
+    {
+        focus_main(host.view);
+    }
+}
+
 /// 앱 화면의 창: 배율이 다른 모니터로 갔으면 모양을 다시 만든다.
 unsafe extern "system" fn main_proc(
     hwnd: HWND,

@@ -664,3 +664,6 @@ pub fn focus_main(main: *mut c_void) {
         }
     }
 }
+
+/// 탭을 숨기기 전에 부른다. Windows만 할 일이 있다(숨은 탭으로 초점이 되돌아간다).
+pub fn give_back_keyboard(_tab: *mut c_void) {}

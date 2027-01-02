@@ -20,7 +20,9 @@ pub fn contains(rects: &[[f64; 4]], x: f64, y: f64) -> bool {
         .any(|r| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3])
 }
 
-pub use crate::platform::browser::layer::{focus_main, install, remove_host, set_overlays, sink};
+pub use crate::platform::browser::layer::{
+    focus_main, give_back_keyboard, install, remove_host, set_overlays, sink,
+};
 
 #[cfg(test)]
 mod tests {
