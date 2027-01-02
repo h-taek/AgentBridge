@@ -9,11 +9,13 @@ use tauri::{AppHandle, Manager, Runtime, Webview, WebviewWindowBuilder, Window};
 use tokio::sync::oneshot;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
+    COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
     COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
     ICoreWebView2ProcessFailedEventArgs, ICoreWebView2Settings3,
 };
 use webview2_com::{
-    AcceleratorKeyPressedEventHandler, NavigationStartingEventHandler, ProcessFailedEventHandler,
+    AcceleratorKeyPressedEventHandler, NavigationStartingEventHandler,
+    PermissionRequestedEventHandler, ProcessFailedEventHandler,
 };
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
@@ -79,6 +81,7 @@ pub fn stay_blank(view: View) {
 }
 
 /// 앱 화면에서 웹 엔진의 단축키(새로 고침 · 인쇄 · 페이지 안 찾기)를 끄고, 개발자 도구를 볼 수 있으면 F12로 연다(spec/02 6.14절).
+/// 클립보드 읽기는 묻지 않고 허락한다.
 pub fn prepare_host(view: View) {
     let core = view.core.clone();
     let pressed = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
@@ -97,6 +100,19 @@ pub fn prepare_host(view: View) {
         }
         Ok(())
     }));
+    // 터미널의 붙여넣기가 클립보드를 읽는다. 답하지 않으면 웹 엔진이 사용자에게 묻는다. 안에 그린 다른 문서는 애초에 청하지 못한다.
+    let asked = PermissionRequestedEventHandler::create(Box::new(|_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut kind = Default::default();
+        // SAFETY: 이 알림이 넘긴 살아 있는 값이다.
+        unsafe {
+            args.PermissionKind(&mut kind)?;
+            if kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ {
+                args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
+            }
+        }
+        Ok(())
+    }));
     // SAFETY: 살아 있는 웹뷰다. 알림은 웹뷰와 함께 사라진다.
     let set = unsafe {
         view.core
@@ -104,9 +120,10 @@ pub fn prepare_host(view: View) {
             .and_then(|s| s.cast::<ICoreWebView2Settings3>())
             .and_then(|s| s.SetAreBrowserAcceleratorKeysEnabled(false))
             .and_then(|()| view.controller.add_AcceleratorKeyPressed(&pressed, &mut 0))
+            .and_then(|()| view.core.add_PermissionRequested(&asked, &mut 0))
     };
     if let Err(e) = set {
-        tracing::warn!("앱 화면의 웹 엔진 단축키를 끄지 못했다: {e}");
+        tracing::warn!("앱 화면의 웹 엔진 설정을 맞추지 못했다: {e}");
     }
 }
 
