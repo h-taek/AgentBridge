@@ -166,7 +166,6 @@
   "graphStyle.goldenLights": "Golden Lights",
   "row.transparency": "Transparency effect",
   "row.transparency.desc": "Apply a transparency effect to the window background",
-  "row.transparency.desc.windows": "Windows currently uses an opaque window background.",
   "row.glass": "Transparency",
   "row.glass.desc": "Transparency of the window background",
   "row.glass.less": "Opaque",

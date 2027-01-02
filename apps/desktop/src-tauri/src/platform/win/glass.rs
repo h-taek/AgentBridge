@@ -1,57 +1,50 @@
-//! 창 효과. 창은 불투명하다(spec/03 15.6절). 디버그 빌드는 `ERGANE_DEV_WINDOW_EFFECT`에 `mica`나 `acrylic`을 주어 그 효과를 깔고 볼 수
-//! 있다.
+//! 창 효과(Acrylic, spec/03 15.6절).
 
 use tauri::window::Color;
-use tauri::{Manager, Runtime, WebviewWindowBuilder};
-use window_vibrancy::{apply_acrylic, apply_mica};
+use tauri::{Manager, Runtime};
+use window_vibrancy::{apply_acrylic, clear_acrylic};
+use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+use windows::core::BOOL;
 
-/// 효과가 비치게 창 바탕(`--glass`)을 반투명하게 한다. 화면은 Windows에서 늘 불투명으로 칠한다.
-const SEE_THROUGH: &str = "if (window === window.top) addEventListener('DOMContentLoaded', () => {
-  const style = document.createElement('style');
-  style.textContent = ':root { --glass: rgba(16, 16, 16, 0.6) !important }';
-  document.head.append(style);
-});";
+const CLEAR: Color = Color(0, 0, 0, 0);
+/// 웹 바탕의 불투명 값(#101010)과 같다.
+const SOLID: Color = Color(16, 16, 16, 255);
 
-#[derive(Clone, Copy)]
-enum Effect {
-    Mica,
-    Acrylic,
-}
-
-fn chosen() -> Option<Effect> {
-    if !cfg!(debug_assertions) {
-        return None;
-    }
-    match std::env::var("ERGANE_DEV_WINDOW_EFFECT").ok()?.as_str() {
-        "mica" => Some(Effect::Mica),
-        "acrylic" => Some(Effect::Acrylic),
-        _ => None,
-    }
-}
-
-/// 앱 화면을 그리는 창을 만들 때 부른다. 효과를 깔 창이면 투명하게 만든다.
-pub fn prepare<'a, R: Runtime, M: Manager<R>>(
-    builder: WebviewWindowBuilder<'a, R, M>,
-) -> WebviewWindowBuilder<'a, R, M> {
-    if chosen().is_none() {
-        return builder;
-    }
-    builder
-        .transparent(true)
-        .background_color(Color(0, 0, 0, 0))
-        .initialization_script(SEE_THROUGH)
-}
-
-pub fn apply<R: Runtime>(window: &tauri::Window<R>, _on: bool) {
-    let applied = match chosen() {
-        None => return,
-        Some(Effect::Mica) => apply_mica(window, Some(true)),
-        // 어두운 모양은 Mica를 거는 함수만 정한다. 효과는 나중에 건 것 하나만 남는다.
-        Some(Effect::Acrylic) => {
-            apply_mica(window, Some(true)).and_then(|()| apply_acrylic(window, None))
-        }
+/// 창 전체에 Acrylic을 깔거나(`on`) 걷고 불투명하게 한다. 메인 스레드에서만 부른다. 운영체제의 투명 효과가 꺼져 있으면 DWM이 효과 대신
+/// 단색을 칠한다.
+pub fn apply<R: Runtime>(window: &tauri::Window<R>, on: bool) {
+    let result = if on {
+        darken(window);
+        apply_acrylic(window, None)
+    } else {
+        clear_acrylic(window)
     };
-    if let Err(e) = applied {
-        tracing::warn!("창 효과를 깔지 못했다: {e}");
+    if let Err(e) = &result {
+        tracing::warn!("창 효과를 바꾸지 못했다: {e}");
+    }
+    // 효과가 없는데 웹뷰를 비워 두면 뒤의 화면이 흐림 없이 비친다.
+    let color = if on && result.is_ok() { CLEAR } else { SOLID };
+    if let Some(webview) = window.get_webview(window.label())
+        && let Err(e) = webview.set_background_color(Some(color))
+    {
+        tracing::warn!("창 바탕색을 바꾸지 못했다: {e}");
+    }
+}
+
+/// 효과의 색이 시스템의 밝은 모양을 따르지 않게 한다.
+fn darken<R: Runtime>(window: &tauri::Window<R>) {
+    let Ok(hwnd) = window.hwnd() else { return };
+    let dark = BOOL::from(true);
+    // SAFETY: 살아 있는 창이고, 값은 부르는 동안 산다.
+    let set = unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&raw const dark).cast(),
+            size_of::<BOOL>() as u32,
+        )
+    };
+    if let Err(e) = set {
+        tracing::warn!("창을 어두운 모양으로 두지 못했다: {e}");
     }
 }

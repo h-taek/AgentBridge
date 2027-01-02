@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use tauri::webview::{NewWindowFeatures, ScrollBarStyle};
+use tauri::window::Color;
 use tauri::{AppHandle, Manager, Runtime, Webview, WebviewWindowBuilder, Window};
 use tokio::sync::oneshot;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -52,7 +53,12 @@ pub fn bare_title<'a, R: Runtime, M: Manager<R>>(
     builder: WebviewWindowBuilder<'a, R, M>,
 ) -> WebviewWindowBuilder<'a, R, M> {
     // 그림자를 켜야 운영체제가 둥근 모서리와 크기 조절 테두리를 준다.
-    builder.decorations(false).shadow(true)
+    builder
+        .decorations(false)
+        .shadow(true)
+        .transparent(true)
+        // 비워 두면 웹뷰 아래를 창의 기본색(흰색)으로 지운다.
+        .background_color(Color(0, 0, 0, 0))
 }
 
 pub use super::snap::set as set_snap_button;

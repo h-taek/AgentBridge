@@ -166,7 +166,6 @@
   "graphStyle.goldenLights": "Golden Lights",
   "row.transparency": "투명 효과",
   "row.transparency.desc": "창 배경에 투명 효과 적용",
-  "row.transparency.desc.windows": "현재는 불투명한 창 바탕을 사용합니다.",
   "row.glass": "투명도",
   "row.glass.desc": "창 배경의 투명도",
   "row.glass.less": "불투명",

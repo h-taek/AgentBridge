@@ -231,7 +231,7 @@ fn create_main_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         None
     };
     let opener = app.clone();
-    platform::glass::prepare(WebviewWindowBuilder::from_config(app, config)?)
+    WebviewWindowBuilder::from_config(app, config)?
         .additional_browser_args(platform::window::ENGINE_ARGS)
         .scroll_bar_style(platform::window::SCROLL_BARS)
         .initialization_script(media::key_script(app))

@@ -1,4 +1,4 @@
-//! `glass_*` 명령: 창 전체에 까는 macOS 창 흐림(vibrancy, spec/02 6.1절).
+//! `glass_*` 명령: 창 전체에 까는 창 흐림(macOS는 vibrancy, spec/02 6.1절. Windows는 Acrylic, spec/03 15.6절).
 //!
 //! 흐림이 깔린 투명 창은 화면이 조금만 움직여도 macOS가 흐림까지 다시 합성한다(research 13 20절). 투명 효과를 끄면 흐림을 걷고 창을
 //! 불투명하게 바꾼다. 창 바탕색은 웹 쪽 CSS(`--glass`)가 얹는다.

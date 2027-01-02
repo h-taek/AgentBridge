@@ -60,7 +60,6 @@
   --mono-font: 'Cascadia Mono', Consolas, 'Malgun Gothic', monospace;
   --ui-mono-font: var(--mono-font);
   --ui-sans-font: var(--font);
-  --glass: #101010;
 }
 
 :where(:root[data-os='windows'], :root[data-os='windows'] *) {

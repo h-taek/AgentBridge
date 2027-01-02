@@ -1,14 +1,5 @@
 //! 창 흐림(vibrancy).
 
-use tauri::{Manager, Runtime, WebviewWindowBuilder};
-
-/// 투명한 창은 설정(`tauri.conf.json`)이 만든다.
-pub fn prepare<'a, R: Runtime, M: Manager<R>>(
-    builder: WebviewWindowBuilder<'a, R, M>,
-) -> WebviewWindowBuilder<'a, R, M> {
-    builder
-}
-
 /// 창 전체에 흐림을 깔거나(`on`) 걷고 불투명하게 한다. 메인 스레드에서만 부른다.
 pub fn apply<R: tauri::Runtime>(window: &tauri::Window<R>, on: bool) {
     use objc2::runtime::AnyObject;

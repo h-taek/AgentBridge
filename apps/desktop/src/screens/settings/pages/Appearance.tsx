@@ -1,7 +1,6 @@
 // 모양 페이지(목업 09 #p-ui): 눈 내리기, 투명 효과와 투명도, 글꼴과 글자 크기 · 줄 높이, 코드 그래프 스타일. 앱 저장소 값이고 바로 반영한다.
 // 투명도 막대는 끄는 동안 창에 바로 비추고, 손을 뗄 때 한 번 저장한다(macOS 손쉬운 사용·Liquid Glass 설정처럼 보며 고른다).
 import { Show, createSignal } from 'solid-js';
-import { hostOs } from '@ergane/ui/platform';
 import { t } from '../../../i18n';
 import { toast } from '../../../overlays';
 import { Select, Toggle } from '../../../ui/controls';
@@ -27,9 +26,8 @@ export function Appearance() {
     }
   };
   const locked = () => isStoreBlocked('app-settings');
-  const transparent = () => hostOs === 'macos' && app().appearance.transparency;
-  const effectsOff = () => locked() || hostOs === 'windows';
-  const glassOff = () => effectsOff() || !transparent();
+  const transparent = () => app().appearance.transparency;
+  const glassOff = () => locked() || !transparent();
   return (
     <>
       <Show when={locked()}>
@@ -44,11 +42,11 @@ export function Appearance() {
             onChange={(v) => void setAppearance({ snow: v })}
           />
         </Row>
-        <Row id="transparency" name={t('settings.row.transparency')} desc={t('settings.row.transparency.desc')} disabled={effectsOff()}>
+        <Row id="transparency" name={t('settings.row.transparency')} desc={t('settings.row.transparency.desc')} disabled={locked()}>
           <Toggle
             label={t('settings.row.transparency')}
             checked={transparent()}
-            disabled={effectsOff()}
+            disabled={locked()}
             onChange={(v) => void setAppearance({ transparency: v })}
           />
         </Row>
