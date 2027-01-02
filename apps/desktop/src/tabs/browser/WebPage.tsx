@@ -149,16 +149,23 @@ export function WebPage(props: {
   let appliedZoom = 100;
   /** 페이지가 탭 자리 안에 놓인 곳과 배율(백엔드가 알린다). */
   const [layout, setLayout] = createSignal({ x: 0, y: 0, zoom: 1 });
+  const tellPicker = (msg: { ab: 'mode'; mode: 'agent' | 'read' } | { ab: 'scale'; scale: number }) =>
+    void api.call(id, 'agent', 'window.__abHost(msg)', { msg }).catch(() => undefined);
   const picker = createPicker({
     candidates,
     ready: () => opened() && !dead() && (props.pickReady?.() ?? true),
     onMode: (agent) => {
       props.onModeChange?.(agent);
-      void api.call(id, 'agent', 'window.__abHost(msg)', { msg: { ab: 'mode', mode: agent ? 'agent' : 'read' } }).catch(() => undefined);
+      tellPicker({ ab: 'mode', mode: agent ? 'agent' : 'read' });
     },
     build: (session, el, note, picked) => props.buildPrompt ? props.buildPrompt(session, el, note, picked) : buildPagePrompt(web().url ?? reportedUrl, el, note, picked.ref ? { tab: agentTabId(id), ref: picked.ref } : undefined),
     check: (picked) => props.acceptPick?.(picked) ?? null,
     onSent: (session) => grant(id, { sessionId: session.sessionId }),
+  });
+
+  // 페이지가 보이는 배율을 짚기 스크립트에 알린다. 줄여 보여도 테두리 굵기가 같게 그린다.
+  createEffect(() => {
+    if (picker.agent()) tellPicker({ ab: 'scale', scale: layout().zoom });
   });
 
   const measure = (): api.Bounds => snap(untrack(win), stage.getBoundingClientRect());
@@ -255,7 +262,14 @@ export function WebPage(props: {
             picker.pageChanged();
             props.onNavigationStart?.(e.url);
             setLoadFail(null);
-          } else props.onNavigationFinished?.(e.url);
+          } else {
+            // 새 페이지의 짚기 스크립트는 꺼진 채로 시작한다.
+            if (picker.agent()) {
+              tellPicker({ ab: 'mode', mode: 'agent' });
+              tellPicker({ ab: 'scale', scale: layout().zoom });
+            }
+            props.onNavigationFinished?.(e.url);
+          }
           void refresh();
           break;
         case 'painted':

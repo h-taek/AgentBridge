@@ -110,6 +110,19 @@ afterEach(() => {
 });
 
 describe('picker bundle', () => {
+  // 잡는 결함: 1440px 페이지를 좁은 탭에 줄여 보이면 테두리가 1px보다 가늘어져 보이지 않는다.
+  it('keeps the outline the same thickness on screen when the page is shown smaller', async () => {
+    document.body.insertAdjacentHTML('beforeend', '<p id="thin">대상</p>');
+    fromParent({ ab: 'mode', mode: 'agent' });
+    fromParent({ ab: 'scale', scale: 0.25 });
+    await tick();
+    click('thin');
+    await tick();
+    const shown = [...shadow.querySelectorAll('div')].filter((b) => b.style.display !== 'none');
+    expect(shown.map((b) => b.style.borderWidth)).toContain('8px');
+    fromParent({ ab: 'scale', scale: 1 });
+  });
+
   // 잡는 결함: 큰 요소의 텍스트가 통째로 앱에 가서 선택 메시지가 64KiB를 넘는다. 보낼 글은 200자에서 자르므로 자른 줄을 알 수 있게 201자까지만 보낸다.
   it('sends at most one char over the prompt text limit', async () => {
     document.body.insertAdjacentHTML('beforeend', `<p id="big" data-ab-line="3">${'가'.repeat(5000)}</p>`);

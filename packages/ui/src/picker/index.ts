@@ -43,6 +43,8 @@ const setT = window.setTimeout;
   let passing = false;
   let picked: Element | null = null;
   let hover: Element | null = null;
+  // 페이지가 화면에 보이는 배율. 앱이 페이지를 줄여 보이면 테두리도 줄어 보이지 않게 되므로 그만큼 굵게 그린다.
+  let scale = 1;
 
   // 최상위 창: 이동 시도는 문서를 다 읽은 뒤에만 한다(읽는 도중에 하면 페이지 읽기가 멈춘다, research 13 5절). 연달아 시도하면
   // 앞 것이 묻힐 수 있어 30ms 간격으로 하나씩 보내고, 아직 안 보낸 rect는 최신 것 하나만 남긴다.
@@ -108,6 +110,7 @@ const setT = window.setTimeout;
     b.style.top = `${r.top}px`;
     b.style.width = `${r.width}px`;
     b.style.height = `${r.height}px`;
+    b.style.borderWidth = `${2 / scale}px`;
     b.style.display = 'block';
   };
   const draw = () => {
@@ -169,7 +172,7 @@ const setT = window.setTimeout;
   // 호스트가 `{ab:'nav', external:'follow'}`로 따라가기로 바꾼다(spec/02 6.3절): 이동은 이 페이지에서 취소하고 주소를 호스트에 알린다.
   let followExternal = false;
 
-  const onHost = (d: { ab?: string; mode?: string; y?: number; nonce?: unknown; external?: unknown } | null | undefined) => {
+  const onHost = (d: { ab?: string; mode?: string; y?: number; nonce?: unknown; external?: unknown; scale?: unknown } | null | undefined) => {
     if (d?.ab === 'nav') {
       followExternal = d.external === 'follow';
     } else if (d?.ab === 'mode') {
@@ -179,6 +182,10 @@ const setT = window.setTimeout;
       // 에이전트 모드를 다시 알리면 짚은 요소를 놓는다(익스텐션 뷰어가 모드를 켠 채 패널만 닫을 때).
       picked = null;
       if (!agent) hover = null;
+      draw();
+    } else if (d?.ab === 'scale') {
+      if (typeof d.scale !== 'number' || !(d.scale > 0)) return;
+      scale = d.scale;
       draw();
     } else if (d?.ab === 'reload') {
       location.reload();

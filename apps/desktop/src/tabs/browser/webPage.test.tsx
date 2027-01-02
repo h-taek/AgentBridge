@@ -281,6 +281,14 @@ describe('WebPage', () => {
     host.querySelector<HTMLElement>('[data-probe="browser.top.target"]')!.click();
     host.querySelector<HTMLElement>('.pk-opt')!.click();
     expect(m.setPick).toHaveBeenLastCalledWith('t-1', 'agent', 'window.__abHost(msg)', { msg: { ab: 'mode', mode: 'agent' } });
+    // 과녁을 켠 채 페이지를 새로 불러오면 새 페이지에서도 켠다.
+    m.setPick.mockClear();
+    m.handler!({ type: 'load', id: 't-1', phase: 'started', url: 'https://example.com/a' });
+    m.handler!({ type: 'load', id: 't-1', phase: 'finished', url: 'https://example.com/a' });
+    expect(m.setPick).toHaveBeenCalledWith('t-1', 'agent', 'window.__abHost(msg)', { msg: { ab: 'mode', mode: 'agent' } });
+    // 과녁을 켠 채 화면 크기를 바꾸면 페이지가 새 배율로 테두리를 그린다.
+    m.handler!({ type: 'layout', id: 't-1', x: 0, y: 0, zoom: 0.35 });
+    expect(m.setPick).toHaveBeenLastCalledWith('t-1', 'agent', 'window.__abHost(msg)', { msg: { ab: 'scale', scale: 0.35 } });
     m.handler!({ type: 'world', id: 't-1', msg: { ab: 'pick', el, rect, ref: 'ref_2' } });
     expect(panel.hidden).toBe(false);
 
