@@ -1912,14 +1912,8 @@ export class ChatPanel implements TabView {
     const BASE_FONT_SIZE = 13;
     let pty = null;
     let owned = false;
-    const safeFit = {
-      proposeDimensions() {
-        if (container.clientWidth <= 0 || container.clientHeight <= 0) return undefined;
-        return fitAddon.proposeDimensions();
-      },
-    };
     function layout() {
-      return ErganeTerminal.layoutToPty(term, safeFit, BASE_FONT_SIZE, pty, owned);
+      return ErganeTerminal.layoutToPty(term, fitAddon, BASE_FONT_SIZE, pty, owned);
     }
     function setPtySize(cols, rows) {
       pty = { cols, rows };

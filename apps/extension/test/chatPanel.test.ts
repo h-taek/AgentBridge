@@ -4,6 +4,8 @@
 // 다시 붙은 뒤 화면이 멈춘다. 닫기는 확인 창과 detach의 순서가 틀리면 사용자가 고른 것과 반대로 세션이 끝나거나 남는다.
 import { strict as assert } from 'assert';
 import * as vscode from 'vscode';
+import { buildSync } from 'esbuild';
+import { join } from 'path';
 import type { ConnectedInfo } from '../src/core/coreClient';
 import { CoreRequestError } from '../src/core/coreClient';
 import type { CoreApi } from '../src/core/coreApi';
@@ -1080,7 +1082,8 @@ describe('chatPanel', () => {
         get cols() { return termSize.cols; }
         get rows() { return termSize.rows; }
         loadAddon() {}
-        open() {}
+        element?: { parentElement: unknown };
+        open(el: unknown) { this.element = { parentElement: el }; }
         focus() {}
         reset() {}
         write(_d: unknown, cb?: () => void) { cb?.(); }
@@ -1103,27 +1106,14 @@ describe('chatPanel', () => {
         observe(el: unknown) { if (el === container) resizeCb = this.cb; }
         disconnect() {}
       }
+      // 크기 규칙은 웹뷰가 싣는 실제 것을 쓴다(ESM이라 esbuild.mjs처럼 묶어 읽는다).
+      const layout = { exports: {} as Record<string, unknown> };
+      const built = buildSync({ entryPoints: [join(__dirname, '../../../packages/ui/src/terminal/layout.ts')], format: 'cjs', write: false });
+      new Function('module', built.outputFiles[0].text)(layout);
       const erganeTerminal = {
         attachInputRules: () => undefined,
-        ownsPty: (pty: { cols: number; rows: number } | null, told: { cols: number; rows: number } | null) =>
-          !!pty && !!told && pty.cols === told.cols && pty.rows === told.rows,
-        layoutToPty: (
-          term: FakeTerminal,
-          fit: { proposeDimensions(): { cols: number; rows: number } | undefined },
-          base: number,
-          pty: { cols: number; rows: number } | null,
-          owned: boolean,
-        ) => {
-          term.options.fontSize = base;
-          const d = fit.proposeDimensions();
-          const win = d && d.cols > 0 && d.rows > 0 ? d : null;
-          if (!pty || owned) {
-            if (win) term.resize(win.cols, win.rows);
-            return win;
-          }
-          term.resize(pty.cols, pty.rows);
-          return win;
-        },
+        ownsPty: layout.exports.ownsPty,
+        layoutToPty: layout.exports.layoutToPty,
         partsOf: () => [],
         sendInParts: () => Promise.resolve(''),
       };

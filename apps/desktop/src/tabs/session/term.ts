@@ -303,11 +303,9 @@ export function createTerm(el: HTMLElement, o: TermOptions): TermView {
         relayout();
       });
     },
-    measure() {
-      if (el.offsetParent === null) return null;
-      return relayout();
-    },
+    measure: relayout,
     setFontSize(size) {
+      if (base === size) return;
       base = size;
       relayout();
     },
