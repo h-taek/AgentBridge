@@ -20,12 +20,12 @@ p { margin: 0; text-wrap: pretty; }
 .lead { font-size: 20px; color: var(--mute); max-width: 34em; }
 .pg > section { padding: 150px 0 0; position: relative; }
 
-/* 머리 줄: 선 없이, 아래로 갈수록 흐림과 바탕색이 옅어지며 본문과 이어진다 */
+/* 머리 줄: 선 없이, 아래로 갈수록 흐림과 바탕색이 옅어지며 본문과 이어진다. sticky로 두면 Safari에서 스크롤하는 동안 1px씩 떨린다 */
 @property --tint { syntax: "<color>"; inherits: true; initial-value: #e4e8f1; }
-.top { position: sticky; top: 0; z-index: 30; --tint: var(--ground); --turn: .8s ease-in-out; transition: --tint var(--turn); } .top a:not(.btn) { transition: color var(--turn); } .top a:not(.btn):hover { transition-duration: .15s; } .top::before, .top::after { content: ""; position: absolute; inset: -4px 0 -34px; z-index: -1; pointer-events: none; }
+.top { position: fixed; inset: 0 0 auto; z-index: 30; --tint: var(--ground); --turn: .8s ease-in-out; transition: --tint var(--turn); } .top a:not(.btn) { transition: color var(--turn); } .top a:not(.btn):hover { transition-duration: .15s; } .top::before, .top::after { content: ""; position: absolute; inset: -4px 0 -34px; z-index: -1; pointer-events: none; }
 .top::before { -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); -webkit-mask: linear-gradient(#000 45%, #0000); mask: linear-gradient(#000 45%, #0000); }
 .top::after { background: linear-gradient(var(--tint) 48%, transparent); opacity: .95; }
-:root { --head: 86px; } .top { margin-bottom: calc(-1 * var(--head)); }
+:root { --head: 86px; }
 /* 다섯 칸: 링크 둘, 가운데 로고, 링크 둘. 다운로드 버튼은 칸 밖 오른쪽 끝에 둔다 */
 .top .wrap { width: min(1400px, calc(100% - 300px)); height: var(--head); display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); justify-items: center; align-items: center; font-size: 16px; font-weight: 550; }
 .top .btn { position: absolute; right: 28px; top: calc(var(--head) / 2 - 20px); } #topdl { transition: opacity 1.1s ease-in-out .15s, visibility 0s .15s, background var(--turn), color var(--turn), border-color var(--turn); } #topdl.off { opacity: 0; visibility: hidden; transition: opacity .5s ease-in-out, visibility 0s .5s, background var(--turn), color var(--turn), border-color var(--turn); } .end nav [aria-current] { color: #fff; font-weight: 650; }
@@ -42,7 +42,7 @@ p { margin: 0; text-wrap: pretty; }
 .pg > .hero { padding: var(--head) 0 0; }
 .hero .stagew { width: min(1280px, calc(100% - 48px)); margin: 0 auto; position: relative; display: grid; grid-template-columns: 46% 1fr; min-height: clamp(500px, 47vw, 600px); align-items: center; }
 .hero .fig { align-self: end; height: min(600px, 47vw); position: relative; }
-.hero .fig img { position: absolute; bottom: -4px; left: -20px; height: min(640px, 50vw); max-width: none; }
+.hero .fig img { position: absolute; bottom: -4px; left: -20px; width: auto; height: min(640px, 50vw); max-width: none; }
 .hero .copy { padding: 20px 0 50px 22px; }
 .hero .lead { margin: 26px 0 30px; color: var(--inkk); }
 .cta { display: flex; gap: 12px; flex-wrap: wrap; }
@@ -103,10 +103,9 @@ p { margin: 0; text-wrap: pretty; }
 
 @media (max-width: 900px) {
   .wrap { width: calc(100% - 44px); } .pg > section { padding-top: 96px; } .top .wrap { grid-template-columns: 1fr; } .top .wrap > a:not(.logo) { display: none; } .top .btn { right: 22px; }
-  .hero .stagew { grid-template-columns: 1fr; width: calc(100% - 44px); min-height: 0; } .hero .copy { order: -1; padding: 44px 0 0; } .hero .fig { height: 330px; } .hero .fig img { height: 345px; left: 0; }
+  .hero .stagew { grid-template-columns: 1fr; width: calc(100% - 44px); min-height: 0; } .hero .copy { padding: 12px 0 64px; } .hero .fig { height: 290px; } .hero .fig img { height: 290px; bottom: 0; left: 50%; transform: translateX(-50%); -webkit-mask: linear-gradient(#000 70%, #0000); mask: linear-gradient(#000 70%, #0000); }
   #herofit { width: calc(100% - 24px); } .band { padding-bottom: 34px; }
   .cards, .faq { grid-template-columns: 1fr; } .faq { gap: 28px; }
-   .pg > .hero .fig { margin-top: 26px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } html { scroll-behavior: auto; } }
 .app .btn2 { display: inline-flex; align-items: center; } .app h1, .app h2, .app h3, .app h4 { letter-spacing: -.01em; line-height: 1.35; } .app .tt .ft { white-space: nowrap; overflow: hidden; }
@@ -267,9 +266,11 @@ html { background: #0b0b0b; scrollbar-color: #414141 #0b0b0b; } body { backgroun
   .pg > .sky { min-height: 0; height: auto; margin-top: 70px; padding-bottom: 500px; } .sky .wrap { padding-top: 100px; } .sky h2, .sky .lead { max-width: none; } /* 노드가 뭉치지 않게 크게 그려 줄이고, 양옆은 화면 밖으로 흘린다 */ .sky { overflow: clip; } .sky canvas { left: -17%; top: auto; bottom: 40px; width: calc(134% / .6); height: calc(480px / .6); transform: scale(.6); transform-origin: 0 100%; } .wv.g { width: 100%; margin-top: 30px; } .trace { left: 50%; bottom: 0; } .trace b { font-size: 15px; } .trace span { font-size: 16px; }
   .own { gap: 1em; margin-top: 34px; font-size: min(28px, 100cqi / 25.6); } .facts { margin-top: 30px; gap: 4px 24px; font-size: 16px; }
 }
+/* 휴대폰: 바로 아래에 인물이 크게 나오므로 머리 줄에는 이름만 둔다 */
+@media (max-width: 699px) { :root { --head: 64px; } .top .logo { font-size: 23px; } .top .logo img { display: none; } }
 /* 태블릿: 첫 화면은 넓은 화면처럼 나란히, 작은 터미널과 카드는 셋씩 놓는다 */
 @media (min-width: 700px) and (max-width: 900px) {
-  .hero .stagew { grid-template-columns: 44% 1fr; } .hero .copy { order: 0; padding: 20px 0 40px 22px; } .hero .fig { height: 46vw; } .pg > .hero .fig { margin-top: 0; } .hero .fig img { height: 47vw; left: -26px; }
+  .hero .stagew { grid-template-columns: 44% 1fr; } .hero .copy { padding: 20px 0 40px 22px; } .hero .fig { height: 46vw; } .hero .fig img { height: 47vw; bottom: -4px; left: -26px; transform: none; -webkit-mask: none; mask: none; }
   .weave { display: grid; grid-template-columns: repeat(3, 1fr); column-gap: 18px; } .say, .say.s2, .wv.a, .wv.c { grid-column: 1 / -1; } .tag { display: block; }
   .cards { grid-template-columns: repeat(3, 1fr); gap: 40px 18px; } .cards h3 { font-size: 20px; } .cards p { font-size: 15.5px; }
   .sky .wrap .wv.g { width: 78%; }
