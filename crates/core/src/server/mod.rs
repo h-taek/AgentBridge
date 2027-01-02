@@ -321,6 +321,13 @@ impl Conn {
                     Err(CoreError::failed("처리기가 멈췄다"))
                 }
             };
+            // 문구가 없는 실패는 화면이 '로그를 확인하세요'로 보인다.
+            if let Err(e) = &r
+                && e.kind == ErrorKind::Failed
+                && e.text.is_none()
+            {
+                tracing::warn!(method, "요청이 실패했다: {e}");
+            }
             // 답할 권리를 잡은 쪽만 답한다. 처리기가 이미 직접 답했으면 그때 성패가 정해졌다.
             // 성공 답이 실제로 보낼 줄에 들어갔을 때만 성공으로 정한다(연결이 닫혀 못 넣었으면 after_reply를 버린다).
             if ctx.claim_reply() {
