@@ -4,7 +4,7 @@
 //   3. tauri build --bundles dmg → apps/desktop/src-tauri/target/release/bundle/dmg/Ergane_<ver>_aarch64.dmg
 //      (CI=true: dmg 창 배치를 Finder에 AppleScript로 시키는 단계를 건너뛴다. 화면 없는 셸에서도 만들어진다)
 //   4. 그 dmg를 저장소 루트의 ergane-desktop-darwin-arm64-<ver>.dmg로 옮겨 둔다
-//   5. 업데이트 서명 키가 키체인에 있으면(spec/03 14절) 앱도 남겨(--bundles app,dmg) 공증 표를 붙인 앱을 .app.tar.gz로 묶고
+//   5. (저장소 루트에 윈도우 설치 파일이 먼저 있어야 한다) 업데이트 서명 키가 키체인에 있으면(spec/03 14절) 앱도 남겨(--bundles app,dmg) 공증 표를 붙인 앱을 .app.tar.gz로 묶고
 //      `tauri signer sign`으로 앱 버전을 함께 서명한 .sig를 만든 뒤 latest.json을 쓴다. 셋 다 저장소 루트에 놓인다. 키가 없으면 dmg만 만든다.
 //      키: 키체인 일반 암호 TAURI_SIGNING_PRIVATE_KEY(비밀키 파일 내용) · TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 //
@@ -61,6 +61,9 @@ console.log(`package-desktop: 서명 ${identity ?? 'ad-hoc (Developer ID Applica
 const updateKey = testKeyPath ? readFileSync(testKeyPath, 'utf8').trim() : keychain('TAURI_SIGNING_PRIVATE_KEY');
 const updateKeyPassword = testKeyPath ? (process.env.ERGANE_TEST_SIGNING_PASSWORD ?? '') : keychain('TAURI_SIGNING_PRIVATE_KEY_PASSWORD');
 const updates = updateKey !== null && updateKeyPassword !== null;
+// latest.json에는 두 운영체제가 함께 들어간다. 오래 걸리는 빌드와 공증 앞에서 본다.
+const windowsInstaller = join(repo, windowsAssetName(version));
+if (updates && devNumber === null && !existsSync(windowsInstaller)) throw new Error(`윈도우 설치 파일이 없다: ${windowsInstaller}`);
 console.log(`package-desktop: 자동 업데이트 묶음 ${updates ? '만듦' : '안 만듦 (키체인에 업데이트 서명 키 없음)'}`);
 
 console.log(`package-desktop: 버전 ${version}`);
@@ -124,8 +127,6 @@ if (updates) {
   if (devNumber !== null) {
     console.log(`package-desktop: ${archive}(.sig)`);
   } else {
-    const windowsInstaller = join(repo, windowsAssetName(version));
-    if (!existsSync(windowsInstaller)) throw new Error(`윈도우 설치 파일이 없다: ${windowsInstaller}`);
     run('pnpm', ['--filter', '@ergane/desktop', 'tauri', 'signer', 'sign', '--app-version', version, windowsInstaller], {
       TAURI_SIGNING_PRIVATE_KEY: updateKey,
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: updateKeyPassword,
