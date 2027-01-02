@@ -11,6 +11,7 @@ use tauri::{AppHandle, Manager, Runtime, State, ipc::Invoke};
 
 use crate::core_link::CoreLink;
 use crate::error::{AppError, AppResult, IO, NOT_FOUND};
+use crate::platform::{open, view, window};
 
 static STARTED: OnceLock<Instant> = OnceLock::new();
 static LOG: Mutex<Log> = Mutex::new(Log::Waiting(Vec::new()));
@@ -133,15 +134,7 @@ fn diag_info<R: Runtime>(app: AppHandle<R>) -> Info {
 
 #[tauri::command]
 fn diag_open_logs(link: State<'_, CoreLink>) -> AppResult<()> {
-    let status = std::process::Command::new("/usr/bin/open")
-        .arg(logs_dir(&link))
-        .status()
-        .map_err(|e| AppError::external(IO, e.to_string()))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(AppError::new(IO, "로그 폴더를 열지 못했다"))
-    }
+    open::default(logs_dir(&link).as_os_str()).map_err(|e| AppError::external(IO, e.to_string()))
 }
 
 /// 앱 화면(메인 웹뷰)에만 건다. 브라우저 탭의 웹뷰는 건드리지 않는다.
@@ -150,22 +143,8 @@ fn diag_set_inspectable<R: Runtime>(app: AppHandle<R>, on: bool) -> AppResult<()
     let main = app
         .get_webview("main")
         .ok_or_else(|| AppError::new(NOT_FOUND, "메인 웹뷰가 없다"))?;
-    main.with_webview(move |platform| set_inspectable(platform.inner(), on))
+    main.with_webview(move |platform| window::set_inspectable(view(&platform), on))
         .map_err(|e| AppError::external(IO, e.to_string()))
-}
-
-#[cfg(target_os = "macos")]
-fn set_inspectable(webview: *mut std::ffi::c_void, on: bool) {
-    use objc2::runtime::AnyObject;
-    use objc2::{msg_send, sel};
-    // with_webview가 준 살아 있는 WKWebView다. `setInspectable:`은 macOS 13.3부터 있다.
-    unsafe {
-        let webview = webview as *mut AnyObject;
-        let known: bool = msg_send![webview, respondsToSelector: sel!(setInspectable:)];
-        if known {
-            let _: () = msg_send![webview, setInspectable: on];
-        }
-    }
 }
 
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {

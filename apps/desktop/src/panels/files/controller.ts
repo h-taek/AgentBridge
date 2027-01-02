@@ -9,7 +9,7 @@ import { t } from '../../i18n';
 import { AppError } from '../../invoke';
 import { toast } from '../../overlays';
 import { copyText } from '../../shell/actions';
-import { deviceOf, LOCAL, pathOf } from '../../core/ref';
+import { joinRef, displayPath, nameOf, readRef, deviceOf, LOCAL, pathOf } from '../../core/ref';
 import { openFileTab, renameFileTabs, state } from '../../state/store';
 import { fsCreate, fsList, fsMove, fsRename, fsReveal, fsTrash, onFsChanges, type FsChanges } from './api';
 import type { Section } from './layout';
@@ -173,7 +173,7 @@ function create(key: string, isPreview: boolean): Owned {
   const setEditing = (e: Editing | null) =>
     batch(() => {
       const prev = editing();
-      setDraft(e?.mode === 'rename' ? e.path.slice(e.path.lastIndexOf('/') + 1) : '');
+      setDraft(e?.mode === 'rename' ? nameOf(e.path) : '');
       setEditingSignal(e);
       // 새 항목 칸 때문에 제 줄이던 폴더가 다시 합쳐진다.
       if (!e && prev?.mode === 'new') followOpen(prev.dir);
@@ -384,7 +384,7 @@ function create(key: string, isPreview: boolean): Owned {
       if (!e || e.mode !== 'new') return;
       const name = cleanName(raw);
       if (name === null) return;
-      const path = `${e.dir}/${name}`;
+      const path = joinRef(e.dir, name);
       try {
         await fsCreate(path, e.isDir);
       } catch (err) {
@@ -399,8 +399,9 @@ function create(key: string, isPreview: boolean): Owned {
       setEditing(null);
       const name = cleanName(raw);
       const parent = parentOf(from);
-      if (name === null || `${parent}/${name}` === from) return;
-      const to = `${parent}/${name}`;
+      if (name === null) return;
+      const to = joinRef(parent, name);
+      if (to === from) return;
       try {
         await fsRename(from, to);
       } catch (err) {
@@ -469,11 +470,11 @@ function create(key: string, isPreview: boolean): Owned {
         fail(err);
       }
     },
-    copyPath: (paths) => copyText((typeof paths === 'string' ? [paths] : paths).map(pathOf).join('\n')),
+    copyPath: (paths) => copyText((typeof paths === 'string' ? [paths] : paths).map((p) => displayPath(p)).join('\n')),
     async copyRelativePath(paths) {
       const rel = (path: string) => {
         const root = rootOf(path);
-        return root ? relativePath(path, root, roots().length) : pathOf(path);
+        return displayPath(path, root ? relativePath(path, root, roots().length) : pathOf(path));
       };
       await copyText(typeof paths === 'string' ? rel(paths) : paths.map(rel).join('\n'));
     },
@@ -481,7 +482,7 @@ function create(key: string, isPreview: boolean): Owned {
       if (preview()) return;
       try {
         const picked = await openDialog({ directory: true, multiple: true, title: t('files.addRoots') });
-        const paths = picked === null ? [] : Array.isArray(picked) ? picked : [picked];
+        const paths = picked === null ? [] : (Array.isArray(picked) ? picked : [picked]).map(readRef);
         if (paths.length) await addRoots(key, paths);
       } catch (err) {
         fail(err);

@@ -10,6 +10,8 @@ Ergane could not find the CLI in your login shell. Check in a terminal:
 which claude codex agy opencode hermes
 ```
 
+On Windows PowerShell, use `Get-Command claude, codex, agy, opencode, hermes`.
+
 If no path appears, install the CLI or check `PATH` in your shell profile. **Settings > Agents** shows the path Ergane found. OpenCode must be version 2 or later.
 
 ## A new session does not know about earlier work
@@ -37,10 +39,10 @@ Usage is hidden for CLIs you are not signed in to. If your sign-in expired, run 
 
 | Problem | Fix |
 |---|---|
-| The Ergane desktop app is missing | Install the app on the remote Mac |
-| The app could not be launched | Log in to the desktop of the remote Mac with the same account |
+| The Ergane desktop app is missing | Install the app on the remote computer |
+| The app could not be launched | Log in to the desktop of the remote computer with the same account |
 | The versions differ | Update the app on the computer named in the message |
-| The host key changed | Verify the new host key fingerprint on the remote Mac, then delete the old key from `~/.ssh/known_hosts` |
+| The host key changed | Verify the new host key fingerprint on the remote computer, then delete the old key from `~/.ssh/known_hosts` |
 
 ## Report a problem
 

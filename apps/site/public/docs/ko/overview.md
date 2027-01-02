@@ -1,10 +1,10 @@
 # 개요
 
-Claude Code, Codex, Antigravity, OpenCode, Hermes를 한곳에서 실행하고 컨텍스트와 메모리를 공유하는 macOS 앱
+Claude Code, Codex, Antigravity, OpenCode, Hermes를 한곳에서 실행하고 컨텍스트와 메모리를 공유하는 macOS·Windows 앱
 
 ## 주요 기능
 
-- **멀티 에이전트 실행:** Mac에 설치된 CLI를 그대로 실행. 슬래시 명령, 승인 방식, 구독 모두 기존과 동일
+- **멀티 에이전트 실행:** 컴퓨터에 설치된 CLI를 그대로 실행. 슬래시 명령, 승인 방식, 구독 모두 기존과 동일
 - **컨텍스트 공유:** 프로젝트의 대화와 요약을 모든 에이전트가 참조. [작업 컨텍스트](https://ergane.work/docs/ko/context.md)
 - **메모리:** 작업 방식과 규칙을 저장해 모든 에이전트에 공유. [메모리](https://ergane.work/docs/ko/memory.md)
 - **서브에이전트:** 다른 에이전트 실행부터 결과 검토, 병합까지. [서브에이전트](https://ergane.work/docs/ko/subagents.md)

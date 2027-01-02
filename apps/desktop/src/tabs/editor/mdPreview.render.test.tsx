@@ -2,6 +2,12 @@
 import { render } from 'solid-js/web';
 import { describe, expect, it, vi } from 'vitest';
 
+
+vi.mock('@tauri-apps/api/core', async (original) => ({
+  ...await original<typeof import('@tauri-apps/api/core')>(),
+  convertFileSrc: (_path: string, protocol: string) => `${protocol}://localhost/`,
+}));
+
 let changed: (c: { changes: { path: string }[] }) => void = () => undefined;
 vi.mock('../../panels/files/api', () => ({
   onFsChanges: (fn: typeof changed) => {

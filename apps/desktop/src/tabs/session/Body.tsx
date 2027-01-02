@@ -10,8 +10,9 @@ import { createEffect, on as track, onCleanup, onMount, untrack, createSignal } 
 import { onAppSettings, readAppSettings } from '../../app_store/api';
 import { DEFAULT_APP_SETTINGS } from '../../app_store/files';
 import { insertion } from '@ergane/ui/mention';
+import { hostOs, path as paths } from '@ergane/ui/platform';
 import { attachSession, connOf, on, onReady, request } from '../../core/client';
-import { deviceOf, LOCAL, pathOf } from '../../core/ref';
+import { nameOf, deviceOf, LOCAL, pathOf } from '../../core/ref';
 import { uploadTemp } from '../../core/upload';
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
@@ -20,7 +21,7 @@ import { findTab, isPinnedTab } from '../../state/actions';
 import type { PendingSession, SessionTabData, Tab } from '../../state/model';
 import { closeTab, focusTab, openedByUser, openNewSession, setTabData, state } from '../../state/store';
 import { errorText, SessionController, type SessionSource } from './controller';
-import { shellQuote } from './drop';
+import { shellQuote, shellSyntax } from './drop';
 import { attachNow, live, takeWaitingPaths } from './live';
 import { claimSelectAll, releaseSelectAll } from './selectAll';
 import { firstPrompt } from '../../screens/new-session/model';
@@ -64,6 +65,10 @@ export function SessionBody(props: {
   const pinned = () => isPinnedTab(state, props.tab);
   // 탭은 다른 기기의 워크스페이스로 옮기지 않는다.
   const device = untrack(() => deviceOf(workspacePath()));
+  const platform = () => connOf(device).platform ?? {
+    os: device === LOCAL ? hostOs : paths.isWindows(pathOf(workspacePath() ?? '')) ? 'windows' as const : 'macos' as const,
+  };
+  let startingShell: string | null | undefined;
   /** 이 기기에서 도는 세션이다. 다른 기기의 세션은 이 화면이 떠나도 끝나지 않는다(spec/03 7.4절). */
   const running = () => {
     const data = props.tab.data;
@@ -140,7 +145,7 @@ export function SessionBody(props: {
           const saved = (await request('attachment.import', { workspaceId, sessionId: ctl.sessionId ?? '', path: device === LOCAL ? p : await uploadTemp(device, p) })).path;
           parts.push(insertionOf(saved));
         } catch (e) {
-          failed ??= t('session.drop.failed', [p.split('/').pop() || p, errorText(e)]);
+          failed ??= t('session.drop.failed', [nameOf(p) || p, errorText(e)]);
         }
       }
     } finally {
@@ -160,7 +165,10 @@ export function SessionBody(props: {
   function insertPaths(paths: string[]): void {
     if (!ctl || !view) return;
     const unique = [...new Set(paths)];
-    if (kind === 'terminal') ctl.input(unique.map((p) => shellQuote(pathOf(p))).join(' ') + ' ');
+    if (kind === 'terminal') {
+      const syntax = shellSyntax(platform().os, sessionItem()?.shell ?? startingShell);
+      ctl.input(unique.map((p) => shellQuote(pathOf(p), syntax)).join(' ') + ' ');
+    }
     else {
       ctl.input(unique.map((p) => insertionOf(p)).join(''));
     }
@@ -176,7 +184,7 @@ export function SessionBody(props: {
         if (!workspaceId) throw new Error(t('session.drop.noWorkspace'));
         await request('attachment.import', { workspaceId, sessionId, path: p });
       } catch (e) {
-        void toast({ kind: 'error', message: t('session.drop.failed', [p.split('/').pop() || p, errorText(e)]) });
+        void toast({ kind: 'error', message: t('session.drop.failed', [nameOf(p) || p, errorText(e)]) });
       }
     }
   }
@@ -189,7 +197,21 @@ export function SessionBody(props: {
       const path = workspacePath();
       let source: SessionSource;
       if ('sessionId' in data) source = { sessionId: data.sessionId };
-      else if (path) source = createSource(path, data.pending, settings.terminal.shell);
+      else if (path) {
+        let shell = settings.terminal.shell;
+        if ('shell' in data.pending && (device !== LOCAL || platform().os === 'windows')) {
+          const list = await request('terminal.shells', {}, device).catch(() => undefined);
+          if (disposed) return;
+          if (list) {
+            const selected = shell;
+            const available = selected ? list.shells.find((s) => paths.equal(pathOf(s.path), selected)) : undefined;
+            shell = available ? pathOf(available.path) : null;
+            startingShell = shell ?? list.default;
+          }
+        }
+        startingShell ??= shell;
+        source = createSource(path, data.pending, shell);
+      }
       else return;
 
       // xterm은 세션·터미널 탭이 처음 뜰 때 불러온다(앱 시작을 가볍게). 글꼴은 웹 글꼴을 다 건 뒤에 재야 칸 크기가 맞다.
@@ -202,6 +224,7 @@ export function SessionBody(props: {
       const selectAll = () => view?.selectAll();
       offs.push(() => releaseSelectAll(selectAll));
       view = createTerm(el, {
+        ptyPlatform: platform(),
         fontFamily: monoFamily(settings.font),
         fontSize: settings.terminal.fontSize,
         lineHeight: settings.terminal.lineHeight,
@@ -215,6 +238,9 @@ export function SessionBody(props: {
         },
         onRedraw: () => ctl?.redraw(),
       });
+      offs.push(onReady((r) => {
+        if (r.device === device) view?.setPtyPlatform(platform());
+      }));
       // 앱 설정의 글꼴 크기·줄 높이가 바뀌면 열린 터미널도 다시 맞추고, 창 크기를 core에 다시 알린다.
       offs.push(
         onAppSettings((s) => {

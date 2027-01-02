@@ -19,31 +19,23 @@
 //! `{ type: 'world', id, msg }`, `{ type: 'painted', id }`, `{ type: 'dead', id }`, `{ type: 'navStart', id }`, `{ type: 'failed', id, domain, code, message, url }`,
 //! `{ type: 'popup', id, popup, link }`(`id` 탭의 페이지가 새 창을 열었다), `{ type: 'closed', id }`(페이지가 자기 창을 닫았다).
 
-mod dialog;
-#[cfg(target_os = "macos")]
-mod dialog_scripts;
-mod emulation;
+pub(crate) mod dialog;
+pub(crate) mod emulation;
 mod files;
 mod gif;
-mod input;
-mod layer;
-mod native;
-mod policy;
-#[cfg(target_os = "macos")]
-mod popup;
+pub(crate) mod input;
+pub(crate) mod layer;
+pub(crate) mod native;
+pub(crate) mod policy;
 mod recording;
 mod shot;
-mod stage;
-mod world;
+pub(crate) mod world;
 
 use std::collections::HashMap;
-#[cfg(target_os = "macos")]
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-#[cfg(target_os = "macos")]
-use objc2::rc::Retained;
 use serde_json::{Value, json};
 use tauri::webview::{NewWindowFeatures, NewWindowResponse, PageLoadEvent};
 use tauri::{
@@ -54,13 +46,11 @@ use tauri::{
 use tokio::sync::oneshot;
 
 use crate::error::{AppError, AppResult, NOT_FOUND, UNAVAILABLE};
+use crate::platform::browser::{dialog as dialogs, native as web, popup, stage};
+use crate::platform::{View, open, view, view_id};
 use crate::windows;
-#[cfg(target_os = "macos")]
-pub use input::returned as returned_agent_key;
 use native::PageState;
-use policy::{
-    Bounds, Navigation, id_of, is_load_failure, judge, label_of, parse_web_url, with_safari_tail,
-};
+use policy::{Bounds, Navigation, id_of, is_load_failure, judge, label_of, parse_web_url};
 
 /// 브라우저 탭 웹뷰(라벨 `browser-*`)가 부를 수 있는 앱 명령. 메인 웹뷰가 아닌 웹뷰는 이 함수가 허락한 명령만 쓴다.
 /// 원격 출처에는 앱 명령 권한을 주지 않는다(계획 4.5절). 이 함수는 계속 아무것도 허락하지 않는다.
@@ -94,6 +84,8 @@ struct Layout {
     original_user_agent: Option<String>,
 }
 
+/// 넣은 입력을 페이지가 다 받기를 기다리는 한도.
+const INPUT_WAIT: Duration = Duration::from_secs(1);
 /// 창 밖 자리(왼쪽). 창 안 어디와도 겹치지 않는다.
 const PARKED_X: f64 = -100_000.0;
 
@@ -124,7 +116,7 @@ impl Browser {
             ..frame
         };
         webview
-            .with_webview(move |platform| stage::place(platform.inner(), at, page, zoom))
+            .with_webview(move |platform| stage::place(view(&platform), at, page, zoom))
             .map_err(tauri_error)?;
         self.emit(json!({
             "type": "layout",
@@ -145,7 +137,6 @@ impl Browser {
     }
 
     /// 페이지가 자기 창을 닫았다(`window.close()`). 탭은 화면이 닫는다.
-    #[cfg(target_os = "macos")]
     fn closed(&self, ptr: usize) {
         let label = self.0.natives.lock().unwrap().get(&ptr).cloned();
         if let Some(id) = label.as_deref().and_then(id_of) {
@@ -226,9 +217,9 @@ fn close_all<R: Runtime>(app: &AppHandle<R>, browser: &Browser) {
     for (label, webview) in app.webviews() {
         if id_of(&label).is_some() {
             let _ = webview.with_webview(move |platform| {
-                dialog::close(platform.inner());
-                world::remove(platform.inner());
-                stage::remove(platform.inner());
+                dialog::close(view_id(&view(&platform)));
+                world::remove(view(&platform));
+                stage::remove(view(&platform));
             });
             let _ = webview.close();
         }
@@ -291,21 +282,19 @@ async fn browser_open<R: Runtime>(
     if let Some(main) = app.get_webview(&host) {
         let hook_browser = browser.inner().clone();
         let press_browser = browser.inner().clone();
-        #[cfg(target_os = "macos")]
         let close_browser = browser.inner().clone();
         let (tx, rx) = oneshot::channel();
         main.with_webview(move |platform| {
-            layer::install(platform.inner(), move |ptr| press_browser.pressed(ptr));
-            native::hook_navigation(platform.inner(), move || {
+            layer::install(view(&platform), move |ptr| press_browser.pressed(ptr));
+            web::hook_navigation(view(&platform), move || {
                 Box::new(move |ptr: usize, signal: native::NavSignal| {
                     hook_browser.nav_signal(ptr, signal)
                 })
             });
-            #[cfg(target_os = "macos")]
-            popup::hook(platform.inner(), move || {
+            popup::hook(view(&platform), move || {
                 Box::new(move |ptr| close_browser.closed(ptr))
             });
-            let _ = tx.send(dialog::hook(platform.inner()));
+            let _ = tx.send(dialogs::hook(view(&platform)));
         })
         .map_err(tauri_error)?;
         if !rx.await.unwrap_or(false) {
@@ -326,7 +315,7 @@ async fn browser_open<R: Runtime>(
     )?;
     if radius > 0.0 {
         webview
-            .with_webview(move |platform| native::round_bottom_corners(platform.inner(), radius))
+            .with_webview(move |platform| web::round_bottom_corners(view(&platform), radius))
             .map_err(tauri_error)?;
     }
     ready
@@ -377,6 +366,8 @@ fn attach<R: Runtime>(
     }
     // 다른 앱을 쓰는 동안 에이전트가 탭을 열어도 우리 앱을 앞으로 꺼내지 않는다(wry는 기본으로 앱을 활성화한다).
     let builder = builder
+        .additional_browser_args(crate::platform::window::ENGINE_ARGS)
+        .scroll_bar_style(crate::platform::window::SCROLL_BARS)
         .focused(false)
         // 파일 끌기는 Tauri가 가로채지 않고 페이지가 받는다(앱 화면이 넘겨 준다, layer.rs).
         .disable_drag_drop_handler()
@@ -416,7 +407,7 @@ fn attach<R: Runtime>(
             let paint_browser = load_browser.clone();
             let id = id.to_string();
             let _ = webview.with_webview(move |platform| {
-                native::after_paint(platform.inner(), move || {
+                web::after_paint(view(&platform), move || {
                     paint_browser.emit(json!({ "type": "painted", "id": id }));
                 });
             });
@@ -448,9 +439,9 @@ fn attach<R: Runtime>(
     // 앱 화면 아래로 옮긴다(layer.rs). 앱 화면이 그 자리 바탕에 구멍을 내고 위에 뜬 면을 그 위에 그린다.
     webview
         .with_webview(move |platform| {
-            layer::sink(platform.inner());
+            layer::sink(view(&platform));
             let x = if parked { PARKED_X } else { bounds.x };
-            stage::place(platform.inner(), Bounds { x, ..bounds }, None, 1.0);
+            stage::place(view(&platform), Bounds { x, ..bounds }, None, 1.0);
         })
         .map_err(tauri_error)?;
     // 트랙패드 핀치 확대(spec/02 6.3절). 기억하지 않는다. 이동 알림을 찾을 포인터도 여기서 적는다.
@@ -463,23 +454,22 @@ fn attach<R: Runtime>(
     let (tx, rx) = oneshot::channel();
     webview
         .with_webview(move |platform| {
-            world::remove_dialog_script(platform.inner());
             dialog::register(
-                platform.inner(),
+                view_id(&view(&platform)),
                 dialog_tab,
                 Box::new(move |name, payload| {
                     let _ = dialog_app.emit_to("main", name, payload);
                 }),
             );
-            native::allow_magnification(platform.inner());
+            web::prepare_tab(view(&platform));
             native_browser
                 .0
                 .natives
                 .lock()
                 .unwrap()
-                .insert(platform.inner() as usize, native_label);
+                .insert(view_id(&view(&platform)), native_label);
             world::install(
-                platform.inner(),
+                view(&platform),
                 scripts.page,
                 scripts.world,
                 Box::new(move |msg| {
@@ -494,7 +484,6 @@ fn attach<R: Runtime>(
 
 /// `opener` 탭의 페이지가 새 창을 연다. 새 창 요청 안에서(메인 스레드) 웹뷰를 만들어 답하고, 화면에 그 탭을 열라고 알린다. 그 주소로
 /// 가는 것은 WebKit이 한다.
-#[cfg(target_os = "macos")]
 fn open_popup<R: Runtime>(
     app: &AppHandle<R>,
     opener: &str,
@@ -502,6 +491,7 @@ fn open_popup<R: Runtime>(
     features: &NewWindowFeatures,
     scripts: &Scripts,
 ) -> AppResult<()> {
+    let link = popup::from_link();
     let browser = app.state::<Browser>().inner().clone();
     let from = webview_of(app, opener)?;
     let bounds = browser
@@ -513,11 +503,10 @@ fn open_popup<R: Runtime>(
         .map(|layout| layout.bounds)
         .ok_or_else(|| AppError::new(NOT_FOUND, "탭 자리가 없다"))?;
     let id = popup_id();
-    let link = popup::from_link();
-    let configuration = features.opener().target_configuration.clone();
-    popup::own_scripts(Retained::as_ptr(&configuration) as *mut _);
-    let builder = WebviewBuilder::new(label_of(&id)?, WebviewUrl::External(blank()))
-        .with_webview_configuration(configuration);
+    let builder = popup::joined(
+        WebviewBuilder::new(label_of(&id)?, WebviewUrl::External(blank())),
+        features,
+    )?;
     let (webview, _) = attach(
         app,
         &browser,
@@ -533,9 +522,9 @@ fn open_popup<R: Runtime>(
     let paint = (target.as_str() == "about:blank").then(|| browser.clone());
     webview
         .with_webview(move |platform| {
-            popup::answer(platform.inner());
+            popup::answer(view(&platform));
             if let Some(browser) = paint {
-                native::after_paint(platform.inner(), move || {
+                web::after_paint(view(&platform), move || {
                     browser.emit(json!({ "type": "painted", "id": id }));
                 });
             }
@@ -543,19 +532,7 @@ fn open_popup<R: Runtime>(
         .map_err(tauri_error)
 }
 
-#[cfg(not(target_os = "macos"))]
-fn open_popup<R: Runtime>(
-    _app: &AppHandle<R>,
-    _opener: &str,
-    _target: &tauri::Url,
-    _features: &NewWindowFeatures,
-    _scripts: &Scripts,
-) -> AppResult<()> {
-    Err(AppError::new(UNAVAILABLE, "macOS에서만 된다"))
-}
-
 /// 페이지가 연 탭의 id. 탭은 앱을 다시 열어도 같은 id로 남으므로 켤 때마다 겹치지 않게 시각을 넣는다.
-#[cfg(target_os = "macos")]
 fn popup_id() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let now = std::time::SystemTime::now()
@@ -577,7 +554,7 @@ async fn browser_call<R: Runtime>(
     let webview = webview_of(&app, &id)?;
     let (tx, rx) = oneshot::channel();
     webview
-        .with_webview(move |platform| world::call(platform.inner(), world, body, args, tx))
+        .with_webview(move |platform| world::call(view(&platform), world, body, args, tx))
         .map_err(tauri_error)?;
     rx.await
         .map_err(|_| AppError::new(UNAVAILABLE, "웹뷰가 스크립트 결과를 주지 못했다"))?
@@ -630,7 +607,7 @@ async fn browser_set_emulation<R: Runtime>(
     let (tx, rx) = oneshot::channel();
     webview
         .with_webview(move |platform| {
-            emulation::apply(platform.inner(), user_agent, emulation.scheme);
+            emulation::apply(view(&platform), user_agent, emulation.scheme);
             let _ = tx.send(());
         })
         .map_err(tauri_error)?;
@@ -654,7 +631,12 @@ fn browser_set_visible<R: Runtime>(
     let parked = !visible && live;
     browser.place(&webview, &id, |layout| layout.parked = parked)?;
     webview
-        .with_webview(move |platform| native::draw_while_covered(platform.inner(), parked))
+        .with_webview(move |platform| {
+            if !visible {
+                layer::give_back_keyboard(view(&platform));
+            }
+            web::draw_while_covered(view(&platform), parked);
+        })
         .map_err(tauri_error)?;
     if visible || live {
         webview.show()
@@ -695,7 +677,7 @@ fn browser_set_zoom<R: Runtime>(
 #[tauri::command]
 fn browser_history<R: Runtime>(app: AppHandle<R>, id: String, dir: i32) -> AppResult<()> {
     webview_of(&app, &id)?
-        .with_webview(move |platform| native::go(platform.inner(), dir))
+        .with_webview(move |platform| web::go(view(&platform), dir))
         .map_err(tauri_error)
 }
 
@@ -705,7 +687,7 @@ async fn browser_state<R: Runtime>(app: AppHandle<R>, id: String) -> AppResult<P
     let (tx, rx) = oneshot::channel();
     webview
         .with_webview(move |platform| {
-            let _ = tx.send(native::read_state(platform.inner()));
+            let _ = tx.send(web::read_state(view(&platform)));
         })
         .map_err(tauri_error)?;
     rx.await
@@ -718,8 +700,8 @@ async fn snapshot_with_width<R: Runtime>(webview: Webview<R>) -> AppResult<(Stri
     let (width_tx, width_rx) = oneshot::channel();
     webview
         .with_webview(move |platform| {
-            let _ = width_tx.send(native::page_width(platform.inner()));
-            native::snapshot(platform.inner(), image_tx);
+            let _ = width_tx.send(web::page_width(view(&platform)));
+            web::snapshot(view(&platform), image_tx);
         })
         .map_err(tauri_error)?;
     let width = width_rx
@@ -815,14 +797,16 @@ async fn browser_input<R: Runtime>(
     input: input::Input,
 ) -> AppResult<()> {
     let webview = webview_of(&app, &id)?;
+    input.validate()?;
     let (tx, rx) = oneshot::channel();
     webview
-        .with_webview(move |platform| {
-            let _ = tx.send(input::send(platform.inner(), input));
-        })
+        .with_webview(move |platform| input::send(view(&platform), input, tx))
         .map_err(tauri_error)?;
-    rx.await
-        .map_err(|_| AppError::new(UNAVAILABLE, "웹뷰가 입력을 받지 못했다"))?
+    // 페이지가 입력을 받다가 대화상자를 띄우면 답할 때까지 끝나지 않는다. 그 답도 에이전트가 할 수 있으므로 기다리지 않는다.
+    match tokio::time::timeout(INPUT_WAIT, rx).await {
+        Ok(sent) => sent.map_err(|_| AppError::new(UNAVAILABLE, "웹뷰가 입력을 받지 못했다"))?,
+        Err(_) => Ok(()),
+    }
 }
 
 #[tauri::command]
@@ -861,9 +845,9 @@ fn browser_close<R: Runtime>(
         Some(webview) => {
             webview
                 .with_webview(move |platform| {
-                    dialog::close(platform.inner());
-                    world::remove(platform.inner());
-                    stage::remove(platform.inner());
+                    dialog::close(view_id(&view(&platform)));
+                    world::remove(view(&platform));
+                    stage::remove(view(&platform));
                 })
                 .map_err(tauri_error)?;
             webview.close().map_err(tauri_error)
@@ -912,15 +896,15 @@ fn move_to<R: Runtime>(webview: &Webview<R>, target: &Window<R>, radius: f64) ->
     if webview.window().label() != target.label() {
         // 옮긴 웹뷰도 앱 화면 위에 붙으므로 창 밖 자리로 옮긴다(`browser_open`).
         webview
-            .with_webview(|platform| stage::lift(platform.inner(), PARKED_X))
+            .with_webview(|platform| stage::lift(view(&platform), PARKED_X))
             .map_err(tauri_error)?;
         webview.reparent(target).map_err(tauri_error)?;
         webview
-            .with_webview(|platform| layer::sink(platform.inner()))
+            .with_webview(|platform| layer::sink(view(&platform)))
             .map_err(tauri_error)?;
     }
     webview
-        .with_webview(move |platform| native::round_bottom_corners(platform.inner(), radius))
+        .with_webview(move |platform| web::round_bottom_corners(view(&platform), radius))
         .map_err(tauri_error)
 }
 
@@ -939,15 +923,13 @@ pub fn evacuate<R: Runtime>(app: &AppHandle<R>, from: &Window<R>) {
 }
 
 /// 앱 화면을 그리는 창이 생겼다. 메인 스레드에서 부른다.
-#[cfg(target_os = "macos")]
-pub fn add_host<R: Runtime>(app: &AppHandle<R>, view: *mut std::ffi::c_void) {
+pub fn add_host<R: Runtime>(app: &AppHandle<R>, view: View) {
     let browser = app.state::<Browser>().inner().clone();
     layer::install(view, move |ptr| browser.pressed(ptr));
 }
 
 /// 앱 화면을 그리는 창을 닫는다. 메인 스레드에서 부른다.
-#[cfg(target_os = "macos")]
-pub fn remove_host(view: *mut std::ffi::c_void) {
+pub fn remove_host(view: View) {
     layer::remove_host(view);
 }
 
@@ -966,17 +948,12 @@ pub fn on_web_content_process_terminate<R: Runtime>(webview: &Webview<R>) {
 #[tauri::command]
 async fn browser_open_external(url: String) -> AppResult<()> {
     let url = policy::parse_external_url(&url)?;
-    let status = tokio::process::Command::new("/usr/bin/open")
-        .arg(url.as_str())
-        .stdin(std::process::Stdio::null())
-        .status()
+    tokio::task::spawn_blocking(move || open::default(url.as_str().as_ref()))
         .await
-        .map_err(|e| AppError::external(UNAVAILABLE, e.to_string()))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(AppError::new(UNAVAILABLE, "주소를 열지 못했다").with_text("browser.bad-address", []))
-    }
+        .map_err(|e| AppError::external(UNAVAILABLE, e.to_string()))?
+        .map_err(|_| {
+            AppError::new(UNAVAILABLE, "주소를 열지 못했다").with_text("browser.bad-address", [])
+        })
 }
 
 /// 위에 뜬 면의 사각형(이 안의 클릭·끌기는 앱 화면이 받는다), 탭 웹뷰를 보여 주는 자리(구멍, 이 밖의 클릭·끌기도 앱 화면이
@@ -992,7 +969,7 @@ fn browser_layer_set<R: Runtime>(
     let main = app
         .get_webview(&windows::host_label(window.as_deref())?)
         .ok_or_else(|| AppError::new(NOT_FOUND, "그 창이 없다"))?;
-    main.with_webview(move |platform| layer::set_overlays(platform.inner(), hits, holes, &glass))
+    main.with_webview(move |platform| layer::set_overlays(view(&platform), hits, holes, &glass))
         .map_err(tauri_error)
 }
 
@@ -1002,7 +979,7 @@ fn browser_layer_focus<R: Runtime>(app: AppHandle<R>, window: Option<String>) ->
     let main = app
         .get_webview(&windows::host_label(window.as_deref())?)
         .ok_or_else(|| AppError::new(NOT_FOUND, "그 창이 없다"))?;
-    main.with_webview(|platform| layer::focus_main(platform.inner()))
+    main.with_webview(|platform| layer::focus_main(view(&platform)))
         .map_err(tauri_error)
 }
 
@@ -1038,23 +1015,16 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     Ok(())
 }
 
-/// 탭 웹뷰의 User-Agent를 정한다(spec/03 14절). 앱의 `setup`(메인 창 뒤)에서 한 번 부른다. 엔진의 기본 문자열은 메인 웹뷰에서
-/// 읽고(메인은 User-Agent를 바꾸지 않는다) Safari 버전은 시스템 Safari 번들에서 읽어, 버전을 코드에 두지 않고 OS 업데이트를 따라간다.
-#[cfg(target_os = "macos")]
+/// 탭 웹뷰의 User-Agent를 정한다(spec/03 14절). 앱의 `setup`(메인 창 뒤)에서 한 번 부른다.
 pub fn learn_user_agent<R: Runtime>(app: &AppHandle<R>) {
     let Some(webview) = app.get_webview("main") else {
         return;
     };
     let browser = app.state::<Browser>().inner().clone();
     let _ = webview.with_webview(move |platform| {
-        native::default_user_agent(platform.inner(), move |default| {
-            let Some(version) = native::safari_version() else {
-                tracing::warn!("Safari 버전을 읽지 못해 탭 웹뷰는 엔진 기본 User-Agent를 쓴다");
-                return;
-            };
-            *browser.0.mobile_user_agent.lock().unwrap() =
-                emulation::iphone_user_agent(&default, &version);
-            *browser.0.user_agent.lock().unwrap() = with_safari_tail(&default, &version);
+        web::learn_user_agents(view(&platform), move |agents| {
+            *browser.0.mobile_user_agent.lock().unwrap() = agents.mobile;
+            *browser.0.user_agent.lock().unwrap() = agents.desktop;
         });
     });
 }
@@ -1108,7 +1078,7 @@ mod tests {
                 cmd: cmd.into(),
                 callback: CallbackFn(0),
                 error: CallbackFn(1),
-                url: "tauri://localhost".parse().unwrap(),
+                url: crate::platform::window::APP_URL.parse().unwrap(),
                 body: InvokeBody::Json(body),
                 headers: Default::default(),
                 invoke_key: INVOKE_KEY.to_string(),

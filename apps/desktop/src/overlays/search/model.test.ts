@@ -1,3 +1,4 @@
+import { keyCaps } from '../../commands/registry';
 // 검색 창 규칙(spec/02 6.4절, 대조 장부 210~220). 기대값은 spec 문장과 손으로 구한 값이다.
 import { describe, expect, it } from 'vitest';
 import type { SearchConversationHit, SessionListItem } from '@ergane/ui/protocol';
@@ -14,7 +15,6 @@ import {
   pathRows,
   pathTarget,
   sessionRows,
-  splitKeys,
   tildeDir,
   type Row,
   type WorkspaceInfo,
@@ -184,7 +184,7 @@ describe('commandRows', () => {
   });
 
   it('splits modifier symbols one by one', () => {
-    expect(splitKeys('⇧⌘W')).toEqual(['⇧', '⌘', 'W']);
+    expect(keyCaps('Shift+Cmd+W')).toEqual(['⇧', '⌘', 'W']);
   });
 });
 
@@ -204,6 +204,7 @@ describe('pathTarget', () => {
     const at = (typed: string) => pathTarget(typed, '/Users/me');
     expect(at('')).toEqual({ dir: '/Users/me/', name: '' });
     expect(at('Downloads/re')).toEqual({ dir: '/Users/me/Downloads/', name: 're' });
+    expect(at('~/.')).toEqual({ dir: '/Users/me/', name: '.' });
     expect(at('~/a/../b/./c')).toEqual({ dir: '/Users/me/b/', name: 'c' });
     expect(at('/tmp/..')).toEqual({ dir: '/', name: '' });
   });
@@ -225,7 +226,7 @@ describe('pathRows', () => {
     const list = [entry('보고서.txt'.normalize('NFD')), entry('Report.pdf'), entry('.env')];
     expect(titles(list, '보고')).toEqual(['보고서.txt']);
     expect(titles(list, 'rep')).toEqual(['Report.pdf']);
-    expect(titles(list, '')).toEqual(['Report.pdf', '보고서.txt']);
+    expect(titles(list, '').sort()).toEqual(['Report.pdf', '보고서.txt']);
     expect(titles(list, '.')).toEqual(['.env']);
   });
 

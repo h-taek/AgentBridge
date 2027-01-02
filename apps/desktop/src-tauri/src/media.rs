@@ -37,10 +37,10 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
     Ok(())
 }
 
-/// 메인 웹뷰의 최상위 문서에 열쇠를 알리는 스크립트(`core/mediaSrc.ts`가 읽는다).
+/// 메인 웹뷰의 최상위 문서에만 열쇠를 알리는 스크립트(`core/mediaSrc.ts`가 읽는다). 웹 엔진에 따라 초기화 스크립트가 하위 틀에서도 돈다.
 pub fn key_script<R: Runtime>(app: &AppHandle<R>) -> String {
     format!(
-        "window.__ERGANE_MEDIA_KEY__ = {};",
+        "if (window === window.top) window.__ERGANE_MEDIA_KEY__ = {};",
         json!(app.state::<Key>().0)
     )
 }
@@ -155,13 +155,12 @@ async fn read_remote(
     start: u64,
     end: Option<u64>,
 ) -> AppResult<Part> {
-    hosts.live(host)?;
+    let live = hosts.live(host)?;
     let mut params = json!({ "path": path, "start": start });
     if let Some(end) = end {
         params["end"] = json!(end);
     }
-    let sock = hosts.socket(host, "desktop")?;
-    let (head, s) = wire::open_bytes(&sock, hosts.me(), "file.read", params).await?;
+    let (head, s) = wire::open_bytes(live.mux(), hosts.me(), "file.read", params).await?;
     let at = |k: &str| head[k].as_u64().unwrap_or_default();
     let (size, start, end) = (at("size"), at("start"), at("end"));
     let mut body = Vec::new();

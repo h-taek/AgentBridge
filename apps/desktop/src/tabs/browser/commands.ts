@@ -21,7 +21,7 @@ registerCommand({
   id: 'browser.zoomIn',
   titleKey: 'browser.cmd.zoomIn',
   descKey: 'browser.cmd.zoomIn.desc',
-  webPageKeybinding: 'Cmd+=',
+  webPageKeybinding: 'Mod+=',
   when: () => focusedSite() !== null,
   run: () => stepSiteZoom(focusedSite()!, 1),
 });
@@ -30,7 +30,7 @@ registerCommand({
   id: 'browser.zoomOut',
   titleKey: 'browser.cmd.zoomOut',
   descKey: 'browser.cmd.zoomOut.desc',
-  webPageKeybinding: 'Cmd+-',
+  webPageKeybinding: 'Mod+-',
   when: () => focusedSite() !== null,
   run: () => stepSiteZoom(focusedSite()!, -1),
 });
@@ -39,7 +39,7 @@ registerCommand({
   id: 'browser.zoomReset',
   titleKey: 'browser.cmd.zoomReset',
   descKey: 'browser.cmd.zoomReset.desc',
-  webPageKeybinding: 'Cmd+0',
+  webPageKeybinding: 'Mod+0',
   when: () => focusedSite() !== null,
   run: () => stepSiteZoom(focusedSite()!, 0),
 });

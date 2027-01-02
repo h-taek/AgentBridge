@@ -29,6 +29,14 @@
     BlinkMacSystemFont,
     sans-serif;
 }
+:root[data-os='windows'] .ov {
+  font-family: var(--font);
+}
+:root[data-os='windows'][data-browser-holes] :is(.ov, .ovf, .pk-modal) {
+  background: #181818;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 .ovfield {
   background: #141414;
   border: 1px solid rgba(255, 255, 255, 0.14);

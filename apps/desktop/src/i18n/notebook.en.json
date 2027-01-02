@@ -8,7 +8,7 @@
   "delete": "Delete cell",
   "emptyMarkdown": "Empty Markdown cell. Double-click to edit.",
   "parseFailed": "Couldn’t load the notebook: {0}",
-  "run": "Run cell (⇧↩)",
+  "run": "Run cell ({0})",
   "runAll": "Run all",
   "interrupt": "Interrupt",
   "restart": "Restart kernel",

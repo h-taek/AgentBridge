@@ -9,7 +9,7 @@ registerCommand({
   id: 'search.open',
   titleKey: 'search.cmd.open',
   descKey: 'search.cmd.open.desc',
-  keybinding: 'Cmd+K',
+  keybinding: 'Mod+K',
   run: () => {
     ensureSearchMounted();
     toggleSearch();
@@ -21,7 +21,7 @@ registerCommand({
   id: 'search.commands',
   titleKey: 'search.cmd.commands',
   descKey: 'search.cmd.commands.desc',
-  keybinding: 'Shift+Cmd+P',
+  keybinding: 'Shift+Mod+P',
   run: () => {
     ensureSearchMounted();
     openSearch('>');
@@ -34,7 +34,7 @@ registerCommand({
   id: 'search.path',
   titleKey: 'search.cmd.path',
   descKey: 'search.cmd.path.desc',
-  keybinding: 'Shift+Cmd+G',
+  keybinding: 'Shift+Mod+G',
   when: () => activePath(state) !== null,
   run: () => {
     ensureSearchMounted();

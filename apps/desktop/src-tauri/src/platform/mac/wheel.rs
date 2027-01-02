@@ -50,7 +50,6 @@ pub fn on_page_load<R: Runtime>(webview: &Webview<R>, payload: &PageLoadPayload<
 }
 
 /// 스크롤 모니터를 건다. 앱의 `setup`(메인 스레드)에서 한 번 부르고 앱이 사는 동안 둔다.
-#[cfg(target_os = "macos")]
 pub fn watch<R: Runtime>(app: &AppHandle<R>) {
     use block2::RcBlock;
     use objc2::runtime::AnyObject;

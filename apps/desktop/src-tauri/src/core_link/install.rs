@@ -6,11 +6,19 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use ergane_platform::env::{HOME_VAR, home as user_home, isolated};
 use ergane_platform::process::{Launch, Prepare};
 use tokio::process::Command;
 use tokio::sync::oneshot;
 
 use crate::env::ShellEnv;
+
+/// core 실행 파일의 이름.
+pub const EXE: &str = if std::env::consts::EXE_SUFFIX.is_empty() {
+    "ergane"
+} else {
+    "ergane.exe"
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InstallOutcome {
@@ -45,7 +53,7 @@ pub fn location(home: PathBuf, dev: bool, bundled_exe: PathBuf) -> Location {
     };
     Location {
         sock: root.join("core.sock"),
-        installed_exe: installed_root.join("bin").join("ergane"),
+        installed_exe: installed_root.join("bin").join(EXE),
         home,
         dev,
         root,
@@ -53,15 +61,16 @@ pub fn location(home: PathBuf, dev: bool, bundled_exe: PathBuf) -> Location {
     }
 }
 
-/// 개발 HOME. `ERGANE_DEV_HOME`이 있으면 그것이고, 없으면 `$HOME/ergane-devhome`이다
-/// (`scripts/dev-home.mjs`, `probe_server.rs`의 `dev_home_from`과 같은 규칙).
-pub fn dev_home_from(dev_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    match dev_home.filter(|v| !v.is_empty()) {
-        Some(dev_home) => Some(PathBuf::from(dev_home)),
-        None => home
-            .filter(|v| !v.is_empty())
-            .map(|home| PathBuf::from(home).join("ergane-devhome")),
-    }
+/// 개발 HOME. `ERGANE_DEV_HOME`이 있으면 그것이고, 없으면 홈 폴더의 `ergane-devhome`이다(`scripts/dev-home.mjs`와 같은 규칙).
+pub fn dev_home() -> Option<PathBuf> {
+    dev_home_from(std::env::var_os("ERGANE_DEV_HOME"), user_home())
+}
+
+fn dev_home_from(dev_home: Option<OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
+    dev_home
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| Some(home?.join("ergane-devhome")))
 }
 
 // ─── 실행 파일 부르기 ───
@@ -80,6 +89,7 @@ async fn run(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .prepare(Launch::Child)
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| format!("{what} 실행 실패: {e}"))?;
@@ -135,10 +145,16 @@ pub struct ServeHandle {
     pub cancel: Option<tokio::task::AbortHandle>,
 }
 
-/// 실행 파일에 줄 환경: 로그인 셸 환경(Finder로 띄운 앱도 PATH가 맞게)에 core 자리의 HOME을 얹는다(개발·배포 같다).
-pub fn child_env(shell: &ShellEnv, home: &Path) -> ShellEnv {
-    let mut env = shell.clone();
-    env.insert("HOME".into(), home.to_string_lossy().into_owned());
+/// 실행 파일에 줄 환경: 사용자의 환경(화면에서 띄운 앱도 PATH가 맞게)에 core 자리의 홈을 얹는다. 개발 빌드는 홈 아래에 두는 앱 데이터 폴더도
+/// 함께 옮긴다.
+pub fn child_env(user: &ShellEnv, home: &Path, dev: bool) -> ShellEnv {
+    let mut env = user.clone();
+    env.insert(HOME_VAR.into(), home.to_string_lossy().into_owned());
+    if dev {
+        for (name, dir) in isolated(home) {
+            env.insert(name.into(), dir.to_string_lossy().into_owned());
+        }
+    }
     env
 }
 
@@ -193,10 +209,27 @@ mod tests {
         );
         assert_eq!(
             loc.installed_exe,
-            Path::new("/Users/x/ergane-devhome/ergane/bin/ergane")
+            Path::new("/Users/x/ergane-devhome/ergane/bin").join(EXE)
         );
         let release = location("/Users/x".into(), false, "/app/bin/ergane".into());
         assert_eq!(release.sock, Path::new("/Users/x/ergane/core.sock"));
+    }
+
+    // 잡는 결함: 개발 HOME 규칙이 개발 실행 · 검사 CLI(`scripts/dev-home.mjs`)와 달라 앱과 CLI가 서로 다른 core를 본다.
+    #[test]
+    fn dev_home_follows_the_shared_rule() {
+        let home = || Some(PathBuf::from("/Users/x"));
+        for (given, want) in [
+            (Some("/dev/home"), "/dev/home"),
+            (Some(""), "/Users/x/ergane-devhome"),
+            (None, "/Users/x/ergane-devhome"),
+        ] {
+            assert_eq!(
+                dev_home_from(given.map(Into::into), home()),
+                Some(want.into())
+            );
+        }
+        assert_eq!(dev_home_from(None, None), None);
     }
 
     // 잡는 결함: 로그인 셸이 HOME을 바꾸면(셸 설정의 export HOME) self-install·serve가 앱이 붙는 소켓과 다른 HOME에 core를
@@ -204,11 +237,11 @@ mod tests {
     #[test]
     fn child_processes_get_the_core_home_and_the_shell_path() {
         let shell = ShellEnv::from([
-            ("HOME".into(), "/from/shell".into()),
+            (HOME_VAR.into(), "/from/shell".into()),
             ("PATH".into(), "/opt/homebrew/bin:/usr/bin".into()),
         ]);
-        let env = child_env(&shell, Path::new("/Users/x"));
-        assert_eq!(env["HOME"], "/Users/x");
+        let env = child_env(&shell, Path::new("/Users/x"), false);
+        assert_eq!(env[HOME_VAR], "/Users/x");
         assert_eq!(env["PATH"], "/opt/homebrew/bin:/usr/bin");
     }
 }

@@ -9,7 +9,6 @@ mod staged;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -19,6 +18,7 @@ use tauri_plugin_updater::UpdaterExt;
 use tokio::sync::watch;
 
 use crate::error::{AppError, AppResult, UNAVAILABLE};
+use crate::platform::update as platform;
 use staged::Staged;
 
 const MAIN: &str = "main";
@@ -120,7 +120,8 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
 
 pub fn on_exit<R: Runtime>(_app: &AppHandle<R>) {}
 
-/// 앱을 켤 때, core에 붙고 창을 띄우기 전에 메인 스레드에서 한 번. 받아 둔 새 버전이 있으면 바꿔 넣고 새 앱을 띄운 뒤 끝난다.
+/// 앱을 켤 때, core에 붙고 창을 띄우기 전에 메인 스레드에서 한 번. 받아 둔 새 버전이 있으면 바꿔 넣고 새 앱을 띄운 뒤 끝난다
+/// (Windows는 설치 파일을 띄우고 끝나며, 새 앱은 설치 파일이 띄운다).
 /// 바꾸지 못하면 그냥 돌아와 있던 버전으로 연다.
 pub fn apply_on_launch<R: Runtime>(app: &AppHandle<R>) {
     if !enabled() {
@@ -140,15 +141,15 @@ pub fn apply_on_launch<R: Runtime>(app: &AppHandle<R>) {
 /// 바꿨으면 새 앱의 실행 파일 자리(바꾸기 전과 같은 경로)를 돌려준다.
 fn apply<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     let exe = tauri::utils::platform::current_exe().ok()?;
-    let macos = exe.parent()?;
-    // 앱 묶음으로 켠 것이 아니면 바꿀 것이 없다.
-    if macos.parent()?.parent()?.extension()? != "app" {
+    let dir = exe.parent()?;
+    // 설치된 앱이 아니면 바꿀 것이 없다.
+    if !platform::installed(&exe) {
         return None;
     }
     let updater = app.updater().ok()?;
     let busy = || {
         let deadline = Instant::now() + LEAVING;
-        while staged::running_from(macos, std::process::id()) {
+        while platform::running_from(dir, std::process::id()) {
             if Instant::now() >= deadline {
                 return true;
             }
@@ -160,21 +161,10 @@ fn apply<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     staged(app)?.apply(&current, &updater, busy).then_some(exe)
 }
 
-/// 바꾼 앱을 새로 띄우고 이 프로세스를 끝낸다. 인자는 그대로 넘긴다. `tauri::process::restart`는 앞으로 나오지 않게(`open -g`)
-/// 띄워 방금 켠 앱이 뒤에 남으므로 쓰지 않는다.
+/// 바꾼 앱을 새로 띄우고 이 프로세스를 끝낸다. 인자는 그대로 넘긴다.
 fn relaunch<R: Runtime>(app: &AppHandle<R>, exe: PathBuf) {
     let args: Vec<_> = app.env().args_os.into_iter().skip(1).collect();
-    let opened = exe.ancestors().nth(3).is_some_and(|bundle| {
-        Command::new("/usr/bin/open")
-            .arg("-n")
-            .arg(bundle)
-            .arg("--args")
-            .args(&args)
-            .stdin(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
-    });
-    if opened || Command::new(&exe).args(&args).spawn().is_ok() {
+    if platform::relaunch(&exe, &args) {
         std::process::exit(0);
     }
     tracing::warn!("바꾼 앱을 새로 띄우지 못했다");

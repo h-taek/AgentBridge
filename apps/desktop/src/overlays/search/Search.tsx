@@ -1,3 +1,4 @@
+import { primaryModifier } from '../../commands/registry';
 // 검색 창(목업 04): 화면 위에 뜨는 Spotlight 모양 창. 한 칸에서 세션 · 대화 · 파일 · 명령을 묶음별로 찾고, '>'로 시작하면 명령만 찾고
 // '$'로 시작하면 경로로 연다(경로는 초점 워크스페이스의 기기 것이다).
 // 규칙은 model.ts, 느린 두 묶음의 요청은 searcher.ts, 열기는 Panel의 open()이다.
@@ -250,7 +251,7 @@ function Panel() {
       e.preventDefault();
       e.stopPropagation();
       const row = flat()[at()];
-      if (row) choose(row, e.metaKey);
+      if (row) choose(row, primaryModifier(e));
     }
   };
   onWindow('keydown', onKey, true);
@@ -304,7 +305,7 @@ function Panel() {
                           class="it"
                           classList={{ on: on() }}
                           data-probe={on() ? 'search.row.on' : 'search.row'}
-                          onClick={(e) => choose(row, e.metaKey)}
+                          onClick={(e) => choose(row, primaryModifier(e))}
                         >
                           <Show when={row.dot} fallback={<Icon name={row.icon} size={17} />}>
                             {(d) => <StatusDot harness={d().harness} activity={d().activity} closed={d().closed} size={17} />}

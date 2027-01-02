@@ -4,7 +4,7 @@ A session is one conversation with a harness. Each session has its own tab, and 
 
 ## Open a new session
 
-Press [[⌘]][[N]] or select **New session** in the left panel.
+Press [[⌘]][[N]], [[Ctrl]][[N]] or select **New session** in the left panel.
 
 | Option | Description |
 |---|---|

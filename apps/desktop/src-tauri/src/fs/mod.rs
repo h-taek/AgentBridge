@@ -20,17 +20,21 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use ergane_platform::path;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, Runtime, webview::PageLoadEvent};
 
 use crate::compare::Compared;
 use crate::error::{AppError, AppResult, IO, NOT_FOUND};
+use crate::platform::fs::join;
 use crate::service::{Args, Client, Event, Sink, out, unknown};
+use crate::watcher::Hub;
 
+pub use crate::platform::fs::has_memory;
 use access::Root;
 pub use access::{Access, EXCLUDED, Op};
 pub use find::Found;
-pub use ops::{Entry, MAX_READ_BYTES, ReadResult, has_memory};
+pub use ops::{Entry, MAX_READ_BYTES, ReadResult};
 use pieces::{Reading, Saving};
 
 const MAIN: &str = "main";
@@ -50,6 +54,7 @@ pub struct Moved {
 
 struct Inner {
     access: Mutex<Access>,
+    watcher: Hub,
     watch: watch::Watch,
     /// 쓰기의 버전 확인과 쓰기를 한 줄로 세운다(두 저장이 같은 버전을 보고 둘 다 쓰지 않게).
     writing: Mutex<()>,
@@ -78,9 +83,11 @@ impl Fs {
     pub(crate) fn with_batch_limit(settings: Option<PathBuf>, limit: usize) -> Self {
         let mut access = Access::default();
         access.set_settings(settings);
+        let watcher = Hub::default();
         let fs = Self(Arc::new(Inner {
             access: Mutex::new(access),
-            watch: watch::Watch::new(limit),
+            watch: watch::Watch::new(&watcher, limit),
+            watcher,
             writing: Mutex::default(),
             reading: Mutex::default(),
             saving: Mutex::default(),
@@ -89,6 +96,11 @@ impl Fs {
         }));
         fs.retarget();
         fs
+    }
+
+    /// 이 파일 감시와 나눠 쓸 감시.
+    pub fn watcher(&self) -> Hub {
+        self.0.watcher.clone()
     }
 
     fn access(&self) -> std::sync::MutexGuard<'_, Access> {
@@ -287,7 +299,7 @@ impl Fs {
         Ok(done
             .iter()
             .filter_map(|p| p.file_name())
-            .map(|name| dir.join(name))
+            .map(|name| join(&dir, name))
             .collect())
     }
 
@@ -298,7 +310,7 @@ impl Fs {
         dir: PathBuf,
         replace: bool,
     ) -> AppResult<Moved> {
-        let real_dir = std::fs::canonicalize(self.check(&dir, Op::Entry)?)?;
+        let real_dir = path::real(&self.check(&dir, Op::Entry)?)?;
         let mut real = Vec::with_capacity(sources.len());
         for source in &sources {
             let from = self.check(source, Op::Entry)?;
@@ -317,7 +329,7 @@ impl Fs {
                 let i = real.iter().position(|r| r == from)?;
                 Some(MovedEntry {
                     from: sources[i].clone(),
-                    to: dir.join(from.file_name()?),
+                    to: join(&dir, from.file_name()?),
                 })
             })
             .collect();
@@ -487,7 +499,7 @@ async fn fs_size(fs: &Fs, path: PathBuf) -> AppResult<u64> {
 
 /// 폴더의 실제 경로(심볼릭 링크를 푼 것). 워크스페이스 HTML 뷰어가 돌려주는 실제 경로를 등록한 뿌리 기준 경로로 되돌리는 데 쓴다.
 async fn fs_real_path(path: PathBuf) -> AppResult<PathBuf> {
-    Ok(tokio::fs::canonicalize(&path).await?)
+    blocking(move || Ok(path::real(&path)?)).await
 }
 
 async fn fs_reveal(fs: &Fs, path: PathBuf) -> AppResult<()> {
@@ -532,6 +544,7 @@ pub async fn run(
         "fs_list" => out(fs_list(fs, a.get("dir")?).await),
         "fs_read" => fs_read(fs, a.get("path")?, a.get("force")?, a.get("known")?).await,
         "fs_read_more" => fs_read_more(fs, a.get("id")?).await,
+        "fs_drives" => out(blocking(|| Ok(crate::platform::fs::drives())).await),
         "fs_fits" => out(Ok(ops::fits(a.get("size")?))),
         "fs_pieces_drop" => {
             fs.drop_pieces(a.get("id")?);

@@ -2,6 +2,7 @@
   "newFile": "New file",
   "newFolder": "New folder",
   "reveal": "Show in Finder",
+  "reveal.windows": "Reveal in File Explorer",
   "copyPath": "Copy path",
   "copyRelativePath": "Copy relative path",
   "rename": "Rename",

@@ -8,8 +8,13 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[dev-dependencies]
+[dependencies]
+tokio.workspace = true
+serde.workspace = true
+# crates/platform과 같은 까닭으로 워크스페이스 설정을 물려받지 않는다.
 serde_json = "1.0.157"
+
+[dev-dependencies]
 tempfile.workspace = true
 
 [lints]

@@ -14,7 +14,7 @@
   --vscode-input-foreground: var(--fg);
   --vscode-badge-background: #616161;
   --vscode-badge-foreground: #f8f8f8;
-  --vscode-font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
+  --vscode-font-family: var(--font);
   display: flex;
   flex-direction: column;
   flex: 1;

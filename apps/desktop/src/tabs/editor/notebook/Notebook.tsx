@@ -1,3 +1,5 @@
+import { formatKeybinding } from '../../../commands/registry';
+import { containsPath, parentRef } from '../../../core/ref';
 // 노트북 탭(spec/02 6.3절 노트북 탭). 셀이 위에서부터 늘어서고, 코드 셀은 편집기와 출력, 마크다운 셀은 렌더한 글(두 번 누르면
 // 고친다)이다. 저장 · 바깥 변경 · 충돌은 편집기 탭과 같은 FileDoc이 맡는다 — 화면은 노트북을 글로 내주고(getText) 받는다(setText).
 // 고치기 전에는 읽은 글을 그대로 내줘 열기만 해도 파일 모양이 바뀌지 않게 한다.
@@ -24,7 +26,7 @@ import { newCell, NotebookWriter, parseNotebook, withType, type Cell, type CellT
 import { Outputs, SanitizedHtml } from './outputs';
 import './notebook.css';
 
-const affects = (changed: string, path: string) => changed === path || path.startsWith(`${changed}/`);
+const affects = containsPath;
 
 /** 노트북의 언어 이름 → 편집기 언어를 고를 가짜 파일 이름. */
 function languageFile(rest: Json): string {
@@ -66,7 +68,7 @@ export function NotebookBody(props: BodyProps) {
   const indexOf = (key: string) => nb.cells.findIndex((c) => c.key === key);
 
   // ─── 커널 ───
-  const folder = () => doc.path.slice(0, doc.path.lastIndexOf('/')) || '/';
+  const folder = () => parentRef(doc.path) ?? doc.path;
   const [specs, setSpecs] = createSignal<KernelSpec[] | null>(null);
   const [status, setStatus] = createSignal<KernelStatus>('off');
   const [running, setRunning] = createStore<Record<string, boolean>>({});
@@ -455,7 +457,7 @@ function CellView(props: CellProps) {
         <div class="nb-edge" data-probe="notebook.edge" />
         <div class="nb-gut">
           <Show when={isCode()}>
-            <button type="button" class="ib nb-run" title={t('notebook.run')} data-probe="notebook.run" onClick={() => props.onRun()}>
+            <button type="button" class="ib nb-run" title={t('notebook.run', [formatKeybinding('Shift+Enter')])} data-probe="notebook.run" onClick={() => props.onRun()}>
               <Play size={14} />
             </button>
             <span class="nb-count" data-probe="notebook.count">
@@ -505,7 +507,7 @@ function CellView(props: CellProps) {
       </Show>
       <div class="nb-tools">
         <Show when={isCode()}>
-          <button type="button" class="ib" title={t('notebook.run')} onClick={() => props.onRun()}>
+          <button type="button" class="ib" title={t('notebook.run', [formatKeybinding('Shift+Enter')])} onClick={() => props.onRun()}>
             <Play size={13} />
           </button>
         </Show>
@@ -588,7 +590,7 @@ function CellEditor(props: {
     const find = s.createFind(view, host);
     s.onKeys(view, {
       ...find.keys,
-      'Cmd+S': () => props.onSave(),
+      'Mod+S': () => props.onSave(),
       'Shift+Enter': () => props.onRunNext(),
       Escape: () => find.close() || props.onDone(),
     });

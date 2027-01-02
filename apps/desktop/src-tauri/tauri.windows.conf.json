@@ -1,11 +1,42 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "Ergane",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 960,
+        "minHeight": 600,
+        "decorations": false,
+        "shadow": true,
+        "transparent": true
+      }
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "windows": { "installMode": "quiet" }
+    }
+  },
   "bundle": {
     "targets": ["nsis"],
     "icon": ["icons/icon.ico", "icons/icon.png"],
     "resources": {
       "bin/ergane": null,
       "bin/ergane.exe": "bin/ergane.exe"
+    },
+    "windows": {
+      "nsis": {
+        "languages": ["English", "Korean"],
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "sidebarImage": "icons/installer/sidebar.bmp",
+        "headerImage": "icons/installer/header.bmp",
+        "uninstallerHeaderImage": "icons/installer/header.bmp"
+      }
     }
   }
 }

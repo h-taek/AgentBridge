@@ -6,7 +6,7 @@
 //!   iopub · control 소켓을 붙인다. iopub 구독이 실제로 닿을 때까지(`kernel_info_request`의 상태 알림이 올 때까지) 기다린 뒤
 //!   돌아온다 — 그 전에 실행하면 출력 앞부분을 잃는다.
 //! - `onEvent`로 보내는 것: `{kind:'iopub'|'reply', msgType, parentId, content}`, 커널이 끝나면 `{kind:'exit', code}`.
-//! - `kernel_execute { id, code }` → msg_id(출력의 parentId와 맞춰 셀을 찾는다). `kernel_interrupt`는 SIGINT,
+//! - `kernel_execute { id, code }` → msg_id(출력의 parentId와 맞춰 셀을 찾는다). `kernel_interrupt`는 도는 셀을 멈추고,
 //!   `kernel_restart`는 끄고 같은 정의로 다시 띄운다, `kernel_shutdown`은 `shutdown_request` 뒤 2초 안에 안 끝나면 죽인다.
 //! - 메인 문서를 다시 불러오거나 앱이 끝나면 모든 커널을 죽인다(그 탭들은 정리 없이 사라진다).
 
@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ergane_platform::env::HOME_VAR;
 use ergane_platform::process::{Group, Launch, Prepare, alive};
 use ergane_platform::random;
 use serde_json::{Value, json};
@@ -31,6 +32,7 @@ use zeromq::{DealerSocket, Socket, SocketOptions, SocketRecv, SocketSend, SubSoc
 pub use spec::KernelSpec;
 
 use crate::error::{AppError, AppResult, NOT_FOUND, UNAVAILABLE};
+use crate::platform::kernel as platform;
 use crate::service::{Args, Client, Event, Sink, out, unknown};
 
 /// 커널을 띄우거나 말하지 못했다.
@@ -118,6 +120,7 @@ impl Output {
 
 struct Live {
     pid: u32,
+    interrupt: platform::Interrupt,
     key: Vec<u8>,
     session: String,
     shell: zeromq::DealerSendHalf,
@@ -231,21 +234,18 @@ async fn launch(k: &Arc<Kernel>) -> AppResult<Live> {
     } else {
         crate::env::command(&argv[0], &env)?
     };
-    let mut child = command
+    command
         .args(&argv[1..])
-        // ipykernel은 이 값이 있으면 부모(이 앱)가 죽었을 때 스스로 끝난다 — 끝내기 훅이 돌지 못한 경우(강제 종료)의 대비다.
-        .env("JPY_PARENT_PID", std::process::id().to_string())
-        .current_dir(&k.cwd)
+        .current_dir(ergane_platform::path::native(&k.cwd))
         .prepare(Launch::Group)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .kill_on_drop(false)
-        .spawn()
-        .map_err(|e| {
-            fail(format!("커널을 띄우지 못했다: {e}"))
-                .with_text("kernel.start-failed", [("detail", e.to_string())])
-        })?;
+        .kill_on_drop(false);
+    let (mut child, interrupt) = platform::spawn(&mut command).map_err(|e| {
+        fail(format!("커널을 띄우지 못했다: {e}"))
+            .with_text("kernel.start-failed", [("detail", e.to_string())])
+    })?;
     let pid = child.id().unwrap_or(0);
     k.pid.store(pid, Ordering::SeqCst);
     let generation = k.generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -382,6 +382,7 @@ async fn launch(k: &Arc<Kernel>) -> AppResult<Live> {
     }
     Ok(Live {
         pid,
+        interrupt,
         key: key_bytes,
         session,
         shell: shell_tx,
@@ -447,11 +448,9 @@ impl Kernels {
 
 async fn kernel_specs(cwd: String) -> AppResult<Vec<KernelSpec>> {
     let env = crate::env::shell_env().await;
-    let home = PathBuf::from(env.get("HOME").cloned().unwrap_or_default());
-    let mut specs = spec::installed(&spec::spec_dirs(
-        &home,
-        env.get("JUPYTER_PATH").map(String::as_str),
-    ));
+    let home = PathBuf::from(env.get(HOME_VAR).cloned().unwrap_or_default());
+    let var = |name: &str| env.get(name).cloned().or_else(|| std::env::var(name).ok());
+    let mut specs = spec::installed(&spec::spec_dirs(&home, var));
     let candidates =
         spec::python_candidates(Path::new(&cwd), env.get("PATH").map_or("", String::as_str));
     let checks = candidates.into_iter().map(|py| {
@@ -465,6 +464,7 @@ async fn kernel_specs(cwd: String) -> AppResult<Vec<KernelSpec>> {
                     .envs(env.iter())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
+                    .prepare(Launch::Child)
                     .status(),
             )
             .await;
@@ -532,10 +532,8 @@ async fn kernel_execute(kernels: &Kernels, id: String, code: String) -> AppResul
 
 async fn kernel_interrupt(kernels: &Kernels, id: String) -> AppResult<()> {
     let k = kernels.get(&id)?;
-    if let Some(live) = k.live.lock().await.as_ref()
-        && live.pid > 0
-    {
-        unsafe { libc::kill(live.pid as i32, libc::SIGINT) };
+    if let Some(live) = k.live.lock().await.as_ref() {
+        live.interrupt.send();
     }
     Ok(())
 }
@@ -642,7 +640,7 @@ mod tests {
     }
 
     // 잡는 결함: 연결 파일 · 서명 · 소켓 종류 · 준비 확인 중 하나가 틀려 실제 커널이 실행 요청을 버리거나 출력이 오지 않는다,
-    // 또는 다시 시작한 뒤 붙지 못한다. 실제 ipykernel이 필요해 기본으로는 돌지 않는다:
+    // 또는 다시 시작한 뒤 붙지 못한다. 중단을 눌러도 셀이 끝까지 돈다. 실제 ipykernel이 필요해 기본으로는 돌지 않는다:
     // ERGANE_TEST_KERNEL_PYTHON=<ipykernel이 든 python> cargo test --lib kernel -- --ignored
     #[tokio::test]
     #[ignore = "실제 ipykernel이 필요하다"]
@@ -693,6 +691,35 @@ mod tests {
             tokio::time::timeout(Duration::from_secs(20), got)
                 .await
                 .unwrap_or_else(|_| panic!("round {round}: {:?}", events.lock().unwrap()));
+            events.lock().unwrap().clear();
+            // 중단하면 도는 셀이 멈춘다. Windows의 파이썬은 `sleep` 하나가 끝나야 중단을 알아채므로 짧게 되풀이한다.
+            let frames = wire::encode(
+                &live.key,
+                &live.session,
+                "exec-2",
+                "execute_request",
+                &json!({ "code": "print('on', flush=True)\nimport time\nwhile True: time.sleep(0.1)", "silent": false }),
+                &now_iso(),
+            );
+            live.shell.send(to_zmq(frames).unwrap()).await.unwrap();
+            for (kind, field, value) in [
+                ("stream", "text", "on\n"),
+                ("error", "ename", "KeyboardInterrupt"),
+            ] {
+                let came = async {
+                    while !events.lock().unwrap().iter().any(|e| {
+                        e["parentId"] == "exec-2"
+                            && e["msgType"] == kind
+                            && e["content"][field] == value
+                    }) {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                };
+                tokio::time::timeout(Duration::from_secs(10), came)
+                    .await
+                    .unwrap_or_else(|_| panic!("{value}: {:?}", events.lock().unwrap()));
+                live.interrupt.send();
+            }
             events.lock().unwrap().clear();
             k.generation.fetch_add(1, Ordering::SeqCst);
             stop(live).await;

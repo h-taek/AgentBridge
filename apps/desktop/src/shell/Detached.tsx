@@ -1,6 +1,7 @@
 // 떼어 낸 새 창(spec/02 6.1절, 목업 18). 상태의 `windows`를 따라 창을 열고 닫고, 창마다 제목 줄 · 탭 줄 · 내용을 그린다.
 // 창은 이 문서가 `window.open`으로 연 빈 문서이고(ui/windows.ts), 만들고 없애는 일은 백엔드가 한다(src-tauri/src/windows.rs).
 import { listen } from '@tauri-apps/api/event';
+import { hostOs } from '@ergane/ui/platform';
 import { Show, createEffect, createRoot, on, onCleanup } from 'solid-js';
 import { render } from 'solid-js/web';
 import { AppError, call } from '../invoke';
@@ -16,6 +17,7 @@ import { raiseWindow } from './raise';
 import { Area, LayoutView } from './Stage';
 import { prepareDocument } from './windowDocument';
 import { applyZoomTo } from './zoom';
+import { WindowControls } from './WindowControls';
 
 /** 앞서 닫힌 같은 이름의 창이 아직 남아 있으면 기다린다(창을 다시 불러온 직후). */
 const RETRY_MS = 100;
@@ -189,14 +191,18 @@ function Root(props: { id: string }) {
       <div
         class="wtitle"
         data-probe="shell.window.title"
+        data-tauri-drag-region={hostOs === 'windows' ? '' : undefined}
         onMouseDown={(e) => {
-          if (e.button !== 0 || e.detail !== 1) return;
+          if (hostOs === 'windows' || e.button !== 0 || e.detail !== 1) return;
           e.preventDefault();
           void call('window_drag', { id: props.id }).catch(() => undefined);
         }}
-        onDblClick={() => void call('window_toggle_zoom', { id: props.id }).catch(() => undefined)}
+        onDblClick={() => {
+          if (hostOs === 'macos') void call('window_toggle_zoom', { id: props.id }).catch(() => undefined);
+        }}
       >
-        <span>{title()}</span>
+        <span data-tauri-drag-region={hostOs === 'windows' ? '' : undefined}>{title()}</span>
+        <WindowControls window={props.id} />
       </div>
       <div class="center">
         <div class="layer">

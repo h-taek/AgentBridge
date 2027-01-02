@@ -1,7 +1,7 @@
 // 새 세션 화면의 고르기 두 가지(목업 11 · folder, model). 오버레이 팝오버에 그리고, 모양은 Claude 앱의 프로젝트·모델 고르기다.
 import { For, Show, createMemo, createSignal, onMount } from 'solid-js';
 import { onlineHosts } from '../../core/devices';
-import { deviceOf, LOCAL, pathOf } from '../../core/ref';
+import { displayPath, readRef, deviceOf, LOCAL, pathOf } from '../../core/ref';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { t } from '../../i18n';
 import { openPopover, toast } from '../../overlays';
@@ -52,7 +52,7 @@ function FolderList(props: { close: () => void; onPick: (path: string) => void }
   const list = createMemo(() => {
     const q = query().trim().toLowerCase();
     return state.workspaces.filter(
-      (w) => !isNoFolder(w.path) && (!q || w.title.toLowerCase().includes(q) || pathOf(w.path).toLowerCase().includes(q)),
+      (w) => !isNoFolder(w.path) && (!q || [w.title, pathOf(w.path), displayPath(w.path)].some((s) => s.toLowerCase().includes(q))),
     );
   });
   onMount(() => input.focus());
@@ -61,7 +61,7 @@ function FolderList(props: { close: () => void; onPick: (path: string) => void }
     props.close();
     try {
       const dir = await openDialog({ directory: true, multiple: false });
-      if (typeof dir === 'string') props.onPick(dir);
+      if (typeof dir === 'string') props.onPick(readRef(dir));
     } catch (e) {
       void toast({ kind: 'error', message: t('newSession.err.folder', [e instanceof Error ? e.message : String(e)]) });
     }
@@ -114,7 +114,7 @@ function FolderList(props: { close: () => void; onPick: (path: string) => void }
       </div>
       <For each={noFolders()}>
         {(sp, i) => (
-          <div class="it" classList={{ hi: hi() === i() }} title={pathOf(sp)} onMouseEnter={() => setHi(i())} onClick={() => pick(sp)}>
+          <div class="it" classList={{ hi: hi() === i() }} title={displayPath(sp)} onMouseEnter={() => setHi(i())} onClick={() => pick(sp)}>
             <span class="ic">
               <FolderOff />
             </span>
@@ -143,7 +143,7 @@ function FolderList(props: { close: () => void; onPick: (path: string) => void }
           <div
             class="it"
             classList={{ hi: hi() === i() + fixed() }}
-            title={pathOf(w.path)}
+            title={displayPath(w.path)}
             onMouseEnter={() => setHi(i() + fixed())}
             onClick={() => pick(w.path)}
           >

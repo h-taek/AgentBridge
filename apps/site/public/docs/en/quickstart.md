@@ -4,7 +4,7 @@ Open a session, switch agents, save a memory, and start a subagent.
 
 ## 1. Open a session
 
-1. Launch Ergane and press [[⌘]][[N]].
+1. Launch Ergane and press [[⌘]][[N]], [[Ctrl]][[N]].
 2. Choose a folder. Leave it as **No folder** if you only want to ask a question.
 3. Choose a harness. Optionally, choose a model and reasoning effort.
 4. Describe the task and press [[Enter]].
@@ -40,7 +40,7 @@ The agent starts a Codex session as a subagent, reads its report when it finishe
 ## 5. Ask how to use Ergane
 
 ```
-How do I connect to another Mac over SSH in Ergane?
+How do I connect to another computer over SSH in Ergane?
 ```
 
 The agent looks up these docs and answers.

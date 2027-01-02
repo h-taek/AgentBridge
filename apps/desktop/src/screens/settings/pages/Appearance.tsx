@@ -8,7 +8,7 @@ import { GRAPH_STYLES, type GraphStyle } from '../../graph/style';
 import { applyAppearance } from '../appearance';
 import { isStoreBlocked } from '../../../app_store/api';
 import { TERMINAL_LINE_HEIGHTS, TEXT_LINE_HEIGHTS, type AppSettings } from '../../../app_store/files';
-import { SF_MONO } from '../../../ui/monoFont';
+import { DEFAULT_MONO } from '../../../ui/fontNames';
 import { app, messageOf, updateApp } from '../data';
 import { FONT_SIZE_RANGE } from '../model';
 import { Row, Section } from '../parts';
@@ -26,7 +26,8 @@ export function Appearance() {
     }
   };
   const locked = () => isStoreBlocked('app-settings');
-  const glassOff = () => locked() || !app().appearance.transparency;
+  const transparent = () => app().appearance.transparency;
+  const glassOff = () => locked() || !transparent();
   return (
     <>
       <Show when={locked()}>
@@ -44,7 +45,7 @@ export function Appearance() {
         <Row id="transparency" name={t('settings.row.transparency')} desc={t('settings.row.transparency.desc')} disabled={locked()}>
           <Toggle
             label={t('settings.row.transparency')}
-            checked={app().appearance.transparency}
+            checked={transparent()}
             disabled={locked()}
             onChange={(v) => void setAppearance({ transparency: v })}
           />
@@ -73,9 +74,9 @@ export function Appearance() {
           <TextInput
             probe="settings.input.font"
             value={app().font}
-            placeholder={SF_MONO}
+            placeholder={DEFAULT_MONO}
             disabled={locked()}
-            onCommit={(v) => void save((s) => ({ ...s, font: v.trim() === '' ? SF_MONO : v.trim() }))}
+            onCommit={(v) => void save((s) => ({ ...s, font: v.trim() || DEFAULT_MONO }))}
           />
         </Row>
       </Section>

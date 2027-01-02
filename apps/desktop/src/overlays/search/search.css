@@ -13,11 +13,7 @@
   max-width: calc(100vw - 32px);
   border-radius: 28px;
   overflow: hidden;
-  font:
-    13px/1.5 -apple-system,
-    BlinkMacSystemFont,
-    'Apple SD Gothic Neo',
-    sans-serif;
+  font: 13px/1.5 var(--font);
 }
 /* 검색 창 면은 다른 오버레이(.ovf)보다 옅다(spec/02 6.1절). 입력 줄도 같은 면이다. */
 .search-scrim .spot.ovf {
@@ -133,9 +129,7 @@
   white-space: nowrap;
 }
 .spot kbd {
-  font:
-    11.5px -apple-system,
-    sans-serif;
+  font: 11.5px var(--ui-sans-font);
   color: var(--dim);
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid #404040;

@@ -168,7 +168,7 @@
 }
 .ctx-tool {
   margin: 4px 0 0;
-  font: 12.5px ui-monospace, Menlo, monospace;
+  font: 12.5px var(--ui-mono-font);
   color: var(--dim2);
 }
 .ctx-snap {
@@ -200,6 +200,6 @@
   padding: 1px 5px;
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.07);
-  font: 12.5px ui-monospace, Menlo, monospace;
+  font: 12.5px var(--ui-mono-font);
   color: var(--ink);
 }

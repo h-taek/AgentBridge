@@ -16,6 +16,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ergane_platform::process::{Launch, Prepare};
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::net::TcpStream;
@@ -46,7 +47,7 @@ fn cancelled() -> AppError {
 }
 
 /// 중지 신호가 이미 와 있으면 취소 오류를 낸다.
-fn check_stop(stop: &watch::Receiver<bool>) -> AppResult<()> {
+pub fn check_stop(stop: &watch::Receiver<bool>) -> AppResult<()> {
     if *stop.borrow() {
         Err(cancelled())
     } else {
@@ -245,6 +246,7 @@ async fn serve(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .prepare(Launch::Child)
         .kill_on_drop(true)
         .spawn()?;
     // 서버 로그는 끝 몇 줄만 쥔다(시작 실패 때 사유로 쓴다).
@@ -364,78 +366,12 @@ fn forward(parser: &mut StreamParser, bytes: &[u8], sink: &dyn Sink) -> AppResul
     Ok(true)
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// iOS: serve-sim 화면 받기
-
-/// 웹뷰로 보내는 iOS 화면의 초당 장수 상한. 시뮬레이터는 60Hz로 그리지만 웹뷰가 그릴 수 있는 만큼만 보낸다.
-pub const IOS_MAX_FPS: u64 = 30;
-
-#[cfg(target_os = "macos")]
-pub async fn run_ios(
-    udid: &str,
-    sink: Arc<dyn Sink>,
-    stop: &mut watch::Receiver<bool>,
-) -> AppResult<()> {
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Instant;
-
-    use super::ios_capture::{IosCapture, Options};
-
-    check_stop(stop)?;
-    let closed = Arc::new(tokio::sync::Notify::new());
-    let udid = udid.to_string();
-    let capture = {
-        let (sink, closed) = (sink.clone(), closed.clone());
-        let last_sent: Mutex<Option<Instant>> = Mutex::new(None);
-        let gone = AtomicBool::new(false);
-        let min_gap = Duration::from_millis(1000 / IOS_MAX_FPS);
-        tokio::task::spawn_blocking(move || {
-            IosCapture::start(&udid, Options::default(), move |frame| {
-                if gone.load(Ordering::Relaxed) {
-                    return;
-                }
-                {
-                    let mut last = last_sent.lock().unwrap();
-                    if last.is_some_and(|t| t.elapsed() < min_gap) {
-                        return;
-                    }
-                    *last = Some(Instant::now());
-                }
-                if !sink.send(packet(TAG_JPEG, &frame.jpeg)) {
-                    gone.store(true, Ordering::Relaxed);
-                    closed.notify_one();
-                }
-            })
-        })
-        .await
-        .map_err(|e| AppError::external(IO, e.to_string()))?
-        .map_err(|e| AppError::external(IO, e))?
-    };
-    tokio::select! {
-        _ = stop.wait_for(|stopped| *stopped) => {}
-        () = closed.notified() => {}
-    }
-    // 스레드를 끝까지 기다리되 비동기 실행기를 막지 않는다.
-    let _ = tokio::task::spawn_blocking(move || drop(capture)).await;
-    Ok(())
-}
-
-#[cfg(not(target_os = "macos"))]
-pub async fn run_ios(
-    _udid: &str,
-    _sink: Arc<dyn Sink>,
-    _stop: &mut watch::Receiver<bool>,
-) -> AppResult<()> {
-    Err(AppError::new(
-        crate::error::UNAVAILABLE,
-        "iOS 시뮬레이터는 macOS에서만 쓴다",
-    )
-    .with_text("mobile.mac-only", []))
-}
-
 #[cfg(test)]
 mod tests {
+    // 명령을 흉내 내는 셸 스크립트로 시험한다.
+    #![cfg(unix)]
+    #![allow(clippy::mixed_attributes_style)]
+
     use std::os::unix::fs::PermissionsExt;
     use std::sync::Mutex;
 

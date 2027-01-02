@@ -15,8 +15,11 @@ use std::time::{Duration, Instant};
 
 use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use notify::Event;
 use serde_json::{Value, json};
+
+use crate::platform::fs::slashed;
+use crate::watcher::{Hub, Wants, Watching};
 
 /// 묶는 시간(이만큼 조용해지면 알린다).
 pub const QUIET: Duration = Duration::from_millis(300);
@@ -30,7 +33,7 @@ type Sink = Box<dyn Fn(&Value) -> bool + Send + Sync>;
 
 /// 건 감시. 버리면 감시와 묶음 스레드가 끝난다.
 pub struct Handle {
-    _watchers: Vec<RecommendedWatcher>,
+    _watching: Vec<Watching>,
 }
 
 #[derive(Default, Clone)]
@@ -258,7 +261,7 @@ pub fn work_change(
     if rel.file_name().is_some_and(|n| n == ".gitignore") {
         rules.forget();
     }
-    let key = rel.to_string_lossy().into_owned();
+    let key = slashed(rel);
     if tracked.contains(&key) || !rules.is_ignored(&changed, changed.is_dir()) {
         Verdict::Notify
     } else {
@@ -266,56 +269,53 @@ pub fn work_change(
     }
 }
 
-/// `git_dir`·`common_dir`를 지켜보고 바뀌면 `{ cwd }`를 `sinks`로 보낸다. 감시를 하나도 못 걸면 `None`.
+/// `git_dir`·`common_dir`를 지켜보고 바뀌면 `{ cwd }`를 `sinks`로 보낸다.
 pub fn start(
+    hub: &Hub,
     cwd: String,
     git_dir: &Path,
     common_dir: &Path,
     work_tree: Option<WorkTree>,
     sinks: Sinks,
-) -> Option<Handle> {
+) -> Handle {
     let dirs: Vec<PathBuf> = if real(git_dir) == real(common_dir) {
         vec![real(git_dir)]
     } else {
         vec![real(git_dir), real(common_dir)]
     };
     let index_changed = Arc::new(AtomicBool::new(false));
-    let index_files: Vec<PathBuf> = dirs.iter().map(|d| d.join("index")).collect();
     let (tx, rx) = channel::<()>();
-    let mut watchers = Vec::new();
+    let mut wants = Wants::new();
     for dir in &dirs {
-        let tx: Sender<()> = tx.clone();
-        let dirs = dirs.clone();
-        let index_changed = Arc::clone(&index_changed);
-        let index_files = index_files.clone();
-        let handler = move |res: notify::Result<notify::Event>| {
-            let Ok(ev) = res else { return };
-            let mut hit = false;
-            for p in &ev.paths {
+        wants.insert(dir.clone(), false);
+        let refs = dir.join("refs");
+        if refs.is_dir() {
+            wants.insert(refs, true);
+        }
+    }
+    let git_dirs = hub.join({
+        let (tx, index_changed) = (tx.clone(), Arc::clone(&index_changed));
+        move |event: Event| {
+            // 무엇이 바뀌었는지 모르면 다 바뀐 것으로 본다.
+            let mut hit = event.need_rescan();
+            let mut index = hit;
+            for p in &event.paths {
                 let p = real(p);
                 if dirs.iter().any(|d| p.strip_prefix(d).is_ok_and(relevant)) {
                     hit = true;
-                    if index_files.contains(&p) {
-                        index_changed.store(true, Ordering::SeqCst);
-                    }
+                    index |= dirs.iter().any(|d| p == d.join("index"));
                 }
+            }
+            if index {
+                index_changed.store(true, Ordering::SeqCst);
             }
             if hit {
                 let _ = tx.send(());
             }
-        };
-        let Ok(mut w) = notify::recommended_watcher(handler) else {
-            continue;
-        };
-        if w.watch(dir, RecursiveMode::NonRecursive).is_err() {
-            continue;
         }
-        let refs = dir.join("refs");
-        if refs.is_dir() {
-            let _ = w.watch(&refs, RecursiveMode::Recursive);
-        }
-        watchers.push(w);
-    }
+    });
+    git_dirs.set(wants);
+    let mut watching = vec![git_dirs];
     let mut reload = None;
     if let Some(wt) = work_tree {
         let top = real(&wt.top);
@@ -330,11 +330,11 @@ pub fn start(
         });
         reload = Some(Arc::clone(&refresher));
         let tx = tx.clone();
-        let handler = move |res: notify::Result<notify::Event>| {
-            let Ok(ev) = res else { return };
+        let whole = Wants::from([(top.clone(), true)]);
+        let files = hub.join(move |event: Event| {
             let tracked = tracked.lock().unwrap_or_else(|e| e.into_inner());
-            let mut notify_now = false;
-            for p in &ev.paths {
+            let mut notify_now = event.need_rescan();
+            for p in &event.paths {
                 match work_change(&top, &rules, &tracked, p) {
                     Verdict::Notify => notify_now = true,
                     Verdict::Ignored(rel) => refresher.note_ignored(&rel),
@@ -344,17 +344,11 @@ pub fn start(
             if notify_now {
                 let _ = tx.send(());
             }
-        };
-        if let Ok(mut w) = notify::recommended_watcher(handler)
-            && w.watch(&real(&wt.top), RecursiveMode::Recursive).is_ok()
-        {
-            watchers.push(w);
-        }
+        });
+        files.set(whole);
+        watching.push(files);
     }
     drop(tx);
-    if watchers.is_empty() {
-        return None;
-    }
     std::thread::spawn(move || {
         // 첫 알림을 기다린 뒤, 300ms 조용해질 때까지 더 들어온 것을 합친다. 끊임없이 들어와도 첫 알림에서 1초를 넘기지 않는다.
         while rx.recv().is_ok() {
@@ -374,7 +368,7 @@ pub fn start(
             sinks.send(&json!({ "cwd": cwd }));
         }
     });
-    Some(Handle {
-        _watchers: watchers,
-    })
+    Handle {
+        _watching: watching,
+    }
 }

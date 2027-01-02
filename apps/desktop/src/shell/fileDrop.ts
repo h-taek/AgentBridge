@@ -8,7 +8,7 @@
 //   - Shift 놓기: 세션 · 터미널 탭이면 경로를 입력에 넣는다. 끄는 도중 Shift가 한 번 보이면 놓을 때까지 유지한다(익스텐션의
 //     래치). 그동안 그 터미널 자리 안쪽 8px에 점선 테두리를 띄우고, 넣지 못하면 결과를 2.6초 띄운다.
 import { listen } from '@tauri-apps/api/event';
-import { deviceOf, LOCAL, type Device } from '../core/ref';
+import { readRef, parentRef, deviceOf, LOCAL, type Device } from '../core/ref';
 import { uploadInto } from '../core/upload';
 import { t } from '../i18n';
 import { AppError } from '../invoke';
@@ -78,7 +78,7 @@ export function treeDropDir(x: number, y: number): string | null {
   const row = at.closest<HTMLElement>('.fr[data-path], .rsec[data-path]');
   if (row?.dataset.path) {
     const p = row.dataset.path;
-    return row.classList.contains('rsec') || row.dataset.dir !== undefined ? p : p.slice(0, p.lastIndexOf('/')) || '/';
+    return row.classList.contains('rsec') || row.dataset.dir !== undefined ? p : (parentRef(p) ?? p);
   }
   if (at.closest('.rsec')) return null;
   let root: string | null = null;
@@ -292,14 +292,14 @@ export function listenFileDrops(): void {
     const { x, y } = dropPoint(p.position);
     switch (p.phase) {
       case 'enter':
-        beginFileDrag('finder', p.paths ?? [], p.dirs ?? [], p.shift, undefined, windowById(p.window));
+        beginFileDrag('finder', p.paths?.map(readRef) ?? [], p.dirs ?? [], p.shift, undefined, windowById(p.window));
         moveFileDrag(x, y, p.shift);
         break;
       case 'over':
         moveFileDrag(x, y, p.shift);
         break;
       case 'drop':
-        void endFileDrag(x, y, p.shift, p.paths, p.dirs);
+        void endFileDrag(x, y, p.shift, p.paths?.map(readRef), p.dirs);
         break;
       case 'leave':
         cancelFileDrag();

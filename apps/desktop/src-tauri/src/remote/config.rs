@@ -1,9 +1,9 @@
 //! `~/.ssh/config`의 `Host` 이름 읽기와 끝에 더하기(spec/02 6.12절). 있던 내용은 고치지 않는다.
 
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
+use ergane_platform::fs::{private, private_dir};
 use serde_json::json;
 
 use crate::error::{AppError, AppResult, CONFLICT};
@@ -53,8 +53,10 @@ fn expand(pattern: &str, ssh_dir: &Path) -> Vec<PathBuf> {
         Some(rest) => ssh_dir.parent().unwrap_or(ssh_dir).join(rest),
         None => ssh_dir.join(pattern),
     };
-    let mut found = vec![PathBuf::from("/")];
-    for part in full.components().skip(1) {
+    // 뿌리까지는 무늬가 없다(`/`, Windows는 `C:\`).
+    let root = full.ancestors().last().unwrap_or(&full);
+    let mut found = vec![root.to_path_buf()];
+    for part in full.strip_prefix(root).unwrap_or(&full).components() {
         let part = part.as_os_str().to_string_lossy();
         if !part.contains(['*', '?']) {
             for p in &mut found {
@@ -184,16 +186,10 @@ pub fn add(
     if let Some(k) = key {
         block.push_str(&format!("  IdentityFile \"{k}\"\n"));
     }
-    if let Some(dir) = config.parent() {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
+    if let Some(dir) = config.parent().filter(|dir| !dir.is_dir()) {
+        private_dir(dir)?;
     }
-    std::fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .mode(0o600)
+    private(std::fs::OpenOptions::new().append(true).create(true))
         .open(config)?
         .write_all(block.as_bytes())?;
     Ok(())

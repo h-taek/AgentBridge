@@ -2,7 +2,7 @@
 // 놓기·취소·포인터를 잃음·창이 초점을 잃음 중 무엇이 먼저 와도 구독을 모두 정리한다.
 import { winOf } from '../ui/windows';
 
-export function dragWithPointer(e: PointerEvent, onMove: (ev: PointerEvent) => void): () => void {
+export function dragWithPointer(e: PointerEvent, onMove: (ev: PointerEvent) => void, finish?: (up: PointerEvent | null) => void): () => void {
   e.preventDefault();
   const el = e.currentTarget as HTMLElement;
   const id = e.pointerId;
@@ -13,7 +13,10 @@ export function dragWithPointer(e: PointerEvent, onMove: (ev: PointerEvent) => v
     // 잡지 못해도 요소 위 움직임은 받는다.
   }
   const move = (ev: Event) => onMove(ev as PointerEvent);
-  const end = () => {
+  let ended = false;
+  const end = (ev?: Event) => {
+    if (ended) return;
+    ended = true;
     el.removeEventListener('pointermove', move);
     el.removeEventListener('pointerup', end);
     el.removeEventListener('pointercancel', end);
@@ -24,6 +27,7 @@ export function dragWithPointer(e: PointerEvent, onMove: (ev: PointerEvent) => v
     } catch {
       // 이미 놓였다.
     }
+    finish?.(ev?.type === 'pointerup' ? ev as PointerEvent : null);
   };
   el.addEventListener('pointermove', move);
   el.addEventListener('pointerup', end);

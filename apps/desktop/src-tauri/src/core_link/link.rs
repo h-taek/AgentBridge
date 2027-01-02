@@ -13,16 +13,15 @@
 //! `session.open` 답(snapshot)과 그 뒤 출력의 순서가 경계에서 바뀌지 않는다.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use ergane_platform::ipc::{self, Endpoint};
+use ergane_shared::relay::BoxPipe;
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::UnixStream;
-use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
@@ -91,7 +90,8 @@ pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 /// 실행 파일 다루기. 시험은 가짜로 바꿔 끼운다.
 pub trait LinkHost: Send + Sync + 'static {
-    fn sock_path(&self) -> PathBuf;
+    /// core에 붙는다. 떠 있지 않으면 오류다.
+    fn connect(&self) -> BoxFuture<std::io::Result<BoxPipe>>;
     /// 싣고 온 실행 파일의 버전(hello에 싣는다).
     fn version(&self) -> BoxFuture<Result<String, String>>;
     /// 데스크톱 앱 버전(hello `appVersion`, spec/03 5.2절).
@@ -103,6 +103,11 @@ pub trait LinkHost: Send + Sync + 'static {
     fn remote(&self) -> Option<String> {
         None
     }
+}
+
+/// 이 기기의 통로에 붙는다.
+pub fn connect(to: std::io::Result<Endpoint>) -> BoxFuture<std::io::Result<BoxPipe>> {
+    Box::pin(async move { Ok(Box::new(ipc::connect(&to?).await?) as BoxPipe) })
 }
 
 /// 채널에 메시지 하나를 넣는다(계획 3.2절의 채널 메시지). 거짓이면 채널이 죽었다.
@@ -300,6 +305,8 @@ struct State {
     core_version: Option<String>,
     /// hello가 준 '폴더 없음' 워크스페이스 폴더(spec/02 2.9절).
     scratchpad_path: Option<String>,
+    /// hello가 준 core의 운영체제. 화면에 그대로 넘긴다.
+    platform: Option<Value>,
     running_sessions: Option<u64>,
     question: Option<(String, oneshot::Sender<bool>)>,
     question_count: u64,
@@ -371,6 +378,11 @@ impl State {
             && let Some(p) = &self.scratchpad_path
         {
             msg["scratchpadPath"] = json!(p);
+        }
+        if matches!(self.phase, Phase::Ready)
+            && let Some(p) = &self.platform
+        {
+            msg["platform"] = p.clone();
         }
         if let (Phase::ConfirmReplace, Some((q, _))) = (self.phase, &self.question) {
             msg["questionId"] = json!(q);
@@ -513,6 +525,7 @@ impl Link {
                 waiting_bytes: 0,
                 core_version: None,
                 scratchpad_path: None,
+                platform: None,
                 running_sessions: None,
                 question: None,
                 question_count: 0,
@@ -1296,7 +1309,7 @@ impl Link {
     // ─── 연결 하나: 줄 단위 JSON-RPC ───
 
     /// 소켓을 지금 연결로 둔다. 그 사이 dispose됐으면 두지 않는다.
-    fn install_conn(self: &Arc<Self>, st: &mut State, stream: UnixStream) -> Option<u64> {
+    fn install_conn(self: &Arc<Self>, st: &mut State, stream: BoxPipe) -> Option<u64> {
         if st.phase == Phase::Disposed {
             return None;
         }
@@ -1304,7 +1317,7 @@ impl Link {
         let serial = st.epoch;
         st.read_only = None;
         st.undrawn.clear();
-        let (rd, wr) = stream.into_split();
+        let (rd, wr) = tokio::io::split(stream);
         let (writer, rx) = mpsc::unbounded_channel();
         let queued = Arc::new(AtomicUsize::new(0));
         let room = Arc::new(Notify::new());
@@ -1402,7 +1415,7 @@ impl Link {
         }
     }
 
-    async fn read_loop(self: Arc<Self>, serial: u64, mut rd: OwnedReadHalf) {
+    async fn read_loop(self: Arc<Self>, serial: u64, mut rd: ReadHalf<BoxPipe>) {
         // 아직 개행이 오지 않은 앞 조각.
         let mut partial: Vec<u8> = Vec::new();
         let mut chunk = vec![0u8; 64 * 1024];
@@ -1610,11 +1623,11 @@ impl Link {
         }
     }
 
-    async fn open(&self) -> Option<UnixStream> {
+    async fn open(&self) -> Option<BoxPipe> {
         if self.is_disposed() {
             return None;
         }
-        let s = UnixStream::connect(self.host.sock_path()).await.ok()?;
+        let s = self.host.connect().await.ok()?;
         (!self.is_disposed()).then_some(s)
     }
 
@@ -1706,7 +1719,7 @@ impl Link {
     }
 
     // core가 없을 때: self-install → serve 띄우기 → 붙을 때까지(spec/03 2.1·12.1절).
-    async fn bring_up(self: &Arc<Self>) -> Result<UnixStream, Outcome> {
+    async fn bring_up(self: &Arc<Self>) -> Result<BoxPipe, Outcome> {
         let outcome = self.host.install().await;
         if self.is_disposed() {
             return Err(Outcome::Stop);
@@ -1877,6 +1890,7 @@ impl Link {
             .get("scratchpadPath")
             .and_then(Value::as_str)
             .map(str::to_owned);
+        st.platform = hello.get("platform").cloned();
         tracing::info!("core {}에 붙었다", st.core_version.as_deref().unwrap_or(""));
         self.set_phase(&mut st, Phase::Ready);
         self.workspaces_answered(&mut st, serial, generation, workspaces);
@@ -2011,7 +2025,7 @@ impl Link {
 }
 
 async fn write_loop(
-    mut wr: OwnedWriteHalf,
+    mut wr: WriteHalf<BoxPipe>,
     mut rx: mpsc::UnboundedReceiver<Line>,
     queued: Arc<AtomicUsize>,
     room: Arc<Notify>,
@@ -2034,8 +2048,8 @@ mod tests {
     struct NoHost;
 
     impl LinkHost for NoHost {
-        fn sock_path(&self) -> PathBuf {
-            PathBuf::new()
+        fn connect(&self) -> BoxFuture<std::io::Result<BoxPipe>> {
+            connect(Err(std::io::ErrorKind::NotFound.into()))
         }
         fn version(&self) -> BoxFuture<Result<String, String>> {
             Box::pin(async { Err("없음".into()) })
@@ -2061,14 +2075,14 @@ mod tests {
         let link = Link::new(Box::new(NoHost), Timing::default(), Handle::current());
         let seen = Arc::new(Mutex::new(Vec::new()));
         let s = Arc::clone(&seen);
-        let (sock, _peer) = UnixStream::pair().unwrap();
+        let (sock, _peer) = ipc::pair().await.unwrap();
         let mut st = link.lock();
         st.sink = Some(Arc::new(move |m| {
             s.lock().unwrap().push(m);
             true
         }));
         st.phase = Phase::Ready;
-        let serial = link.install_conn(&mut st, sock).unwrap();
+        let serial = link.install_conn(&mut st, Box::new(sock)).unwrap();
         let now = Instant::now();
         let params = json!({ "sessionId": "s1", "cols": 80, "rows": 24 });
         link.send_front(

@@ -1,3 +1,4 @@
+import { containsPath, nameOf, relativeTo, samePath } from '../../core/ref';
 // 브라우저 탭의 뷰어 쪽 순수 판정(spec/02 5.2~5.3절). 익스텐션 `viewerPanel.ts`·`viewerSessions.ts`의 같은 이름 함수와 같은 규칙이다.
 // 보는 페이지는 에이전트가 만든 임의 HTML이거나 바깥 웹 페이지라 보내 온 메시지는 모양을 검사한 것만 받는다.
 import type { PickedElement } from '@ergane/ui/payload';
@@ -80,14 +81,9 @@ export function escapeTarget(open: { picker: boolean; panel: boolean; agent: boo
   return open.agent ? 'agent' : null;
 }
 
-function isUnder(cwd: string, file: string): boolean {
-  const base = cwd.replace(/\/+$/, '');
-  return file.startsWith(`${base}/`) && file.length > base.length + 1;
-}
-
 /** 요소를 보낼 수 있는 세션: 실행 중인 하니스 세션 중 작업 디렉터리가 지금 페이지 파일의 상위인 것(spec/02 5.2절). */
 export function fileCandidates(items: readonly SessionListItem[], file: string): SessionListItem[] {
-  return items.filter((s) => s.model !== null && s.running && isUnder(s.cwd, file));
+  return items.filter((s) => s.model !== null && s.running && containsPath(s.cwd, file) && !samePath(s.cwd, file));
 }
 
 /** 일반 웹 페이지는 파일이 없어 작업 디렉터리 조건이 없다. 그 워크스페이스에서 실행 중인 하니스 세션 전부다. */
@@ -97,7 +93,7 @@ export function webCandidates(items: readonly SessionListItem[]): SessionListIte
 
 /** 세션 작업 디렉터리 기준 상대 경로. 세션 폴더가 파일의 상위가 아니면 절대 경로 그대로다. */
 export function docRelativePath(cwd: string, file: string): string {
-  return isUnder(cwd, file) ? file.slice(cwd.replace(/\/+$/, '').length + 1) : file;
+  return relativeTo(cwd, file);
 }
 
 /**
@@ -110,8 +106,7 @@ export function isServerPath(url: unknown): url is string {
 
 /** 탭 제목은 지금 페이지의 파일 이름이다(spec/02 5.3절). */
 export function fileTitle(file: string): string {
-  const parts = file.replace(/\/+$/, '').split('/');
-  return parts[parts.length - 1] || file;
+  return nameOf(file) || file;
 }
 
 /** 인라인 패널의 위치. 안쪽이 준 좌표는 iframe 뷰포트 기준이라 배율을 곱해 옮기고, 패널이 무대 밖으로 나가지 않게 당긴다. */

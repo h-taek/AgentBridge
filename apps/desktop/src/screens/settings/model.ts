@@ -1,6 +1,6 @@
 // 설정 화면의 순수 규칙. 입력 범위, 순서 바꾸기, 인자 더하기, 페이지 거르기, 깨진 파일 판정을 모은다.
 // 화면 구성요소와 core 호출은 여기 없다(시험이 바로 돈다).
-import type { AssistantDetail, Harness, InstallItem, ModelTier, RefineModel, RefinePolicy } from '@ergane/ui/protocol';
+import type { AssistantDetail, Harness, InstallItem, ModelTier, RefineModel, RefinePolicy, TerminalShell } from '@ergane/ui/protocol';
 
 export const HARNESSES: readonly Harness[] = ['claude', 'codex', 'agy', 'opencode', 'hermes'];
 /** 하니스 이름은 제품 이름이라 번역하지 않는다(목업 09). */
@@ -55,10 +55,11 @@ export function isWholeFileBroken(errors: readonly { key?: string; message: stri
 }
 
 /** 셸 고르기 칸의 선택지. 설정 파일에 목록 밖 값이 있으면 그 값을 맨 뒤에 그대로 보인다(잃지 않게). */
-export function shellOptions(current: string | null): { value: string; label: string }[] {
-  const fixed = ['', ...FIXED_SHELLS];
-  const extra = current && !fixed.includes(current) ? [current] : [];
-  return [...fixed, ...extra].map((value) => ({ value, label: value }));
+export function shellOptions(current: string | null, available?: readonly TerminalShell[]): { value: string; label: string }[] {
+  const shells = available ?? FIXED_SHELLS.map((path) => ({ path, name: path }));
+  const options = [{ value: '', label: '' }, ...shells.map((s) => ({ value: s.path, label: s.name }))];
+  if (current && !options.some((o) => o.value === current)) options.push({ value: current, label: current });
+  return options;
 }
 
 /** 하니스 하나의 스킬 설치 요약. 그 하니스의 항목만 센다. */

@@ -334,6 +334,7 @@ version = "0.13.0"
 dependencies = [
  "ergane-core",
  "ergane-platform",
+ "ergane-shared",
  "libc",
  "serde",
  "serde_json",
@@ -416,8 +417,10 @@ dependencies = [
 name = "ergane-shared"
 version = "0.0.0"
 dependencies = [
+ "serde",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

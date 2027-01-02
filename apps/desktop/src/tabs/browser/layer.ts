@@ -4,12 +4,13 @@
 // - 위에 뜬 면(.ov · .ovf · [data-layer-hit])과 구멍의 사각형을 백엔드에 알린다. 위에 뜬 면과 구멍 밖의 클릭 · 끌기는 앱 화면이,
 //   나머지 구멍 자리는 웹뷰가 받는다.
 //   메뉴 · 팝오버 · 확인 창 · 검색 창처럼 바깥을 누르면 닫히는 것이 떠 있는 동안은 창 전체를 앱 화면이 받는다.
-// - 흐림이 있는 면은 구멍과 겹치는 조각마다 흐림 판 자리를 알린다(CSS 흐림은 아래 웹뷰를 흐리지 못한다).
+// - macOS는 흐림이 있는 면의 조각, Windows는 웹뷰 위에 남길 불투명한 면의 조각을 알린다.
 // - 앱 화면과 웹뷰는 다른 프로세스가 그려 같은 장에 바뀌지 않는다. 구멍은 페이지가 그려진 뒤에 내고(WebPage), 웹뷰는 구멍이 닫힌 장이
 //   나온 뒤에 치운다(`clearHole`). 어기면 빈 웹뷰나 창 바탕이 구멍으로 한 장 비친다.
 // - 창(메인 창과 새 창)마다 따로 한다. 좌표는 모두 그 창의 것이다.
 // - 앱 화면의 입력 칸에 초점이 가면 키보드 초점을 앱 화면으로 돌린다(웹뷰를 누른 뒤에는 키가 웹뷰로 간다).
 import { invoke } from '@tauri-apps/api/core';
+import { hostOs } from '@ergane/ui/platform';
 import { overlayOpen } from '../../overlays';
 import { everyWindow, isTextField, windowIdOf, type AppWindow } from '../../ui/windows';
 
@@ -26,7 +27,7 @@ export interface Hole extends Box {
   tail?: boolean;
 }
 
-/** 흐림 판 자리. corners: 둥글릴 모서리 — 1 왼쪽 위, 2 오른쪽 위, 4 왼쪽 아래, 8 오른쪽 아래. */
+/** 웹뷰 위의 면 조각. corners: 둥글릴 모서리 — 1 왼쪽 위, 2 오른쪽 위, 4 왼쪽 아래, 8 오른쪽 아래. */
 export interface Glass extends Box {
   radius: number;
   corners: number;
@@ -77,12 +78,7 @@ export function glassPieces(face: Box, radius: number, holes: Hole[]): Glass[] {
   return out;
 }
 
-const visible = (el: Element): DOMRect | null => {
-  const r = el.getBoundingClientRect();
-  if (r.width <= 0 || r.height <= 0) return null;
-  const cs = getComputedStyle(el);
-  return cs.visibility === 'hidden' ? null : r;
-};
+const OVERLAY_FACES = '.ov, .ovf, .pk-modal';
 
 /** 창 바탕은 html의 `--layer-win`, 가운데 면은 그 .stage의 `--layer-hole`을 clip-path로 쓴다(theme.css · shell.css). */
 function setVar(el: HTMLElement, name: string, value: string): void {
@@ -134,6 +130,8 @@ function createLayer(win: AppWindow): Layer {
   function frame(): void {
     raf = 0;
     const list = [...holes.values()];
+    const windows = hostOs === 'windows';
+    if (windows) doc.documentElement.toggleAttribute('data-browser-holes', list.length > 0);
     const W = win.innerWidth;
     const H = win.innerHeight;
 
@@ -155,12 +153,16 @@ function createLayer(win: AppWindow): Layer {
     const glass: Glass[] = [];
     if (list.length > 0) {
       if (modal) hits.push([0, 0, W, H]);
-      for (const el of doc.querySelectorAll('.ov, .ovf, [data-layer-hit]')) {
-        const r = visible(el);
-        if (!r) continue;
-        const cs = getComputedStyle(el);
-        if (!modal && cs.pointerEvents !== 'none') hits.push([n(r.left), n(r.top), n(r.width), n(r.height)]);
-        if (cs.backdropFilter && cs.backdropFilter !== 'none') {
+      const overlays = windows ? `${OVERLAY_FACES}, [data-layer-hit]` : '.ov, .ovf, [data-layer-hit]';
+      for (const el of doc.querySelectorAll(overlays)) {
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        const cs = win.getComputedStyle(el);
+        if (cs.visibility === 'hidden') continue;
+        const opaqueFace = windows && el.matches(OVERLAY_FACES);
+        // Windows는 조각 자체를 입력 영역에 더한다. 면의 사각형까지 보내면 둥근 모서리가 메워진다.
+        if (!modal && !opaqueFace && cs.pointerEvents !== 'none') hits.push([n(r.left), n(r.top), n(r.width), n(r.height)]);
+        if (opaqueFace || (!windows && cs.backdropFilter && cs.backdropFilter !== 'none')) {
           const face = { x: n(r.left), y: n(r.top), width: n(r.width), height: n(r.height) };
           glass.push(...glassPieces(face, parseFloat(cs.borderTopLeftRadius) || 0, list));
         }

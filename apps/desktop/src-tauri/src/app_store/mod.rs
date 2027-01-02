@@ -330,6 +330,7 @@ pub fn on_exit<R: Runtime>(_app: &AppHandle<R>) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     fn store() -> (tempfile::TempDir, Store) {
@@ -564,6 +565,7 @@ mod tests {
     }
 
     // 잡는 결함: 옮기지 못했는데도 원본을 지우거나 오류로 앱을 막는다. 기본값으로 쓰고 경고만 해야 한다.
+    #[cfg(unix)]
     #[test]
     fn failed_quarantine_leaves_the_original_in_place_and_reports_it() {
         let (dir, store) = store();
@@ -583,6 +585,7 @@ mod tests {
     }
 
     // 잡는 결함: 깨진 파일을 옮기지 못했는데 다음 쓰기가 원본을 덮어, 사용자가 고쳐 볼 원본이 사라진다.
+    #[cfg(unix)]
     #[test]
     fn write_is_refused_while_a_broken_file_could_not_be_moved() {
         let (dir, store) = store();
@@ -603,6 +606,7 @@ mod tests {
 
     // 가드: 막힌 이름도 파일을 고친 뒤 다시 읽으면 쓸 수 있어야 한다(영원히 막히지 않는다). 막는 코드가 생기기 전에는 이 시험이
     // 실패하지 않으므로 새 막음이 생기면서 같이 확인한다.
+    #[cfg(unix)]
     #[test]
     fn writes_resume_once_the_file_is_fixed_and_read_again() {
         let (dir, store) = store();
@@ -626,6 +630,7 @@ mod tests {
     }
 
     // 잡는 결함: 쓰기가 실패했을 때 그 파일의 이전 내용이 사라지거나 반쯤 쓴 임시 파일이 남는다.
+    #[cfg(unix)]
     #[test]
     fn failed_write_to_an_unwritable_folder_keeps_the_previous_content() {
         let (dir, store) = store();

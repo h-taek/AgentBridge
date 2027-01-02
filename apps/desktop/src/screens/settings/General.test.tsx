@@ -4,6 +4,7 @@ import { render } from 'solid-js/web';
 
 const blocked = vi.hoisted(() => ({ on: false }));
 vi.mock('../../core/client', () => ({
+  conn: () => ({ state: 'connecting', epoch: 0 }),
   request: vi.fn(async () => null),
   on: () => () => {},
   onReady: () => () => {},

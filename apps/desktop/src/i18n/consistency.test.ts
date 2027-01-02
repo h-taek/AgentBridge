@@ -3,7 +3,7 @@
 // 의도한 목록과 같은지.
 import { GRAPH_STYLES } from '../screens/graph/style';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, dirname, relative } from 'node:path';
+import { join, dirname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderText } from '@ergane/ui/messages';
 import { describe, expect, it } from 'vitest';
@@ -116,7 +116,7 @@ describe('문구 사전과 코드', () => {
   it('lists every t(`...${}`) template site in the table and nothing else', () => {
     const found = new Set<string>();
     for (const f of sourceFiles()) {
-      const file = relative(SRC, f);
+      const file = relative(SRC, f).split(sep).join('/');
       for (const m of readFileSync(f, 'utf8').matchAll(/\bt\(\s*`([^`$]*)\$\{/g)) found.add(`${file}|${m[1]}`);
     }
     const listed = new Set(T_SITES.map((d) => `${d.file}|${d.prefix}`));
@@ -146,6 +146,7 @@ describe('문구 사전과 코드', () => {
   it('keeps ko and en keys identical', () => {
     expect(Object.keys(ko).filter((k) => !(k in en)).sort()).toEqual([]);
     expect(Object.keys(en).filter((k) => !(k in ko)).sort()).toEqual([]);
+    expect(Object.keys(ko).filter((k) => k.endsWith('.windows') && !(k.slice(0, -8) in ko)).sort()).toEqual([]);
   });
 
   // 잡는 결함: 값을 비운 키가 그 언어 화면에 빈 칸으로 뜬다. 두 사전을 각각 본다(한쪽이 채워졌다고 다른 쪽을 가리지 않는다).
@@ -165,7 +166,10 @@ describe('문구 사전과 코드', () => {
     const quoted = new Set([...text.matchAll(/(['"`])([A-Za-z0-9_.\-]+)\1/g)].map((m) => m[2]));
     // 'git.step.${x}'처럼 접두사로 부르는 키는 접두사가 살아 있으면 쓰인 것으로 본다.
     const prefixes = [...T_SITES, ...BUILT_SITES].map((d) => d.prefix);
-    const unused = Object.keys(ko).filter((k) => !quoted.has(k) && !prefixes.some((p) => k.startsWith(p))).sort();
+    const unused = Object.keys(ko).filter((k) => {
+      const key = k.replace(/\.windows$/, '');
+      return !quoted.has(key) && !prefixes.some((p) => key.startsWith(p));
+    }).sort();
     expect(unused).toEqual([]);
   });
 

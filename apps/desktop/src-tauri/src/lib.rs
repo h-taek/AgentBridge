@@ -21,6 +21,7 @@ pub mod kernel;
 pub mod keys;
 pub mod media;
 pub mod mobile;
+mod platform;
 pub mod probe;
 pub mod procs;
 pub mod quit;
@@ -28,7 +29,7 @@ pub mod recover;
 pub mod remote;
 pub mod service;
 pub mod updater;
-mod wheel;
+mod watcher;
 pub mod windows;
 
 use tauri::{AppHandle, Manager, RunEvent, Runtime, Url, WebviewWindowBuilder, ipc::Invoke};
@@ -196,7 +197,7 @@ fn exit_modules<R: Runtime>(app: &AppHandle<R>) {
 /// 이 훅은 메인 웹뷰의 모든 프레임이 받는다(wry는 최상위 프레임만 가리지 않는다). 워크스페이스 HTML 뷰어는 메인 DOM의 iframe이라 그
 /// 서버(`http://127.0.0.1:<포트>`)와 빈 문서(`about:`)를 막으면 뷰어가 아예 뜨지 않는다. 앱 문서의 CSP `frame-src http://127.0.0.1:*`가 이미
 /// 허용하는 같은 범위를 여기서도 통과시킨다. 편집기 탭의 PDF 보기도 iframe이 미디어 프로토콜(`abmedia://localhost`)로 파일을
-/// 여므로 같이 통과시킨다(CSP `frame-src`와 같은 범위).
+/// 여므로 같이 통과시킨다(CSP `frame-src`와 같은 범위). Windows는 그 주소가 `http://abmedia.localhost`다.
 pub fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
     let bundled = match url.scheme() {
         "tauri" => url.host_str() == Some("localhost"),
@@ -206,7 +207,7 @@ pub fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
     let frame_content = match url.scheme() {
         "about" => true,
         media::SCHEME => url.host_str() == Some("localhost"),
-        "http" => url.host_str() == Some("127.0.0.1"),
+        "http" => matches!(url.host_str(), Some("127.0.0.1" | "abmedia.localhost")),
         _ => false,
     };
     bundled
@@ -231,19 +232,20 @@ fn create_main_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     };
     let opener = app.clone();
     WebviewWindowBuilder::from_config(app, config)?
+        .additional_browser_args(platform::window::ENGINE_ARGS)
+        .scroll_bar_style(platform::window::SCROLL_BARS)
         .initialization_script(media::key_script(app))
         .on_navigation(move |url| is_app_url(url, dev_url.as_ref()))
         .on_new_window(move |url, features| windows::on_new_window(&opener, &url, features))
-        .build()?;
-    Ok(())
+        .build()?
+        .with_webview(|webview| platform::window::prepare_host(platform::view(&webview)))
 }
 
 pub fn run() {
     diag::start();
-    #[cfg(target_os = "macos")]
-    display::use_overlay_scrollbars();
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
+    platform::display::use_overlay_scrollbars();
+    let builder = tauri::Builder::default()
+        .plugin(browser::dialog::plugin())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .register_asynchronous_uri_scheme_protocol(media::SCHEME, media::handle)
         .invoke_handler(dispatcher())
@@ -252,30 +254,31 @@ pub fn run() {
             windows::on_window_event(window, event);
         })
         .on_page_load(|webview, payload| {
-            wheel::on_page_load(webview, payload);
+            platform::wheel::on_page_load(webview, payload);
             quit::on_page_load(webview, payload);
             browser::on_page_load(webview, payload);
             mobile::on_page_load(webview, payload);
             windows::on_page_load(webview, payload);
         })
-        .on_web_content_process_terminate(recover::on_web_content_process_terminate)
         .on_menu_event(quit::on_menu_event)
         .setup(|app| {
+            if let Some(root) = core_link::root_of(app.handle())
+                && !platform::instance::claim(&app.config().identifier, &root)
+            {
+                std::process::exit(0);
+            }
             // 받아 둔 업데이트는 core에 붙기 · 창 띄우기 · 창 상태 쓰기보다 먼저 바꿔 넣는다.
             updater::apply_on_launch(app.handle());
             setup_app(app.handle(), create_main_window)?;
-            // 편집 메뉴(⌘C·⌘V·⌘X·⌘A·⌘Z)가 있어야 WKWebView가 그 단축키를 처리한다. 기본 메뉴에서 Quit만 확인 흐름으로 바꾼다.
-            app.set_menu(quit::app_menu(app.handle())?)?;
-            #[cfg(target_os = "macos")]
-            {
-                glass::apply(app.handle(), true);
-                keys::watch(app.handle());
-                display::watch(app.handle());
-                wheel::watch(app.handle());
-                browser::learn_user_agent(app.handle());
-            }
+            platform::window::set_menu(app.handle())?;
+            glass::apply(app.handle(), true);
+            keys::watch(app.handle());
+            display::watch(app.handle());
+            platform::wheel::watch(app.handle());
+            browser::learn_user_agent(app.handle());
             Ok(())
-        })
+        });
+    platform::window::on_web_process_gone(builder, recover::on_web_content_process_terminate)
         .build(tauri::generate_context!())
         .expect("Ergane 앱을 만들지 못했다")
         .run(|app, event| match event {
@@ -284,6 +287,7 @@ pub fn run() {
                 exit_modules(app);
                 // 업데이트 뒤 재시작(spec/02 6.11절). 모듈 정리를 마친 뒤 새로 설치된 앱을 띄우고 끝난다.
                 if quit::restart_requested(app) {
+                    platform::instance::release();
                     tauri::process::restart(&app.env());
                 }
             }
@@ -340,6 +344,7 @@ mod tests {
             "about:srcdoc",
             // 편집기 탭의 PDF 보기: 막으면 PDF가 빈 틀로 남는다.
             "abmedia://localhost/key/local/%2Ftmp%2Fa.pdf",
+            "http://abmedia.localhost/key/local/C%3A%2Fa.pdf",
         ] {
             assert!(is_app_url(&url(frame), None), "{frame}");
         }
@@ -405,7 +410,7 @@ mod tests {
                 cmd: cmd.into(),
                 callback: CallbackFn(0),
                 error: CallbackFn(1),
-                url: "tauri://localhost".parse().unwrap(),
+                url: crate::platform::window::APP_URL.parse().unwrap(),
                 body: InvokeBody::Json(body),
                 headers: Default::default(),
                 invoke_key: INVOKE_KEY.to_string(),

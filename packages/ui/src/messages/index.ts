@@ -82,6 +82,7 @@ const ko = {
   'attachment.not-file': '파일이 아닙니다: {path}',
   'attachment.missing': '첨부 파일을 찾을 수 없습니다: {path}',
   'trash.failed': '휴지통으로 이동하지 못했습니다: {detail}',
+  'trash.failed.windows': '휴지통으로 이동하지 못했습니다: {detail}',
   'memory.not-found': '"{name}" 메모리를 찾을 수 없습니다.',
   'viewer.not-found': '파일을 찾을 수 없습니다.',
   'viewer.outside': '프로젝트 폴더 안의 파일만 열 수 있습니다.',
@@ -105,6 +106,7 @@ const ko = {
   'fs.no-permission': '파일에 쓰기 권한이 없습니다: {path}',
   'fs.exists': '같은 이름의 항목이 이미 있습니다: {path}',
   'fs.inside-itself': '폴더를 그 폴더 안으로 이동하거나 복사할 수 없습니다: {path}',
+  'fs.bad-name': '사용할 수 없는 이름입니다: {name}',
   'fs.duplicate': '이름이 같은 항목이 두 개 이상입니다: {name}',
   'fs.link-loop': '상위 폴더를 가리키는 링크가 있습니다: {path}',
   'fs.no-folder': '폴더를 찾을 수 없습니다.',
@@ -215,6 +217,7 @@ const en: Record<keyof typeof ko, string> = {
   'attachment.not-file': 'This isn’t a file: {path}',
   'attachment.missing': 'Attachment not found: {path}',
   'trash.failed': 'Couldn’t move to the Trash: {detail}',
+  'trash.failed.windows': 'Couldn’t move to the Recycle Bin: {detail}',
   'memory.not-found': 'Memory “{name}” not found.',
   'viewer.not-found': 'File not found.',
   'viewer.outside': 'Only files inside the project folder can be opened.',
@@ -238,6 +241,7 @@ const en: Record<keyof typeof ko, string> = {
   'fs.no-permission': 'You don’t have permission to write to the file: {path}',
   'fs.exists': 'An item with the same name already exists: {path}',
   'fs.inside-itself': 'A folder can’t be moved or copied into itself: {path}',
+  'fs.bad-name': 'This name can’t be used: {name}',
   'fs.duplicate': 'Two or more items have the same name: {name}',
   'fs.link-loop': 'A link points to one of its parent folders: {path}',
   'fs.no-folder': 'Folder not found.',
@@ -277,21 +281,23 @@ const DICT: Record<MessageLanguage, Record<string, string>> = { ko, en };
 const HARNESS: Record<string, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode', hermes: 'Hermes' };
 
 /** 사전에 없는 `code`면 undefined. 값이 `@<code>`이고 그 문구가 있으면 같은 값으로 그 문구를 만들어 채운다. */
-export function renderText(language: MessageLanguage, text: Text | null | undefined): string | undefined {
+export function renderText(language: MessageLanguage, text: Text | null | undefined, os?: Os): string | undefined {
   const dict = DICT[language];
-  const template = text && Object.hasOwn(dict, text.code) ? dict[text.code] : undefined;
+  const windows = text ? `${text.code}.windows` : '';
+  const code = os === 'windows' && Object.hasOwn(dict, windows) ? windows : text?.code;
+  const template = code && Object.hasOwn(dict, code) ? dict[code] : undefined;
   return template?.replace(/\{(\w+)\}/g, (whole, name: string) => {
     const value = text?.args?.[name];
     if (value === undefined) return whole;
     if (name === 'harness' || name === 'failed') return HARNESS[value] ?? value;
     const nested = value.startsWith('@') ? value.slice(1) : '';
-    return Object.hasOwn(dict, nested) ? (renderText(language, { ...text, code: nested }) ?? value) : value;
+    return Object.hasOwn(dict, nested) ? (renderText(language, { ...text, code: nested }, os) ?? value) : value;
   });
 }
 
 /** 오류를 화면에 보일 문장. 문구를 싣지 않은 오류는 종류에 맞는 공통 문장이다(원문은 로그에 남긴다). */
-export function errorMessage(language: MessageLanguage, kind: string, text: Text | null | undefined): string {
-  return renderText(language, text) ?? renderText(language, { code: `kind.${kind}` }) ?? DICT[language]['kind.failed'];
+export function errorMessage(language: MessageLanguage, kind: string, text: Text | null | undefined, os?: Os): string {
+  return renderText(language, text, os) ?? renderText(language, { code: `kind.${kind}` }, os) ?? DICT[language]['kind.failed'];
 }
 
 /** 알림 문장. 이 화면이 모르는 `code`(더 새 core)면 core가 준 글을 그대로 쓴다. */
@@ -302,3 +308,4 @@ export function noticeMessage(language: MessageLanguage, notice: { message: stri
 export function actionLabel(language: MessageLanguage, action: { id: string; label: string }): string {
   return renderText(language, { code: `action.${action.id}` }) ?? action.label;
 }
+import type { Os } from '../platform/index.ts';

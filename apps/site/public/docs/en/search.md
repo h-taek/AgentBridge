@@ -4,7 +4,7 @@ Find sessions, past conversations, files, and commands in one place.
 
 ## Search
 
-Press [[⌘]][[K]] and type. Press [[Enter]] to open a result, or [[⌘]][[Enter]] to open it in a split.
+Press [[⌘]][[K]], [[Ctrl]][[K]] and type. Press [[Enter]] to open a result, or [[⌘]][[Enter]], [[Ctrl]][[Enter]] to open it in a split.
 
 | Group | What it searches |
 |---|---|
@@ -15,8 +15,8 @@ Press [[⌘]][[K]] and type. Press [[Enter]] to open a result, or [[⌘]][[Enter
 
 ## Command palette
 
-Press [[⇧]][[⌘]][[P]], or type `>` at the start of the search box. Commands without a shortcut are available here too.
+Press [[⇧]][[⌘]][[P]], [[Ctrl]][[Shift]][[P]], or type `>` at the start of the search box. Commands without a shortcut are available here too.
 
 ## Open by path
 
-Press [[⇧]][[⌘]][[G]], or type `$` at the start of the search box, then enter a file path. You can also open files outside the project.
+Press [[⇧]][[⌘]][[G]], [[Ctrl]][[Shift]][[G]], or type `$` at the start of the search box, then enter a file path. You can also open files outside the project.

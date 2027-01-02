@@ -2,7 +2,7 @@
 
 에이전트가 Ergane의 기능을 사용할 때 실행하는 명령
 
-> note: Ergane에서 연 세션에서만 동작합니다. 직접 실행하려면 전체 경로 `~/ergane/bin/ergane`을 사용하세요.
+> note: Ergane에서 연 세션에서만 동작합니다. 직접 실행하려면 전체 경로를 사용하세요(macOS: `~/ergane/bin/ergane`, Windows: `~/ergane/bin/ergane.exe`).
 
 ## 컨텍스트와 메모리
 

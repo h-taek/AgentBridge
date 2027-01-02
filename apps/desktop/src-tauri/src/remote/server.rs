@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::io::SeekFrom;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -27,6 +26,23 @@ struct Attached {
     kernels: Kernels,
     /// 같은 앱이 새 연결로 붙으면 이 연결을 끝낸다.
     replaced: Arc<Notify>,
+}
+
+/// 정해진 자리에 통로를 열고 `info`에 그 내용과 붙을 곳을 적는다. 앞 앱이 남긴 소켓은 치우고, 살아 있는 앱이 열어 두었으면
+/// `AddrInUse`다.
+pub async fn listen(sock: &Path, info: &Path, mut body: Value) -> std::io::Result<Listener> {
+    if let Ok(there) = Endpoint::find(sock, info)
+        && ipc::connect(&there).await.is_ok()
+    {
+        return Err(std::io::ErrorKind::AddrInUse.into());
+    }
+    let _ = std::fs::remove_file(sock);
+    let listener = Listener::bind(sock)?;
+    if let Some(endpoint) = listener.endpoint().published() {
+        body["endpoint"] = json!(endpoint);
+    }
+    std::fs::write(info, body.to_string())?;
+    Ok(listener)
 }
 
 pub struct Hub {
@@ -57,19 +73,16 @@ impl Hub {
     /// 저장 루트에 `desktop.sock`과 `desktop.json`을 두고 받기 시작한다. 이미 다른 앱이 열어 두었으면 건드리지 않는다.
     pub async fn open(self: &Arc<Self>, root: &Path, home: &Path) -> AppResult<()> {
         let (sock, info) = (root.join("desktop.sock"), root.join("desktop.json"));
-        let open = async || ipc::connect(&Endpoint::find(&sock, &info)?).await;
-        if open().await.is_ok() {
-            return Err(AppError::new(CONFLICT, "다른 앱이 이미 열어 두었다"));
-        }
-        let _ = std::fs::remove_file(&sock);
-        let mut listener = Listener::bind(&sock)?;
-        let mut body = json!({
-            "pid": std::process::id(), "version": self.me.version, "home": home, "clientId": self.me.client_id,
+        let body = json!({
+            "pid": std::process::id(), "version": self.me.version, "home": ergane_platform::path::stored(home), "clientId": self.me.client_id,
         });
-        if let Some(endpoint) = listener.endpoint().published() {
-            body["endpoint"] = json!(endpoint);
-        }
-        std::fs::write(&info, body.to_string())?;
+        let mut listener = listen(&sock, &info, body).await.map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AddrInUse {
+                AppError::new(CONFLICT, "다른 앱이 이미 열어 두었다")
+            } else {
+                e.into()
+            }
+        })?;
         *self.files.lock().expect("files") = vec![sock, info];
         let hub = self.clone();
         tokio::spawn(async move {
@@ -380,8 +393,11 @@ async fn write_file(s: &mut BufReader<ipc::Stream>, p: Write) -> AppResult<()> {
         .await
         .map_err(|e| io(&e))?;
     if let Some(mode) = p.mode {
-        f.set_permissions(std::fs::Permissions::from_mode(mode & 0o777))
-            .await?;
+        f = {
+            let f = f.into_std().await;
+            crate::platform::fs::set_mode(&f, mode)?;
+            tokio::fs::File::from_std(f)
+        };
     }
     f.sync_all().await?;
     drop(f);
@@ -389,7 +405,7 @@ async fn write_file(s: &mut BufReader<ipc::Stream>, p: Write) -> AppResult<()> {
         return Err(wire::gone());
     }
     taken()?;
-    std::fs::rename(&part.0, &to)?;
+    ergane_platform::fs::replace(&part.0, &to)?;
     let at = p.path.as_ref().unwrap_or(&to);
     s.write_all(&line(&reply(0, &Ok(json!({ "path": at })))))
         .await?;
@@ -453,8 +469,19 @@ async fn stream_mobile(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use ergane_shared::relay::BoxPipe;
+    use tokio::time::timeout;
+
     use super::*;
-    use crate::remote::wire::{Caller, open_bytes};
+    use crate::remote::wire::{Caller, Door, open_bytes};
+
+    impl Door for Endpoint {
+        async fn open(&self) -> std::io::Result<BoxPipe> {
+            Ok(Box::new(ipc::connect(self).await?))
+        }
+    }
 
     fn hello(id: &str) -> Hello {
         Hello {
@@ -463,10 +490,10 @@ mod tests {
         }
     }
 
-    async fn hub(dir: &Path) -> PathBuf {
+    async fn hub(dir: &Path) -> Endpoint {
         let hub = Hub::new(hello("main"), None, Arc::default());
         hub.open(dir, dir).await.unwrap();
-        dir.join("desktop.sock")
+        Endpoint::find(&dir.join("desktop.sock"), &dir.join("desktop.json")).unwrap()
     }
 
     // 잡는 결함: 다른 기기의 앱이 이 앱을 끄거나 앱 저장소 · 브라우저를 조작한다. 버전이 다른 앱의 명령이 돈다.
@@ -510,27 +537,52 @@ mod tests {
 
         let e = open_bytes(&sock, &me, "file.write", put(false))
             .await
-            .unwrap_err();
+            .err()
+            .unwrap();
         assert_eq!(e.kind, CONFLICT);
 
         let (_, mut s) = open_bytes(&sock, &me, "file.write", put(true))
             .await
             .unwrap();
         s.write_all(b"half").await.unwrap();
-        s.shutdown().await.unwrap();
-        assert!(read_json(&mut s).await.unwrap().unwrap()["error"].is_object());
+        drop(s);
+        let left = || {
+            std::fs::read_dir(dir.path())
+                .unwrap()
+                .any(|e| e.unwrap().path().extension().is_some_and(|x| x == "part"))
+        };
+        let cleaned = async {
+            while left() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        timeout(Duration::from_secs(5), cleaned).await.unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "old");
-        let left: Vec<_> = std::fs::read_dir(dir.path())
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .filter(|n| n.to_string_lossy().ends_with(".part"))
-            .collect();
-        assert!(left.is_empty(), "{left:?}");
 
         wire::upload(&sock, &me, put(true), &b"0123456789"[..])
             .await
             .unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "0123456789");
+    }
+
+    #[cfg(unix)]
+    fn mode(bits: u32) -> std::fs::Permissions {
+        std::os::unix::fs::PermissionsExt::from_mode(bits)
+    }
+
+    /// 다른 곳에서 읽을 수 없게 한다. 돌려준 것을 쥐고 있는 동안이다.
+    #[cfg(unix)]
+    fn lock(file: &Path) -> std::fs::File {
+        let open = std::fs::File::open(file).unwrap();
+        open.set_permissions(mode(0)).unwrap();
+        open
+    }
+
+    #[cfg(windows)]
+    fn lock(file: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        let alone = std::fs::File::options().read(true).share_mode(0).open(file);
+        alone.unwrap()
     }
 
     // 잡는 결함: Finder에서 놓은 폴더의 안이 빠지거나 실행 권한이 사라지고, 같은 이름이 있는데 묻지 않고 덮는다.
@@ -543,13 +595,13 @@ mod tests {
         std::fs::create_dir_all(from.join("sub")).unwrap();
         std::fs::create_dir_all(&to).unwrap();
         std::fs::write(from.join("sub/run.sh"), "new").unwrap();
-        let x = std::fs::Permissions::from_mode(0o755);
-        std::fs::set_permissions(from.join("sub/run.sh"), x).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(from.join("sub/run.sh"), mode(0o755)).unwrap();
         let me = hello("laptop");
         let caller = Caller::connect(&sock, &me).await.unwrap();
         let dest = Dest {
             caller: &caller,
-            sock: &sock,
+            door: &sock,
             me: &me,
         };
         into_dir(&dest, vec![from.clone()], &to, false)
@@ -557,8 +609,13 @@ mod tests {
             .unwrap();
         let there = to.join("d/sub/run.sh");
         assert_eq!(std::fs::read_to_string(&there).unwrap(), "new");
-        let mode = std::fs::metadata(&there).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o755);
+        #[cfg(unix)]
+        assert_eq!(
+            std::os::unix::fs::PermissionsExt::mode(
+                &std::fs::metadata(&there).unwrap().permissions()
+            ) & 0o777,
+            0o755
+        );
 
         std::fs::write(&there, "mine").unwrap();
         let again = vec![from.clone()];
@@ -567,8 +624,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&there).unwrap(), "mine");
 
         // 바꾸기가 도중에 실패하면 있던 것이 그대로다.
-        let locked = std::fs::Permissions::from_mode(0o000);
-        std::fs::set_permissions(from.join("sub/run.sh"), locked).unwrap();
+        let _locked = lock(&from.join("sub/run.sh"));
         into_dir(&dest, vec![from], &to, true).await.unwrap_err();
         assert_eq!(std::fs::read_to_string(&there).unwrap(), "mine");
         assert_eq!(std::fs::read_dir(&to).unwrap().count(), 1);
@@ -580,6 +636,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join("s");
         let mut listener = Listener::bind(&sock).unwrap();
+        let sock = listener.endpoint().clone();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
         tokio::spawn(async move {

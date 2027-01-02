@@ -2,7 +2,7 @@
 
 Agents run these commands to use Ergane. You normally do not need to run them yourself.
 
-> note: Commands work inside sessions opened by Ergane. To run one yourself, use the full path `~/ergane/bin/ergane`.
+> note: Commands work inside sessions opened by Ergane. To run one yourself, use the full path: `~/ergane/bin/ergane` on macOS or `~/ergane/bin/ergane.exe` on Windows.
 
 ## Context and memory
 

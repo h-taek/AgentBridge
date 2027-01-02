@@ -2,7 +2,7 @@
 import { homeDir } from '@tauri-apps/api/path';
 import { createSignal } from 'solid-js';
 import { hostState } from './devices';
-import { LOCAL, type Device } from './ref';
+import { readRef, LOCAL, type Device } from './ref';
 
 const [local, setLocal] = createSignal<string | null>(null);
 let asked = false;
@@ -12,7 +12,7 @@ export function homeOf(device: Device): string | null {
   if (device !== LOCAL) return hostState(device)?.home ?? null;
   if (!asked) {
     asked = true;
-    homeDir().then(setLocal, () => undefined);
+    homeDir().then((home) => setLocal(readRef(home)), () => undefined);
   }
   return local();
 }

@@ -1,10 +1,11 @@
+import { commandKeyLabel } from '../commands/registry';
 // 가운데 탭 영역(spec/02 6.1절, 목업 01 .stage). 분할은 두 층이다.
 // - 워크스페이스 사이: 나란히 띄운 둘만 떨어진 카드(테두리·틈·꼬리)로, 하나면 내용이 판 전체를 채운다.
 // - 워크스페이스 안: VS Code 편집기 그룹처럼 칸마다 납작한 탭 줄.
 //
 // 메인 창과 새 창(Detached.tsx)이 같은 칸(LayoutView)을 쓴다. 탭 몸체는 여기서 그리지 않는다(Bodies.tsx).
 import { For, Index, Show, createEffect, createMemo, createSignal, onMount, type JSX } from 'solid-js';
-import { deviceOf, pathOf } from '../core/ref';
+import { displayPath, nameOf, deviceOf } from '../core/ref';
 import { t } from '../i18n';
 import { openMenu } from '../overlays';
 import { allViews, equalSizes, findTab, findWorkspace, isPinnedTab, sessionIdOf, viewAt, visibleWorkspaces, pendingSplitShown, type ViewRef, type Zone } from '../state/actions';
@@ -287,9 +288,9 @@ function EmptySplit() {
         <div class="es-list">
           <For each={others()}>
             {(w) => (
-              <button type="button" class="es-row" title={pathOf(w.path)} onClick={() => focusWorkspace(w.path)}>
+              <button type="button" class="es-row" title={displayPath(w.path)} onClick={() => focusWorkspace(w.path)}>
                 <Icon name="folder" size={14} />
-                <span>{w.path.split('/').pop()}</span>
+                <span>{nameOf(w.path) || displayPath(w.path)}</span>
               </button>
             )}
           </For>
@@ -521,7 +522,7 @@ async function tabMenu(view: ViewRef, gid: string, tabId: string, anchor: DOMRec
   const locked = !!group?.locked;
   const closable = (list: readonly Tab[]) => list.some((x) => !isPinnedTab(state, x));
   const picked = await openMenu(anchor, [
-    { id: 'close', label: t('shell.menu.close'), keybinding: '⌘W', disabled: !closable(tabs.slice(i, i + 1)) },
+    { id: 'close', label: t('shell.menu.close'), keybinding: commandKeyLabel('shell.closeTab'), disabled: !closable(tabs.slice(i, i + 1)) },
     { id: 'others', label: t('shell.menu.closeOthers'), disabled: !closable(tabs.filter((x) => x.id !== tabId)) },
     { id: 'right', label: t('shell.menu.closeRight'), disabled: !closable(tabs.slice(i + 1)) },
     { separator: true },

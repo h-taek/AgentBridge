@@ -9,9 +9,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ergane_platform::process::{Launch, Prepare};
 use sha2::{Digest, Sha256};
 
 use crate::error::{AppError, AppResult, IO};
+use crate::platform;
 
 pub const VERSION: &str = "2.4";
 pub const DEVICE_JAR: &str = "/data/local/tmp/scrcpy-server.jar";
@@ -39,11 +41,7 @@ static PREPARE: Mutex<()> = Mutex::new(());
 /// 심링크를 따라가지 않고 일반 파일 하나를 읽는다. 자리가 심링크면 오류다(링크가 가리키는 아무 파일이나 서버로 믿지 않는다).
 fn read_regular(path: &Path) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)?;
+    let mut file = platform::fs::open_here(std::fs::OpenOptions::new().read(true), path)?;
     if !file.metadata()?.is_file() {
         return Err(std::io::Error::other("일반 파일이 아니다"));
     }
@@ -68,11 +66,7 @@ fn unique_sibling(path: &Path, tag: &str) -> PathBuf {
 
 /// 이미 있는 파일을 건드리지 않고(배타 생성) 새 파일을 연다. 권한은 소유자만이다.
 fn create_new(path: &Path) -> std::io::Result<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
+    ergane_platform::fs::private(std::fs::OpenOptions::new().write(true).create_new(true))
         .open(path)
 }
 
@@ -102,7 +96,7 @@ pub fn ensure_jar_with(
                     .with_text("mobile.bad-download", []),
             );
         }
-        std::fs::rename(&partial, &path)?;
+        ergane_platform::fs::replace(&partial, &path)?;
         Ok(())
     });
     let _ = std::fs::remove_file(&partial);
@@ -182,8 +176,9 @@ fn run_cancellable(
 
 /// 시스템 `curl`로 받는다(https만, 리다이렉트 따라감, 60초 시한). `cancel`이 서면 curl을 죽이고 그만둔다.
 pub fn curl_fetch(dest: &Path, cancel: &AtomicBool) -> AppResult<()> {
-    let mut command = std::process::Command::new("/usr/bin/curl");
+    let mut command = std::process::Command::new(platform::mobile::curl());
     command
+        .prepare(Launch::Child)
         .args([
             "--fail",
             "--silent",
@@ -347,6 +342,10 @@ impl StreamParser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_file as symlink;
 
     fn frame(meta: u64, data: &[u8]) -> Vec<u8> {
         let mut v = meta.to_be_bytes().to_vec();
@@ -498,7 +497,7 @@ mod tests {
         std::fs::write(&elsewhere, b"good").unwrap();
         let path = jar_path(dir.path());
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+        symlink(&elsewhere, &path).unwrap();
         let fetched = std::cell::Cell::new(false);
         let got = ensure_jar_with(dir.path(), &good, |dest| {
             fetched.set(true);
@@ -532,7 +531,7 @@ mod tests {
         assert!(push_copy(&jar, &good).is_err());
         let link = dir.path().join("link.jar");
         std::fs::write(dir.path().join("target.jar"), b"good").unwrap();
-        std::os::unix::fs::symlink(dir.path().join("target.jar"), &link).unwrap();
+        symlink(dir.path().join("target.jar"), &link).unwrap();
         assert!(push_copy(&link, &good).is_err());
     }
 
@@ -548,8 +547,16 @@ mod tests {
         });
         let started = std::time::Instant::now();
         let err = ensure_jar_with(dir.path(), &sha256_hex(b"jar"), |_dest| {
-            let mut command = std::process::Command::new("/bin/sleep");
-            command.arg("30");
+            let mut command = if cfg!(windows) {
+                let mut ping = std::process::Command::new("ping");
+                ping.args(["-n", "30", "127.0.0.1"]);
+                ping
+            } else {
+                let mut sleep = std::process::Command::new("/bin/sleep");
+                sleep.arg("30");
+                sleep
+            };
+            command.stdout(std::process::Stdio::null());
             run_cancellable(command, &cancel, "failed")
         })
         .unwrap_err();

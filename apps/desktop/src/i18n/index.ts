@@ -3,6 +3,7 @@
 // 그 모듈을 맡은 배치가 그 파일을 맡는다. 새 이름공간은 파일만 더하면 glob이 모은다.
 import { createSignal } from 'solid-js';
 import { errorMessage, type Text } from '@ergane/ui/messages';
+import { hostOs, type Os } from '@ergane/ui/platform';
 
 export type Language = 'ko' | 'en';
 export type Dictionary = Record<string, string>;
@@ -29,7 +30,9 @@ export function buildDictionaries(files: Record<string, Dictionary>): Dictionari
 }
 
 /** `{0}`·`{name}` 자리를 vars로 채운다. 현재 언어에 없는 키는 다른 언어, 그것도 없으면 키 그대로다. */
-export function translate(dicts: Dictionaries, language: Language, key: string, vars?: Vars): string {
+export function translate(dicts: Dictionaries, language: Language, key: string, vars?: Vars, os: Os = hostOs): string {
+  const windows = `${key}.windows`;
+  if (os === 'windows' && (Object.hasOwn(dicts[language], windows) || Object.hasOwn(dicts[OTHER[language]], windows))) key = windows;
   const text = dicts[language][key] ?? dicts[OTHER[language]][key] ?? key;
   if (!vars) return text;
   const values = vars as Record<string, string | number>;
@@ -62,14 +65,14 @@ export function setLanguage(setting?: Language): void {
 // 설정을 읽기 전에도 문서의 lang이 처음 정한 언어와 맞게 한다(index.html의 기본값은 설정과 무관하다).
 setLanguage();
 
-export function t(key: string, vars?: Vars): string {
-  return translate(dictionaries, language(), key, vars);
+export function t(key: string, vars?: Vars, os: Os = hostOs): string {
+  return translate(dictionaries, language(), key, vars, os);
 }
 
 /** core나 백엔드가 준 오류를 표시 언어의 문장으로 만든다. 문구가 없는 오류는 공통 문장으로 보이므로 원문을 로그에 남긴다. */
 export function errorSentence(kind: string, raw: string, text: Text | null | undefined): string {
   if (!text) console.warn(`[오류] ${kind}: ${raw}`);
-  return errorMessage(language(), kind, text);
+  return errorMessage(language(), kind, text, hostOs);
 }
 
 /** 영어 문구. 한국어 화면에서도 명령을 영어 이름(VS Code에서 익은 이름)으로 찾게 할 때 쓴다. */

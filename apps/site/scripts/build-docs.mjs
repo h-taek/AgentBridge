@@ -18,5 +18,5 @@ for (const l of ['en', 'ko']) {
   for (const p of out[l]) fs.writeFileSync(`${dir}public/docs/${l}/${p.id}.md`, `# ${p.title}\n\n${md(l, `${p.lead}\n\n${p.body}`).trim()}\n`);
 }
 const list = (l) => out[l].map((p) => `- [${p.title}](${url(l, p.id)}): ${md(l, p.lead).replace(/\s+/g, ' ').trim()}`).join('\n');
-fs.writeFileSync(`${dir}public/llms.txt`, `# Ergane\n\n> A macOS app and VS Code extension that run Claude Code, Codex and other coding agents side by side with shared context and memory.\n\n## Docs (English)\n\n${list('en')}\n\n## Docs (한국어)\n\n${list('ko')}\n`);
+fs.writeFileSync(`${dir}public/llms.txt`, `# Ergane\n\n> A macOS and Windows app and VS Code extension that run Claude Code, Codex and other coding agents side by side with shared context and memory.\n\n## Docs (English)\n\n${list('en')}\n\n## Docs (한국어)\n\n${list('ko')}\n`);
 console.log(`${out.en.length}쪽`);

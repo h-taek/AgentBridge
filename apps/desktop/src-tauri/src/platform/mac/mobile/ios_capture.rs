@@ -18,8 +18,6 @@
 //! `unsafe`는 전부 "객체 포인터가 그 호출 동안 살아 있고, 셀렉터가 SimulatorKit 쪽에 있다"에 기댄다. 모든 호출은 `respondsToSelector:`를
 //! 먼저 확인하거나 원본이 같은 셀렉터를 쓴 곳에서만 한다.
 
-#![cfg(target_os = "macos")]
-
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr::{null, null_mut};

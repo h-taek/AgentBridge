@@ -4,7 +4,7 @@
 import { state } from '../../state/store';
 import { rootsOf } from '../files/roots';
 import { onHostReady, onlineHosts } from '../../core/devices';
-import { deviceOf, LOCAL, type Device } from '../../core/ref';
+import { containsPath, deviceOf, LOCAL, type Device } from '../../core/ref';
 import { forgetSubscription, gitChanged, gitWatchSet, type WatchItem } from './api';
 
 const holds = new Map<string, Map<symbol, boolean>>();
@@ -79,7 +79,7 @@ export function acquireWatch(cwd: string, workTree: boolean): () => void {
 
 /** 그 폴더 파일의 변경이 D4 파일 감시에 잡히는지: 열린 워크스페이스의 작업 공간 뿌리 안이면 잡힌다. */
 export function coveredByFileWatch(cwd: string, roots: readonly string[]): boolean {
-  return roots.some((r) => cwd === r || cwd.startsWith(r.endsWith('/') ? r : `${r}/`));
+  return roots.some((r) => containsPath(r, cwd));
 }
 
 /** 열린 어느 워크스페이스의 뿌리에도 안 드는 폴더(격리 서브의 worktree)면 작업 트리도 감시해야 한다. */

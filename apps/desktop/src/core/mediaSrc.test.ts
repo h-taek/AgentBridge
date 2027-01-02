@@ -1,5 +1,7 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { mediaSrc } from './mediaSrc';
+
+vi.mock('@tauri-apps/api/core', () => ({ convertFileSrc: () => 'abmedia://localhost/' }));
 
 // 잡는 결함: 원격 파일의 주소에서 호스트가 빠져 이 기기의 같은 경로 파일이 보인다.
 it('a remote file keeps its host in the address', () => {

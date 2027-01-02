@@ -8,7 +8,7 @@
   "delete": "셀 삭제",
   "emptyMarkdown": "빈 Markdown 셀 · 더블클릭하여 편집",
   "parseFailed": "노트북을 불러오지 못했습니다: {0}",
-  "run": "셀 실행 (⇧↩)",
+  "run": "셀 실행 ({0})",
   "runAll": "모두 실행",
   "interrupt": "중단",
   "restart": "커널 다시 시작",

@@ -1,6 +1,6 @@
 # Data and privacy
 
-Ergane needs no account and has no server of its own. Your work stays on your Mac.
+Ergane needs no account and has no server of its own. Your work stays on your computer.
 
 ## Where data is stored
 
@@ -10,11 +10,11 @@ Ergane needs no account and has no server of its own. Your work stays on your Ma
 | `~/ergane/global` | Memory |
 | `~/ergane/attachments` | Attachments |
 | `~/ergane/settings.json` | Settings |
-| `~/Library/Application Support/com.h-taek.ergane` | Desktop app settings and window state |
+| `~/Library/Application Support/com.h-taek.ergane` (macOS), `%APPDATA%\com.h-taek.ergane` (Windows) | Desktop app settings and window state |
 
 Conversations and memories are plain files and are not encrypted.
 
-## What leaves your Mac
+## What leaves your computer
 
 | Destination | When |
 |---|---|
@@ -41,11 +41,11 @@ Ergane adds hooks and skills to each CLI's global settings so it can save conver
 | Codex | `~/.codex`, `~/.agents/skills` |
 | Antigravity | `~/.gemini/config` |
 | OpenCode | `~/.config/opencode/plugins`, `~/.config/opencode/skills` |
-| Hermes | `~/.hermes/plugins/ergane`, `~/.hermes/skills`, `~/.hermes/config.yaml` |
+| Hermes | `~/.hermes/plugins/ergane`, `~/.hermes/skills`, `~/.hermes/config.yaml` (on Windows, under `%LOCALAPPDATA%\hermes`) |
 
 ## Remove Ergane completely
 
 1. Quit Ergane and close every open IDE window.
-2. Run `~/ergane/bin/ergane uninstall` in a terminal to remove what Ergane added to CLI settings.
+2. Run `~/ergane/bin/ergane uninstall` in a terminal (on Windows, `~/ergane/bin/ergane.exe uninstall`) to remove what Ergane added to CLI settings.
 3. Delete the app and the extension.
 4. To delete conversations and memory too, delete the `~/ergane` folder.

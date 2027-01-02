@@ -18,6 +18,8 @@ use serde_json::json;
 
 use super::access::{Root, is_excluded_name};
 use crate::error::{AppError, AppResult, UNAVAILABLE};
+use crate::platform::fs::{join, slashed};
+use ergane_platform::path;
 
 /// 이만큼 걸을 때마다 새 찾기가 왔는지 본다.
 const CANCEL_EVERY: usize = 256;
@@ -128,7 +130,7 @@ pub fn find(
             .filter(|o| o.real != root.real && root.real.starts_with(&o.real))
             .map(|o| {
                 let between = root.real.strip_prefix(&o.real).unwrap_or(Path::new(""));
-                format!("{}/{}", root_name(&o.given), between.to_string_lossy())
+                format!("{}/{}", root_name(&o.given), slashed(between))
             })
             .collect();
         let inner: Vec<PathBuf> = roots
@@ -159,14 +161,10 @@ pub fn find(
             let Ok(rest) = entry.path().strip_prefix(&root.real) else {
                 continue;
             };
-            let relative = format!("{base}/{}", rest.to_string_lossy());
+            let relative = format!("{base}/{}", slashed(rest));
             let rank = if by_path {
                 std::iter::once(relative.clone())
-                    .chain(
-                        outer_bases
-                            .iter()
-                            .map(|b| format!("{b}/{}", rest.to_string_lossy())),
-                    )
+                    .chain(outer_bases.iter().map(|b| format!("{b}/{}", slashed(rest))))
                     .filter_map(|p| rank(&p.to_lowercase(), &query))
                     .min()
             } else {
@@ -178,7 +176,7 @@ pub fn find(
             best.push(Hit {
                 rank,
                 found: Found {
-                    path: root.given.join(rest),
+                    path: join(&root.given, rest),
                     root: root.given.clone(),
                     relative,
                 },
@@ -190,8 +188,7 @@ pub fn find(
     }
     // 뿌리 밖에서 섹션에 넣은 파일. 뿌리는 그것이 든 폴더로 적는다.
     for path in files {
-        let (Some(dir), Some(name), Ok(real)) =
-            (path.parent(), path.file_name(), std::fs::canonicalize(path))
+        let (Some(dir), Some(name), Ok(real)) = (path.parent(), path.file_name(), path::real(path))
         else {
             continue;
         };

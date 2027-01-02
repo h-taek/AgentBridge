@@ -9,12 +9,19 @@ mod error;
 #[path = "../src/browser"]
 #[allow(dead_code, unused_imports)]
 mod browser {
+    pub mod dialog;
     pub mod emulation;
     pub mod input;
     pub mod layer;
     pub mod native;
     pub mod policy;
-    pub mod stage;
+    pub mod world;
+}
+#[cfg(target_os = "macos")]
+#[path = "../src/platform/mac"]
+#[allow(dead_code, unused_imports)]
+mod platform {
+    pub mod browser;
 }
 
 #[cfg(target_os = "macos")]
@@ -51,7 +58,11 @@ fn main() {
         let _: bool = msg_send![window, makeFirstResponder: user];
         mac::js(user, "u.focus()");
         let first = || -> *mut AnyObject { msg_send![window, firstResponder] };
-        let send = |value| input::send(tab.cast(), serde_json::from_value(value).unwrap()).unwrap();
+        let send = |value| {
+            let (tx, mut rx) = tokio::sync::oneshot::channel();
+            input::send(tab.cast(), serde_json::from_value(value).unwrap(), tx);
+            rx.try_recv().unwrap().unwrap();
+        };
 
         // 잡는 결함: 페이지가 쓰지 않은 키가 사용자가 치던 칸에 들어간다.
         send(json!({ "kind": "text", "text": "pw" }));
@@ -88,7 +99,7 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::browser::input;
+    use super::platform::browser::input;
     use block2::RcBlock;
     use objc2::runtime::{AnyObject, Bool, ClassBuilder, Sel};
     use objc2::{class, msg_send, sel};

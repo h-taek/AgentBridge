@@ -76,7 +76,6 @@ pub struct DeviceList {
 }
 
 /// 안내 종류(`PlatformStatus::reason`).
-#[cfg(not(target_os = "macos"))]
 pub const REASON_NOT_MACOS: &str = "not-macos";
 pub const REASON_XCODE_MISSING: &str = "xcode-missing";
 pub const REASON_SDK_MISSING: &str = "sdk-missing";

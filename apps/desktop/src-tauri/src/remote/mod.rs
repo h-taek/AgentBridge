@@ -59,8 +59,7 @@ impl Remotes {
         let live = self.hosts.live(host)?;
         if command == "mobile_stream_start" {
             let sink = sink.ok_or_else(|| AppError::invalid("채널이 없다"))?;
-            let sock = self.hosts.socket(host, "desktop")?;
-            return wire::mobile_stream(&sock, self.hosts.me(), params, sink).await;
+            return wire::mobile_stream(live.mux(), self.hosts.me(), params, sink).await;
         }
         live.caller.call(command, params, sink).await
     }
@@ -74,10 +73,9 @@ impl Remotes {
         replace: bool,
     ) -> AppResult<Vec<Value>> {
         let live = self.hosts.live(host)?;
-        let sock = self.hosts.socket(host, "desktop")?;
         let dest = copy::Dest {
             caller: &live.caller,
-            sock: &sock,
+            door: live.mux(),
             me: self.hosts.me(),
         };
         if let Some(dir) = dir {
@@ -94,10 +92,14 @@ impl Remotes {
     /// 원격 파일 하나를 읽는다.
     pub async fn read(&self, host: &str, path: &str) -> AppResult<Vec<u8>> {
         use tokio::io::AsyncReadExt;
-        self.hosts.live(host)?;
-        let sock = self.hosts.socket(host, "desktop")?;
-        let (head, s) =
-            wire::open_bytes(&sock, self.hosts.me(), "file.read", json!({ "path": path })).await?;
+        let live = self.hosts.live(host)?;
+        let (head, s) = wire::open_bytes(
+            live.mux(),
+            self.hosts.me(),
+            "file.read",
+            json!({ "path": path }),
+        )
+        .await?;
         let size = head["size"].as_u64().unwrap_or_default();
         let mut out = vec![];
         s.take(size).read_to_end(&mut out).await?;
@@ -298,9 +300,9 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> AppResult<()> {
         return Ok(());
     };
     let root = link.root().to_path_buf();
-    let home = std::env::var_os("HOME").map_or_else(|| root.clone(), PathBuf::from);
+    let home = ergane_platform::env::home().unwrap_or_else(|| root.clone());
     open_door(app, &me, &root, &home, client.mobile.shared());
-    connect_saved(app, me, data_root, &home)
+    connect_saved(app, me, data_root, &home, link.is_dev())
 }
 
 /// 다른 기기의 앱이 들어오는 문을 연다. 첫 실행이면 저장 루트가 생긴 뒤에 연다.
@@ -328,6 +330,7 @@ fn connect_saved<R: Runtime>(
     me: wire::Hello,
     data_root: PathBuf,
     home: &Path,
+    dev: bool,
 ) -> AppResult<()> {
     let store = Store::new(data_root);
     let saved: Vec<Saved> = match store.read(STORE_NAME)? {
@@ -339,13 +342,16 @@ fn connect_saved<R: Runtime>(
     let hosts = Hosts::new(host::Settings {
         me,
         program: ssh::Program {
-            exe: "/usr/bin/ssh".into(),
-            config: dev_config.clone(),
+            exe: crate::platform::process::ssh(),
+            args: dev_config
+                .iter()
+                .flat_map(|f| ["-F".into(), f.into()])
+                .collect(),
             env: None,
             askpass: std::env::current_exe()?,
         },
-        root: dev_env("ERGANE_REMOTE_DEV_ROOT").unwrap_or_else(|| "ergane".into()),
-        bundle: "com.h-taek.ergane".into(),
+        commands: dev_env("ERGANE_REMOTE_DEV_RELAY")
+            .map_or_else(|| host::relay_commands(dev), |c| vec![c]),
         second: Duration::from_secs(1),
         on_ready: Box::new(move |name| {
             if let Some(r) = handle.try_state::<Arc<Remotes>>() {

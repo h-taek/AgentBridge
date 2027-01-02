@@ -1,5 +1,6 @@
 // 그림 · 영상 · 소리 · PDF의 주소. 앱 프로토콜(`abmedia`, src-tauri/src/media.rs)이 이 기기 파일은 디스크에서, 원격 파일은 그 호스트에서
 // 읽어 넘긴다(spec/03 14절).
+import { convertFileSrc } from '@tauri-apps/api/core';
 import { LOCAL, splitRef } from './ref';
 
 declare global {
@@ -19,5 +20,6 @@ let stamp = Date.now();
 export function mediaSrc(ref: string): string {
   const { device, path } = splitRef(ref);
   const place = device === LOCAL ? 'local' : `ssh/${encodeURIComponent(device)}`;
-  return `abmedia://localhost/${window.__ERGANE_MEDIA_KEY__}/${place}/${encodeURIComponent(path)}?v=${stamp++}`;
+  const base = convertFileSrc('', 'abmedia');
+  return `${base}${window.__ERGANE_MEDIA_KEY__}/${place}/${encodeURIComponent(path)}?v=${stamp++}`;
 }

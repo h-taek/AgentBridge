@@ -8,7 +8,7 @@
 //! `core_link_generation`으로 자기 세대를 받아 모든 명령에 싣는다. 지난 세대의 명령은 버린다(subscribe·request·set_workspaces는
 //! `data.reason: 'generation'`인 unavailable 오류로 알린다).
 
-mod install;
+pub mod install;
 mod link;
 
 #[cfg(test)]
@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ergane_platform::ipc::Endpoint;
+use ergane_shared::relay::{BoxPipe, To};
 use serde_json::Value;
 use tauri::ipc::{Channel, Invoke};
 use tauri::webview::PageLoadEvent;
@@ -27,6 +29,7 @@ use tauri::{AppHandle, Manager, Runtime, State, WindowEvent};
 use crate::env::{ShellEnv, shell_env};
 use crate::error::{AppError, AppResult};
 use crate::remote::Remotes;
+use crate::remote::host::Hosts;
 use install::{InstallOutcome, Location, ServeHandle};
 use link::{BoxFuture, Link, LinkHost, Timing};
 
@@ -42,6 +45,11 @@ pub struct CoreLink {
 
 impl CoreLink {
     /// core 저장 루트(fs 모듈이 그 아래 `settings.json` 하나를 허용 경로로 둔다).
+    /// 개발 실행인가(개발 루트의 core에 붙는다).
+    pub fn is_dev(&self) -> bool {
+        self.loc.dev
+    }
+
     pub fn root(&self) -> &std::path::Path {
         &self.root
     }
@@ -71,8 +79,8 @@ impl CoreLink {
             .hosts;
         let link = Link::new(
             Box::new(RemoteHost {
-                sock: hosts.socket(name, "core")?,
-                client_id: hosts.me().client_id.clone(),
+                hosts: hosts.clone(),
+                name: name.to_owned(),
                 local: RealHost {
                     loc: self.loc.clone(),
                     app_version: self.app_version.clone(),
@@ -97,17 +105,21 @@ impl CoreLink {
     }
 }
 
-/// 다른 기기의 core. SSH로 넘긴 소켓에 붙기만 한다.
+/// 다른 기기의 core. SSH의 통로로 붙기만 한다.
 struct RemoteHost {
-    sock: PathBuf,
-    client_id: String,
+    hosts: Arc<Hosts>,
+    name: String,
     /// 싣고 온 core의 버전을 읽는 데만 쓴다.
     local: RealHost,
 }
 
 impl LinkHost for RemoteHost {
-    fn sock_path(&self) -> PathBuf {
-        self.sock.clone()
+    fn connect(&self) -> BoxFuture<std::io::Result<BoxPipe>> {
+        let live = self.hosts.live(&self.name);
+        Box::pin(async move {
+            let live = live.map_err(|_| std::io::ErrorKind::NotConnected)?;
+            Ok(Box::new(live.mux().open(To::Core)) as BoxPipe)
+        })
     }
 
     fn version(&self) -> BoxFuture<Result<String, String>> {
@@ -127,7 +139,7 @@ impl LinkHost for RemoteHost {
     }
 
     fn remote(&self) -> Option<String> {
-        Some(self.client_id.clone())
+        Some(self.hosts.me().client_id.clone())
     }
 }
 
@@ -146,14 +158,17 @@ struct RealHost {
 impl RealHost {
     /// 실행 파일에 줄 환경: 로그인 셸의 PATH 등에 core 자리의 HOME(`Location.home`)을 얹는다.
     fn env(&self) -> impl Future<Output = ShellEnv> + Send + 'static {
-        let home = self.loc.home.clone();
-        async move { install::child_env(&*shell_env().await, &home) }
+        let (home, dev) = (self.loc.home.clone(), self.loc.dev);
+        async move { install::child_env(&*shell_env().await, &home, dev) }
     }
 }
 
 impl LinkHost for RealHost {
-    fn sock_path(&self) -> PathBuf {
-        self.loc.sock.clone()
+    fn connect(&self) -> BoxFuture<std::io::Result<BoxPipe>> {
+        link::connect(Endpoint::find(
+            &self.loc.sock,
+            &self.loc.root.join("core.json"),
+        ))
     }
 
     fn version(&self) -> BoxFuture<Result<String, String>> {
@@ -202,12 +217,10 @@ pub async fn root_made(root: &Path) {
 fn locate<R: Runtime>(app: &AppHandle<R>) -> AppResult<Location> {
     let no_home = || AppError::new(crate::error::IO, "HOME 폴더를 알 수 없다");
     if cfg!(debug_assertions) {
-        let home = install::dev_home_from(
-            std::env::var_os("ERGANE_DEV_HOME"),
-            std::env::var_os("HOME"),
-        )
-        .ok_or_else(no_home)?;
-        let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bin/ergane");
+        let home = install::dev_home().ok_or_else(no_home)?;
+        let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("bin")
+            .join(install::EXE);
         return Ok(install::location(home, true, bundled));
     }
     let home = app.path().home_dir().map_err(|_| no_home())?;
@@ -215,7 +228,8 @@ fn locate<R: Runtime>(app: &AppHandle<R>) -> AppResult<Location> {
         .path()
         .resource_dir()
         .map_err(|e| AppError::external(crate::error::IO, e.to_string()))?
-        .join("bin/ergane");
+        .join("bin")
+        .join(install::EXE);
     Ok(install::location(home, false, bundled))
 }
 
@@ -228,8 +242,8 @@ fn core_link_generation<R: Runtime>(app: AppHandle<R>, device: Option<String>) -
 
 /// core 저장 루트. 화면이 그 아래 `settings.json`을 연다(`settings-invalid` 알림의 '파일 열기').
 #[tauri::command]
-fn core_link_root(link: State<'_, CoreLink>) -> PathBuf {
-    link.root.clone()
+fn core_link_root(link: State<'_, CoreLink>) -> String {
+    ergane_platform::path::stored(&link.root)
 }
 
 #[tauri::command]

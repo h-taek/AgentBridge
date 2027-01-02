@@ -69,7 +69,9 @@ impl Gh {
         Self::default()
     }
 
+    /// 부르는 시험은 macOS에서만 돈다.
     #[cfg(test)]
+    #[allow(dead_code)]
     pub fn with_bin(bin: PathBuf) -> Self {
         Self { bin: Some(bin) }
     }

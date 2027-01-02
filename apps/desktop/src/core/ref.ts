@@ -3,6 +3,7 @@
 //
 // core와 백엔드는 기기를 모른다. 나갈 때 떼어(unwrap) 어느 기기로 보낼지 정하고, 들어올 때 붙인다(wrap). 그 경계가 client.ts와 invoke.ts다.
 // 그래서 화면의 나머지는 이 글자를 뜻을 모르는 채 다뤄도 두 기기의 같은 경로가 섞이지 않는다. 경로를 사람이나 에이전트에게 보일 때만 `pathOf`를 쓴다.
+import { path as paths } from '@ergane/ui/platform';
 
 /** SSH 설정의 Host 이름. 이 기기는 빈 글자다. */
 export type Device = string;
@@ -11,7 +12,8 @@ export const LOCAL: Device = '';
 const REF = /^ssh:\/\/([^/:]+)(:?)([\s\S]*)$/;
 
 export function refOf(device: Device, path: string): string {
-  return device === LOCAL ? path : `ssh://${encodeURIComponent(device)}${path}`;
+  const p = paths.read(path);
+  return device === LOCAL ? p : `ssh://${encodeURIComponent(device)}${p.startsWith('/') ? p : `/${p}`}`;
 }
 
 export function idOf(device: Device, id: string): string {
@@ -21,12 +23,48 @@ export function idOf(device: Device, id: string): string {
 /** 기기와, 기기를 뗀 경로(또는 id). */
 export function splitRef(ref: string): { device: Device; path: string } {
   const m = REF.exec(ref);
-  return m ? { device: decodeURIComponent(m[1]), path: m[3] || '/' } : { device: LOCAL, path: ref };
+  if (!m) return { device: LOCAL, path: ref };
+  const [, host, idSeparator, value] = m;
+  const path = !idSeparator && /^\/[A-Za-z]:\//.test(value) ? value.slice(1) : value;
+  return { device: decodeURIComponent(host), path: path || '/' };
 }
 
 export const deviceOf = (ref: string | null | undefined): Device => (ref ? splitRef(ref).device : LOCAL);
 /** 그 기기 안의 경로. 화면에 보이거나 에이전트에 넘길 때 쓴다. */
 export const pathOf = (ref: string): string => splitRef(ref).path;
+
+/** 저장된 창이나 운영체제에서 받은 경로를 화면이 쓰는 모양으로 읽는다. */
+export function readRef(ref: string): string {
+  const { device, path } = splitRef(ref);
+  return refOf(device, path);
+}
+
+export const nameOf = (ref: string): string => paths.name(pathOf(ref));
+export const joinRef = (ref: string, ...names: string[]): string => refOf(deviceOf(ref), paths.join(pathOf(ref), ...names));
+
+export function parentRef(ref: string): string | null {
+  const { device, path } = splitRef(ref);
+  const parent = paths.parent(path);
+  return parent === null ? null : refOf(device, parent);
+}
+
+export function pathKey(ref: string): string {
+  const { device, path } = splitRef(ref);
+  const key = paths.comparisonKey(paths.read(path));
+  return device === LOCAL ? key : `ssh://${encodeURIComponent(device)}${key.startsWith('/') ? key : `/${key}`}`;
+}
+
+export const samePath = (a: string, b: string): boolean => pathKey(a) === pathKey(b);
+
+/** 폴더 자신도 포함한다. */
+export const containsPath = (dir: string, file: string): boolean =>
+  deviceOf(dir) === deviceOf(file) && (paths.equal(pathOf(dir), pathOf(file)) || paths.isUnder(pathOf(dir), pathOf(file)));
+
+/** 같은 기기의 폴더 아래에 없으면 절대 경로를 돌려준다. */
+export const relativeTo = (dir: string, file: string): string =>
+  deviceOf(dir) === deviceOf(file) ? paths.relative(pathOf(dir), pathOf(file)) : pathOf(file);
+
+export const displayPath = (ref: string, text = pathOf(ref)): string => paths.show(text, paths.isWindows(pathOf(ref)) ? 'windows' : 'macos');
 
 /** 기기마다 묶는다. 처음 나온 순서다. */
 export function byDevice<T>(list: readonly T[], of: (x: T) => Device): [Device, T[]][] {
@@ -56,7 +94,7 @@ export function wrapIn<T>(device: Device, v: T, key = '', session?: (id: string)
     if (k === 'sessionId') session?.(s);
     if (ID_KEYS.has(k)) return idOf(device, s);
     // 상대 경로(git의 파일 이름 등)는 그대로 둔다.
-    return PATH_KEYS.has(k) && s.startsWith('/') ? refOf(device, s) : s;
+    return PATH_KEYS.has(k) && paths.isAbsolute(s) ? refOf(device, s) : s;
   }) as T;
 }
 

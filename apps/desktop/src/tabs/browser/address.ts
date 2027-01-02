@@ -2,6 +2,7 @@
 // - 워크스페이스 HTML: 절대 경로(`/…`·`~/…`)나 `file://`, 워크스페이스 뿌리 폴더 기준 상대 경로. 뿌리 안의 `.html`만 core 뷰어로 연다.
 // - 웹 페이지: `http(s)://`로 시작하거나 호스트처럼 생긴 글(`localhost:5173`, `example.com/a`).
 // 상대 경로는 첫 뿌리(레포 폴더) 기준이다. 추가 뿌리의 파일은 절대 경로로 연다.
+import { path as paths } from '@ergane/ui/platform';
 
 export type Target =
   | { kind: 'file'; path: string; root: string }
@@ -12,24 +13,14 @@ export type Target =
 const HTML = /\.html$/i;
 
 /** `/a/b/../c` → `/a/c`. 뿌리 밖으로 나가는 `..`은 그대로 남겨 뿌리 검사가 거른다. */
-export function normalizePath(path: string): string {
-  const out: string[] = [];
-  for (const part of path.split('/')) {
-    if (part === '' || part === '.') continue;
-    if (part === '..') {
-      if (out.length === 0) return '/..';
-      out.pop();
-    } else out.push(part);
-  }
-  return `/${out.join('/')}`;
-}
+export const normalizePath = (path: string): string => paths.normalize(path, true) ?? '/..';
 
 /** 뿌리 폴더 중 이 파일을 품은 것(가장 깊은 것). 없으면 null. */
 export function rootContaining(path: string, roots: readonly string[]): string | null {
   let best: string | null = null;
   for (const root of roots) {
-    const r = root.replace(/\/+$/, '');
-    if ((path === r || path.startsWith(`${r}/`)) && (best === null || r.length > best.length)) best = r;
+    const dir = paths.parent(root) === null ? root : root.replace(/\/+$/, '');
+    if ((paths.equal(dir, path) || paths.isUnder(dir, path)) && (best === null || dir.length > best.length)) best = dir;
   }
   return best;
 }
@@ -54,20 +45,17 @@ export function classifyAddress(input: string, roots: readonly string[], home: s
   let path: string | null = null;
   if (/^https?:\/\//i.test(text)) return { kind: 'web', url: text };
   if (/^file:\/\//i.test(text)) {
-    try {
-      path = decodeURIComponent(new URL(text).pathname);
-    } catch {
-      return { kind: 'error', reason: 'notAddress' };
-    }
-  } else if (text.startsWith('/')) path = text;
-  else if (text === '~' || text.startsWith('~/')) {
+    path = paths.fromFileUrl(text);
+    if (path === null) return { kind: 'error', reason: 'notAddress' };
+  } else if (paths.isAbsolute(text)) path = text;
+  else if (text === '~' || text.startsWith('~/') || (home && paths.isWindows(home) && text.startsWith('~\\'))) {
     if (home === null) return { kind: 'error', reason: 'notAddress' };
-    path = `${home.replace(/\/+$/, '')}${text.slice(1)}`;
+    path = paths.join(home, text.slice(2));
   } else if (HTML.test(text) && !text.includes('://')) {
     // 호스트가 아닌 상대 경로: 첫 뿌리 기준.
     const first = roots[0];
     if (first === undefined) return { kind: 'error', reason: 'outside' };
-    path = `${first.replace(/\/+$/, '')}/${text}`;
+    path = paths.join(first, text);
   }
 
   if (path === null) {
@@ -82,5 +70,5 @@ export function classifyAddress(input: string, roots: readonly string[], home: s
 
 /** 탭 data의 `address`가 파일 경로인가. 웹 주소는 `http(s)://`로 시작한다. */
 export function isFileAddress(address: string): boolean {
-  return address.startsWith('/');
+  return paths.isAbsolute(address);
 }

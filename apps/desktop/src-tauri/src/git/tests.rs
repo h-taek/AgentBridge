@@ -17,6 +17,20 @@ use super::status::{self, parse_ignored, parse_numstat, parse_status};
 use super::versions;
 use super::watch::{self, Sinks};
 use super::{Git, WatchItem};
+use crate::watcher::Hub;
+
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
+/// Windows는 파일 링크와 폴더 링크가 따로다.
+#[cfg(windows)]
+fn symlink(to: impl AsRef<Path>, link: impl AsRef<Path>) -> std::io::Result<()> {
+    let (to, link) = (to.as_ref(), link.as_ref());
+    if link.parent().unwrap().join(to).is_dir() {
+        std::os::windows::fs::symlink_dir(to, link)
+    } else {
+        std::os::windows::fs::symlink_file(to, link)
+    }
+}
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -90,7 +104,7 @@ async fn status_reports_where_the_opened_folder_sits_inside_the_repo_even_throug
     assert_eq!(open(&d.path().join("pkg/src")).await.prefix, "pkg/src/");
     let links = tempfile::tempdir().unwrap();
     let link = links.path().join("shortcut");
-    std::os::unix::fs::symlink(d.path().join("pkg"), &link).unwrap();
+    symlink(d.path().join("pkg"), &link).unwrap();
     let repo = open(&link).await;
     assert_eq!(repo.prefix, "pkg/");
     assert_eq!(status::read(&repo).await.unwrap().prefix, "pkg/");
@@ -188,6 +202,7 @@ async fn status_reports_merge_conflict_as_operation_and_conflict_entry() {
     git(d.path(), &["commit", "-q", "-am", "main"]);
     let r = Command::new("git")
         .current_dir(d.path())
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
         .args(["merge", "side"])
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .output()
@@ -205,17 +220,17 @@ async fn status_reports_merge_conflict_as_operation_and_conflict_entry() {
 async fn toplevel_resolves_subfolders_and_links_to_the_real_top_and_fails_outside_a_repo() {
     let d = fresh();
     write(d.path(), "pkg/deep/x.txt", "x\n");
-    let top = std::fs::canonicalize(d.path()).unwrap();
+    let top = ergane_platform::path::real(d.path()).unwrap();
     let sub = d.path().join("pkg/deep");
     let got = super::git_toplevel(sub.to_str().unwrap().into())
         .await
         .unwrap();
-    assert_eq!(std::fs::canonicalize(&got).unwrap(), top);
+    assert_eq!(ergane_platform::path::real(Path::new(&got)).unwrap(), top);
     assert_eq!(PathBuf::from(&got), top, "링크가 풀린 실제 경로여야 한다");
 
     let links = tempfile::tempdir().unwrap();
     let link = links.path().join("to-repo");
-    std::os::unix::fs::symlink(d.path(), &link).unwrap();
+    symlink(d.path(), &link).unwrap();
     let got = super::git_toplevel(link.join("pkg").to_str().unwrap().into())
         .await
         .unwrap();
@@ -240,7 +255,10 @@ async fn open_rejects_non_repo_and_relative_path() {
         "invalid"
     );
     assert_eq!(
-        repo::open("/no/such/dir/anywhere").await.unwrap_err().kind,
+        repo::open(d.path().join("none").to_str().unwrap())
+            .await
+            .unwrap_err()
+            .kind,
         "not-found"
     );
 }
@@ -270,6 +288,8 @@ async fn stage_and_unstage_one_file_or_all_even_before_first_commit() {
     assert!(status::read(&r).await.unwrap().staged.is_empty());
 }
 
+// `*`가 든 이름은 Windows에서 만들 수 없다.
+#[cfg(unix)]
 #[tokio::test]
 async fn stage_takes_names_literally_and_refuses_paths_outside_the_repo() {
     let d = fresh();
@@ -466,8 +486,8 @@ async fn failing_pre_commit_hook_is_reported_with_its_message_and_no_commit_made
     let d = fresh();
     let hook = d.path().join(".git/hooks/pre-commit");
     std::fs::write(&hook, "#!/bin/sh\necho 'lint failed' >&2\nexit 1\n").unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     write(d.path(), "b.txt", "b\n");
     git(d.path(), &["add", "-A"]);
     let e = ops::commit(&open(d.path()).await, "x", Mode::Commit)
@@ -892,8 +912,8 @@ async fn branches_list_local_remote_and_worktree_owner() {
     assert_eq!(name("feature").worktree, None);
     let owner = name("elsewhere").worktree.clone().unwrap();
     assert_eq!(
-        PathBuf::from(owner).canonicalize().unwrap(),
-        wt.canonicalize().unwrap()
+        ergane_platform::path::real(Path::new(&owner)).unwrap(),
+        ergane_platform::path::real(&wt).unwrap()
     );
     assert_eq!(
         b.remote.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
@@ -1023,8 +1043,8 @@ fn watching_with(
             reload: Arc::new(load),
         }
     });
-    let h =
-        watch::start(cwd.to_string(), &r.git_dir, &r.common_dir, wt, sinks).expect("감시를 걸었다");
+    let hub = Hub::default();
+    let h = watch::start(&hub, cwd.to_string(), &r.git_dir, &r.common_dir, wt, sinks);
     std::thread::sleep(Duration::from_millis(300));
     (h, rx)
 }
@@ -1092,6 +1112,7 @@ fn conflicted_with_staged_file() -> TempDir {
     git(d.path(), &["commit", "-q", "-am", "main"]);
     let r = Command::new("git")
         .current_dir(d.path())
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
         .args(["merge", "side"])
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .output()
@@ -1130,8 +1151,8 @@ async fn versions_refuse_to_read_through_a_symlinked_directory_that_leaves_the_r
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(outside.path().join("secret.txt"), "secret\n").unwrap();
     let d = fresh();
-    std::os::unix::fs::symlink(outside.path(), d.path().join("link")).unwrap();
-    std::os::unix::fs::symlink("a.txt", d.path().join("inner_link")).unwrap();
+    symlink(outside.path(), d.path().join("link")).unwrap();
+    symlink("a.txt", d.path().join("inner_link")).unwrap();
     let r = open(d.path()).await;
     let e = read_versions(&r, "link/secret.txt", "worktree", None, false)
         .await
@@ -1148,7 +1169,7 @@ async fn versions_refuse_to_read_through_a_symlinked_directory_that_leaves_the_r
 async fn versions_follow_a_symlinked_directory_that_stays_inside_the_repo() {
     let d = fresh();
     write(d.path(), "real/f.txt", "inside\n");
-    std::os::unix::fs::symlink("real", d.path().join("alias")).unwrap();
+    symlink("real", d.path().join("alias")).unwrap();
     let v = read_versions(
         &open(d.path()).await,
         "alias/f.txt",
@@ -1478,7 +1499,8 @@ async fn watch_notification_does_not_wait_for_a_slow_tracked_list_reload() {
             Default::default()
         }),
     };
-    let _h = watch::start("c".into(), &r.git_dir, &r.common_dir, Some(wt), sinks).unwrap();
+    let hub = Hub::default();
+    let _h = watch::start(&hub, "c".into(), &r.git_dir, &r.common_dir, Some(wt), sinks);
     std::thread::sleep(Duration::from_millis(300));
     write(tree.path(), "b.txt", "b\n");
     git(tree.path(), &["add", "b.txt"]); // 인덱스 변경 → 추적 목록 갱신 요청

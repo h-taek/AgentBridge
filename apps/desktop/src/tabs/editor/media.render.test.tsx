@@ -3,6 +3,12 @@ import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { expect, it, vi } from 'vitest';
 
+
+vi.mock('@tauri-apps/api/core', async (original) => ({
+  ...await original<typeof import('@tauri-apps/api/core')>(),
+  convertFileSrc: (_path: string, protocol: string) => `${protocol}://localhost/`,
+}));
+
 vi.mock('../../panels/files/api', () => ({ onFsChanges: () => () => undefined, fsRead: vi.fn() }));
 
 const { MediaView } = await import('./media');

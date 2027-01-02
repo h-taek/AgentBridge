@@ -61,7 +61,7 @@
   overflow-wrap: anywhere;
 }
 .dlg.remote .fp {
-  font: 12px ui-monospace, Menlo, monospace;
+  font: 12px var(--ui-mono-font);
   color: var(--fg);
   user-select: text;
 }

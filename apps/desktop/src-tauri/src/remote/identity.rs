@@ -3,20 +3,9 @@
 
 use std::path::Path;
 
-fn machine() -> String {
-    let mut id = [0u8; 16];
-    let wait = libc::timespec {
-        tv_sec: 1,
-        tv_nsec: 0,
-    };
-    // SAFETY: 16바이트 버퍼와 유효한 timespec을 넘긴다.
-    unsafe { libc::gethostuuid(id.as_mut_ptr(), &wait) };
-    id.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 pub fn load(root: &Path) -> std::io::Result<String> {
     let path = root.join("client-id");
-    let machine = machine();
+    let machine = crate::platform::process::machine_id();
     if let Ok(text) = std::fs::read_to_string(&path)
         && let Some((id, on)) = text.trim().split_once(' ')
         && on == machine

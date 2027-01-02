@@ -1,16 +1,16 @@
 //! 이 기기의 파일을 원격 기기로 올려 복사하기(spec/02 6.12절). 거절의 모양은 이 기기 안의 복사(`fs_copy`)와 같다.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::wire::{self, Caller, Hello};
+use super::wire::{self, Caller, Door, Hello};
 use crate::error::{AppError, AppResult};
+use crate::platform::fs::join;
 
-pub struct Dest<'a> {
+pub struct Dest<'a, D> {
     pub caller: &'a Caller,
-    pub sock: &'a Path,
+    pub door: &'a D,
     pub me: &'a Hello,
 }
 
@@ -48,29 +48,29 @@ fn walk(
     above.push(real);
     for e in std::fs::read_dir(&from)? {
         let e = e?;
-        walk(e.path(), to.join(e.file_name()), above, out)?;
+        walk(e.path(), join(&to, e.file_name()), above, out)?;
     }
     above.pop();
     Ok(())
 }
 
-async fn send(dest: &Dest<'_>, from: &Path, mut params: Value) -> AppResult<Value> {
+async fn send(dest: &Dest<'_, impl Door>, from: &Path, mut params: Value) -> AppResult<Value> {
     let f = tokio::fs::File::open(from).await?;
     let meta = f.metadata().await?;
     params["size"] = json!(meta.len());
-    params["mode"] = json!(meta.permissions().mode() & 0o777);
-    wire::upload(dest.sock, dest.me, params, f).await
+    params["mode"] = json!(crate::platform::fs::mode(&meta));
+    wire::upload(dest.door, dest.me, params, f).await
 }
 
 /// 원격의 임시 폴더로 올린다. 놓인 경로를 돌려준다.
-pub async fn to_temp(dest: &Dest<'_>, source: &Path) -> AppResult<Value> {
+pub async fn to_temp(dest: &Dest<'_, impl Door>, source: &Path) -> AppResult<Value> {
     let name = source.file_name().unwrap_or_default().to_string_lossy();
     Ok(send(dest, source, json!({ "name": name })).await?["path"].take())
 }
 
 /// 원격 폴더 `dir`로 올려 복사한다. 있던 이름이면 `replace`가 아닐 때 아무것도 올리지 않고 `invalid`(`data.reason: 'exists'`)다.
 pub async fn into_dir(
-    dest: &Dest<'_>,
+    dest: &Dest<'_, impl Door>,
     sources: Vec<PathBuf>,
     dir: &Path,
     replace: bool,
@@ -109,8 +109,11 @@ pub async fn into_dir(
     let mut put = Ok(());
     for s in sources {
         let name = s.file_name().unwrap_or_default().to_os_string();
-        let part = dir.join(format!(".ergane-{}.part", ergane_platform::random::hex(8)?));
-        parts.push((part.clone(), dir.join(name)));
+        let part = join(
+            dir,
+            format!(".ergane-{}.part", ergane_platform::random::hex(8)?),
+        );
+        parts.push((part.clone(), join(dir, name)));
         put = send_tree(dest, s, part).await;
         if put.is_err() {
             break;
@@ -139,7 +142,7 @@ pub async fn into_dir(
 }
 
 /// 다 올린 것을 제자리로 옮긴다. 있던 것은 휴지통으로 보낸다.
-async fn settle(dest: &Dest<'_>, part: &Path, to: &Path, taken: bool) -> AppResult<()> {
+async fn settle(dest: &Dest<'_, impl Door>, part: &Path, to: &Path, taken: bool) -> AppResult<()> {
     if taken {
         let params = json!({ "path": to });
         dest.caller.call("fs_trash", params, None).await?;
@@ -150,12 +153,12 @@ async fn settle(dest: &Dest<'_>, part: &Path, to: &Path, taken: bool) -> AppResu
 }
 
 /// 올리다 만 것을 치운다. 파일은 받는 쪽이 스스로 지우므로 없을 수 있다.
-async fn discard(dest: &Dest<'_>, part: &Path) {
+async fn discard(dest: &Dest<'_, impl Door>, part: &Path) {
     let params = json!({ "path": part });
     let _ = dest.caller.call("part.remove", params, None).await;
 }
 
-async fn send_tree(dest: &Dest<'_>, from: PathBuf, to: PathBuf) -> AppResult<()> {
+async fn send_tree(dest: &Dest<'_, impl Door>, from: PathBuf, to: PathBuf) -> AppResult<()> {
     let items = tokio::task::spawn_blocking(move || {
         let mut out = vec![];
         walk(from, to, &mut vec![], &mut out).map(|()| out)

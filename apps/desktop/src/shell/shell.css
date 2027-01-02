@@ -392,6 +392,58 @@
 .main.notabs {
   grid-template-rows: minmax(0, 1fr);
 }
+.main.win-caption {
+  grid-template-rows: 36px minmax(0, 1fr);
+}
+.caption-row {
+  display: flex;
+  justify-content: flex-end;
+}
+.win-controls {
+  display: flex;
+  align-self: stretch;
+  flex: none;
+}
+.shell .win-controls button {
+  display: grid;
+  place-items: center;
+  width: calc(44px / var(--zoom));
+  color: var(--dim);
+  cursor: pointer;
+}
+.shell .win-controls button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.win-controls button::before {
+  content: '';
+  width: calc(10px / var(--zoom));
+  height: calc(10px / var(--zoom));
+}
+.win-controls [data-window-control='minimize']::before {
+  height: 0;
+  border-top: 1px solid currentColor;
+}
+.win-controls [data-window-control='maximize']::before {
+  border: 1px solid currentColor;
+}
+.win-controls [data-window-control='close']::before {
+  background: linear-gradient(45deg, transparent 45%, currentColor 46% 54%, transparent 55%),
+    linear-gradient(-45deg, transparent 45%, currentColor 46% 54%, transparent 55%);
+}
+:root[data-os='windows'] .tbar.noleft {
+  padding-left: 8px;
+}
+.tbar:has(.win-controls), .rh:has(.win-controls) {
+  padding-right: 0;
+}
+:root[data-os='windows'] .stop {
+  padding-left: 8px;
+  align-items: center;
+}
+:root[data-os='windows'] .tbar .tool.tl-toggle {
+  align-self: center;
+}
 .tbar {
   display: flex;
   align-items: flex-end;
@@ -583,6 +635,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+:root[data-os='windows'] .shell.detached {
+  grid-template-rows: 36px minmax(0, 1fr);
+}
+:root[data-os='windows'] .wtitle {
+  justify-content: space-between;
+  padding: 0 0 0 12px;
 }
 .center {
   position: relative;
@@ -1042,6 +1101,27 @@
   padding: 0 6px 0 8px;
   font-size: 12px;
   color: var(--dim);
+}
+.right-tabs {
+  display: contents;
+}
+:root[data-os='windows'] .rh {
+  flex-flow: row-reverse wrap;
+  height: auto;
+  min-height: 36px;
+  gap: 0;
+  padding: 0;
+}
+:root[data-os='windows'] .rh .win-controls {
+  height: 36px;
+  max-width: 100%;
+}
+:root[data-os='windows'] .right-tabs {
+  display: flex;
+  flex: 1 0 max-content;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px 0 8px;
 }
 .rt {
   position: relative;

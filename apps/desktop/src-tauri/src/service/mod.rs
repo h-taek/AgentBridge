@@ -38,9 +38,10 @@ pub struct Client {
 impl Client {
     /// `settings`: core 설정 파일. `id`: 붙은 쪽의 이름(모바일 화면의 탭 이름이 겹치지 않게 한다).
     pub fn new(settings: Option<PathBuf>, mobile: Arc<mobile::Mobile>, id: &str) -> Client {
+        let fs = fs::Fs::new(settings);
         Client {
-            fs: fs::Fs::new(settings),
-            git: git::Git::default(),
+            git: git::Git::new(fs.watcher()),
+            fs,
             kernels: kernel::Kernels::default(),
             mobile: mobile::Streaming::new(mobile, id),
         }

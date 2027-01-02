@@ -8,15 +8,16 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use ergane_platform::ipc::{Endpoint, Listener, Stream};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{UnixListener, UnixStream};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 
 use super::install::{InstallOutcome, ServeHandle};
-use super::link::{BoxFuture, Link, LinkHost, MAX_LINE_BYTES, Sink, Timing};
+use super::link::{BoxFuture, Link, LinkHost, MAX_LINE_BYTES, Sink, Timing, connect};
+use ergane_shared::relay::BoxPipe;
 use ergane_shared::version::compare_versions;
 
 const OLD: &str = "0.12.2";
@@ -106,7 +107,11 @@ struct FakeCore {
 
 impl FakeCore {
     fn start(sock: &Path, version: &str) -> FakeCore {
-        let listener = UnixListener::bind(sock).unwrap();
+        let mut listener = Listener::bind(sock).unwrap();
+        if let Some(endpoint) = listener.endpoint().published() {
+            let info = json!({ "endpoint": endpoint }).to_string();
+            std::fs::write(sock.with_file_name("core.json"), info).unwrap();
+        }
         let core = FakeCore {
             st: Arc::default(),
             sock: sock.to_path_buf(),
@@ -115,7 +120,7 @@ impl FakeCore {
         };
         let c = core.clone();
         let accept = tokio::spawn(async move {
-            while let Ok((s, _)) = listener.accept().await {
+            while let Ok(s) = listener.accept().await {
                 c.accept(s);
             }
         });
@@ -169,7 +174,7 @@ impl FakeCore {
         let _ = std::fs::remove_file(&self.sock);
     }
 
-    fn accept(&self, s: UnixStream) {
+    fn accept(&self, s: Stream) {
         let (mut rd, mut wr) = s.into_split();
         let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let writer = tokio::spawn(async move {
@@ -261,7 +266,7 @@ impl FakeCore {
             }
             "hello" => {
                 st.hosts.push(tx.clone());
-                let r = json!({ "coreVersion": self.version, "protocol": 1, "hostId": format!("h{}", st.hosts.len()), "scratchpadPath": "/ab/scratchpad", "runningSessions": st.running });
+                let r = json!({ "coreVersion": self.version, "protocol": 1, "hostId": format!("h{}", st.hosts.len()), "scratchpadPath": "/ab/scratchpad", "runningSessions": st.running, "platform": { "os": "windows", "build": 26100 } });
                 send(tx, &[ok(id, r)]);
             }
             "core.replace" if params["expectedSessions"] != json!(st.running) => send(
@@ -404,8 +409,9 @@ struct TestHost {
 }
 
 impl LinkHost for TestHost {
-    fn sock_path(&self) -> PathBuf {
-        self.m.lock().sock.clone()
+    fn connect(&self) -> BoxFuture<std::io::Result<BoxPipe>> {
+        let sock = self.m.lock().sock.clone();
+        connect(Endpoint::find(&sock, &sock.with_file_name("core.json")))
     }
 
     fn version(&self) -> BoxFuture<Result<String, String>> {
@@ -738,6 +744,11 @@ async fn without_a_core_it_installs_then_spawns_and_respawns_a_serve_that_exits_
     assert_eq!(
         c.states().last().unwrap()["scratchpadPath"],
         "/ab/scratchpad"
+    );
+    // 터미널과 경로 규칙이 core의 운영체제를 따른다(spec/03 5.2절).
+    assert_eq!(
+        c.states().last().unwrap()["platform"],
+        json!({ "os": "windows", "build": 26100 })
     );
 }
 
@@ -1492,14 +1503,14 @@ async fn a_closing_replace_hello_answer_without_a_new_core_recovers_only_after_t
             ..Opts::default()
         },
     );
+    let started = Instant::now();
     c.start();
     wait_for(|| old.stopped(), "옛 core 내려감").await;
-    let stopped_at = Instant::now();
     wait_ms(|| c.spawn() >= 1, "대기 한도 뒤 띄움", 5000).await;
     assert!(
-        stopped_at.elapsed() >= Duration::from_millis(600),
+        started.elapsed() >= Duration::from_millis(700),
         "한도(700ms)가 지나기 전에 띄우지 않는다({:?})",
-        stopped_at.elapsed()
+        started.elapsed()
     );
 }
 

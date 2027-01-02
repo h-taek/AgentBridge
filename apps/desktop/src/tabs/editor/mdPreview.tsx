@@ -1,3 +1,4 @@
+import { path as paths } from '@ergane/ui/platform';
 // md 미리보기(VS Code 마크다운 미리보기처럼 렌더한 문서). 읽기 전용이고, 고치기는 머리 줄 단추로 원문 편집기로 가서 한다.
 // 렌더는 markdown-it(spec/02 6.5절: 외부 렌더러)이고 문서 안 HTML도 그린다(<p align="center"> 같은 README 머리).
 // HTML은 DOMPurify로 걸러 스크립트·이벤트 속성·javascript: 주소를 없앤다. <style>은 앱 전체 생김새를 바꾸므로 뺀다.
@@ -8,7 +9,7 @@ import DOMPurify from 'dompurify';
 import MarkdownIt from 'markdown-it';
 import { createMemo, createRenderEffect, onCleanup, Show } from 'solid-js';
 import { mediaSrc } from '../../core/mediaSrc';
-import { refOf, splitRef } from '../../core/ref';
+import { containsPath, refOf, splitRef } from '../../core/ref';
 import { onFsChanges } from '../../panels/files/api';
 import { openLinkInSystemBrowser } from '../../ui/external';
 import { Measured, Virtual } from '../../ui/virtual';
@@ -29,7 +30,7 @@ export function renderPreview(source: string, env: object = {}): string {
 
 /** 문서 안 그림 주소를 디스크 경로로 푼다. 웹·data 주소는 null(그대로 둔다). 쿼리·조각은 떼고 %xx를 푼다. */
 export function localImagePath(src: string, docPath: string): string | null {
-  if (/^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith('//')) return null;
+  if ((/^[a-z][a-z0-9+.-]*:/i.test(src) && !paths.isWindows(src)) || src.startsWith('//')) return null;
   let rel = src.replace(/[?#].*$/, '');
   try {
     rel = decodeURIComponent(rel);
@@ -38,13 +39,9 @@ export function localImagePath(src: string, docPath: string): string | null {
   }
   if (!rel) return null;
   const doc = splitRef(docPath);
-  const base = rel.startsWith('/') ? [] : doc.path.split('/').slice(0, -1);
-  for (const part of rel.split('/')) {
-    if (part === '' || part === '.') continue;
-    if (part === '..') base.pop();
-    else base.push(part);
-  }
-  return refOf(doc.device, `/${base.filter(Boolean).join('/')}`);
+  const folder = paths.parent(doc.path) ?? '/';
+  const absolute = paths.isAbsolute(rel) ? rel : paths.join(folder, rel);
+  return refOf(doc.device, paths.normalize(absolute) ?? absolute);
 }
 
 /** 이보다 긴 글은 토막으로 나눠 보이는 것만 그린다. */
@@ -86,7 +83,7 @@ function Chunk(props: { source: string; env: object; path: string }) {
   onCleanup(
     onFsChanges((c) => {
       for (const [img, file] of images) {
-        if (!c.changes.some((x) => file === x.path || file.startsWith(`${x.path}/`))) continue;
+        if (!c.changes.some((x) => containsPath(x.path, file))) continue;
         img.removeAttribute('data-missing');
         img.setAttribute('src', mediaSrc(file));
       }

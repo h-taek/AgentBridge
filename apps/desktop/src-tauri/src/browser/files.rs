@@ -1,5 +1,6 @@
 //! 브라우저 upload·drop에 넘길 파일 읽기.
 use crate::error::{AppError, AppResult, NOT_FOUND};
+use crate::platform::browser::files::mime_for_extension;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Serialize;
 
@@ -9,31 +10,6 @@ pub struct FileData {
     #[serde(rename = "type")]
     mime_type: String,
     base64: String,
-}
-
-#[cfg(target_os = "macos")]
-fn mime_for_extension(ext: &str) -> String {
-    use objc2::{class, msg_send, runtime::AnyObject};
-    use std::ffi::CString;
-    #[link(name = "UniformTypeIdentifiers", kind = "framework")]
-    unsafe extern "C" {}
-    let Ok(ext) = CString::new(ext) else {
-        return String::new();
-    };
-    unsafe {
-        let text: *mut AnyObject = msg_send![class!(NSString), stringWithUTF8String:ext.as_ptr()];
-        let ty: *mut AnyObject = msg_send![class!(UTType), typeWithFilenameExtension:text];
-        if ty.is_null() {
-            return String::new();
-        }
-        let mime: *mut AnyObject = msg_send![ty, preferredMIMEType];
-        super::native::string_for_world(mime)
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn mime_for_extension(_ext: &str) -> String {
-    String::new()
 }
 
 pub fn data(path: &str, bytes: Vec<u8>) -> FileData {
@@ -85,7 +61,6 @@ mod tests {
         };
         assert_eq!(err.message, format!("{path} 파일이 없다."));
     }
-    #[cfg(target_os = "macos")]
     #[test]
     // 잡는 결함: 확장자에 맞는 MIME을 넣지 않거나 모르는 확장자에 MIME을 지어낸다.
     fn mime_is_taken_from_the_extension() {

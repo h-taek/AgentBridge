@@ -4,7 +4,7 @@
 // - 닫힐 때(onCleanup)와 앱이 끝나기 전(beforeQuit) 걸린 저장을 바로 한다. 끝나기 전에는 입력을 잠근다.
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { homeOf } from '../../core/home';
-import { deviceOf, pathOf } from '../../core/ref';
+import { containsPath, deviceOf, pathOf } from '../../core/ref';
 import { t } from '../../i18n';
 import { toast } from '../../overlays';
 import { fsReadText, fsWriteText, onFsChanges } from '../../panels/files/api';
@@ -39,7 +39,7 @@ export { docs };
 
 
 /** 바뀐 경로가 이 파일이거나 그 위 폴더다. */
-const affects = (changed: string, path: string) => changed === path || path.startsWith(`${changed}/`);
+const affects = containsPath;
 
 export type BodyProps = { tab: Tab & { data: EditorTabData }; visible: boolean; focused: boolean };
 
@@ -177,7 +177,7 @@ export function EditorBody(props: BodyProps) {
     view.getDomNode()?.querySelector('.view-lines')?.setAttribute('data-probe', 'tab.editor.body');
     view.getDomNode()?.querySelector('.margin')?.setAttribute('data-probe', 'tab.editor.gutter');
     find = s.createFind(view, host);
-    s.onKeys(view, { 'Cmd+S': () => void doc.saveNow(), ...find.keys });
+    s.onKeys(view, { 'Mod+S': () => void doc.saveNow(), ...find.keys });
     trackScroll(view);
   };
   // 다른 창으로 옮겨졌다. 편집기만 새로 만들고 문서는 그대로 둔다(저장하지 않은 수정과 되돌리기 이력이 문서에 있다).

@@ -5,12 +5,13 @@
 //! 폴더는 옮기거나 휴지통에 넣지 못한다.
 
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use ergane_platform::{fs::stat, path};
 use serde_json::json;
 
 use crate::error::{AppError, AppResult, INVALID, OUTSIDE_ROOT, UNAVAILABLE};
+use crate::platform::fs::join;
 
 /// 뿌리 하나. `given`은 화면이 알린 경로, `real`은 링크를 푼 경로다(감시 알림은 실제 경로로 온다).
 #[derive(Clone, Debug, PartialEq)]
@@ -33,7 +34,7 @@ impl Root {
         if rest.as_os_str().is_empty() {
             return Some(self.given.clone());
         }
-        Some(self.given.join(rest))
+        Some(join(&self.given, rest))
     }
 }
 
@@ -90,12 +91,14 @@ pub fn outside(path: &Path) -> AppError {
     )
 }
 
-/// 절대 경로이고 `.`·`..` 마디가 없어야 한다.
+/// 절대 경로이고 `.`·`..` 마디가 없어야 한다. Windows는 드라이브(`C:/`)와 네트워크(`//서버/공유`) 경로만 받는다.
 pub fn check_shape(path: &Path) -> AppResult<()> {
     let ok = path.is_absolute()
-        && path
-            .components()
-            .all(|c| matches!(c, Component::RootDir | Component::Normal(_)));
+        && path.components().all(|c| match c {
+            Component::RootDir | Component::Normal(_) => true,
+            Component::Prefix(p) => matches!(p.kind(), Prefix::Disk(_) | Prefix::UNC(..)),
+            _ => false,
+        });
     if ok {
         Ok(())
     } else {
@@ -122,7 +125,7 @@ fn follow(path: &Path, hops: u32) -> std::io::Result<PathBuf> {
                 return Ok(follow(parent, hops)?.join(name));
             }
             if hops >= MAX_HOPS {
-                return Err(std::io::Error::from_raw_os_error(libc::ELOOP));
+                return Err(crate::platform::fs::link_loop());
             }
             // 상대 대상은 링크가 있는 폴더 기준이고, 절대 대상이면 join이 그것으로 바꾼다.
             follow(&parent.join(std::fs::read_link(path)?), hops + 1)

@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use ergane_platform::env;
+use ergane_platform::process::{Launch, Prepare};
 use tauri::{AppHandle, Runtime, ipc::Invoke};
 use tokio::process::Command;
 
@@ -15,7 +16,7 @@ pub use ergane_platform::env::{Env as ShellEnv, user_env as shell_env};
 pub fn command(name: &str, env: &Arc<ShellEnv>) -> AppResult<Command> {
     let program = env::find(name, env).ok_or_else(|| AppError::tool_missing(name))?;
     let mut command = Command::from(program.command());
-    command.env_clear().envs(env.iter());
+    command.env_clear().envs(env.iter()).prepare(Launch::Child);
     Ok(command)
 }
 

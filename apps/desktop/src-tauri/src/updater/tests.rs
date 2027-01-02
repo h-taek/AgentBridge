@@ -1,9 +1,9 @@
 //! 받아 둔 업데이트 바꿔 넣기. 진짜 업데이터 플러그인의 서명 확인과 교체를 임시 폴더의 가짜 앱 묶음에 돌린다.
 //! 시험용 서명 키는 `tauri signer generate`로 만들고 버렸다. `GOOD`은 내용이 `new`인 `Ergane.app`을 묶은 것이고 `GARBAGE`는 서명은
 //! 맞지만 압축 묶음이 아닌 바이트다. 둘 다 `--app-version 9.9.9`로 서명했다.
+//! 묶음은 macOS 것이라, 실제로 바뀌는 데까지 보는 것은 macOS에서만 돈다. Windows의 `install`은 이 프로세스를 끝낸다.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -12,7 +12,8 @@ use tauri::test::{mock_builder, mock_context, noop_assets};
 use tauri_plugin_updater::{Updater, UpdaterExt};
 use tokio::sync::watch;
 
-use super::staged::{Staged, running_from};
+use super::staged::Staged;
+use crate::platform::update::running_from;
 
 const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZBQzNBMUM3QzRDNDFEQzYKUldUR0hjVEV4NkhEYXEvRXZWR3dxUS9rU2p2SG5KU3NCbzFYZkxKWjNsNlNCNkgwWGNkSHdVc0MK";
 const GOOD: &str = "H4sIAAAAAAAA/+3OMQrCQBQE0BzFE7gJIXoAsRQLT7DIYreGJOL1XazEIoUEtXivmc808/fDJea0jn0fdtc8pTyN4RDPx1MoVbWMuth23TOL9yzal7v0Tdts2mpVL7Q/6zZOcSjz39j6Qzndf/0CAAAAAAAAAAAAH3gA6RjfewAoAAA=";
@@ -26,7 +27,6 @@ const CURRENT: &str = "0.1.0";
 struct Installed {
     _dir: tempfile::TempDir,
     exe: PathBuf,
-    updates: PathBuf,
     staged: Staged,
     updater: Updater,
 }
@@ -47,20 +47,19 @@ fn installed() -> Installed {
         .build(context)
         .unwrap();
     let updater = app.updater_builder().executable_path(&exe).build().unwrap();
-    let updates = dir.path().join("updates");
     Installed {
         exe,
-        staged: Staged::new(updates.clone()),
-        updates,
+        staged: Staged::new(dir.path().join("updates")),
         updater,
         _dir: dir,
     }
 }
 
 fn announced(version: &str, signature: &str) -> Value {
+    let file = json!({ "url": "https://example.invalid/bundle", "signature": signature });
     json!({
         "version": version,
-        "platforms": { "darwin-aarch64": { "url": "https://example.invalid/b.app.tar.gz", "signature": signature } }
+        "platforms": { "darwin-aarch64": file, "windows-x86_64": file }
     })
 }
 
@@ -85,11 +84,17 @@ impl Installed {
 }
 
 // 잡는 결함: 받아 둔 새 버전이 켤 때 바뀌지 않거나, 바꾼 뒤에도 남아 다음에 또 바꾼다. 받아 둔 자리를 다른 계정이 연다.
+#[cfg(unix)]
 #[test]
 fn a_staged_newer_version_replaces_the_app_once() {
+    use std::os::unix::fs::PermissionsExt;
+
     let t = installed();
     t.stage("9.9.9", GOOD_SIG, &good());
-    let mode = fs::metadata(&t.updates).unwrap().permissions().mode();
+    let mode = fs::metadata(t._dir.path().join("updates"))
+        .unwrap()
+        .permissions()
+        .mode();
     assert_eq!(mode & 0o777, 0o700);
 
     assert!(t.apply());
@@ -113,9 +118,12 @@ fn a_version_that_did_not_come_up_is_not_applied_again() {
     assert_eq!(t.staged.version(), None);
 
     // '업데이트 확인' 단추는 표시를 지우고 다시 받는다.
-    t.staged.forget_tried();
-    t.stage("9.9.9", GOOD_SIG, &good());
-    assert!(t.apply());
+    #[cfg(unix)]
+    {
+        t.staged.forget_tried();
+        t.stage("9.9.9", GOOD_SIG, &good());
+        assert!(t.apply());
+    }
 }
 
 // 잡는 결함: 지금 앱보다 새것이 아닌 것(손으로 새 앱을 깐 경우)이나 받다 만 것이 남아 켤 때마다 다시 보거나, 깨진 것이 설치된다.
@@ -145,10 +153,29 @@ fn the_app_is_left_alone_while_another_instance_runs() {
     assert_eq!(t.app(), "old");
     assert_eq!(t.staged.version().as_deref(), Some("9.9.9"));
 
-    let exe = std::env::current_exe().unwrap();
-    let dir = exe.parent().unwrap();
-    assert!(running_from(dir, 0));
-    assert!(!running_from(dir, std::process::id()));
+    // 표준 입력을 닫을 때까지 도는 프로그램을 이 시험만 쓰는 폴더에서 띄운다.
+    let sort = if cfg!(windows) {
+        r"C:\Windows\System32\sort.exe"
+    } else {
+        "/usr/bin/sort"
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir
+        .path()
+        .join(format!("app{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(sort, &exe).unwrap();
+    assert!(!running_from(dir.path(), 0));
+    let mut app = std::process::Command::new(&exe)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let seen = (
+        running_from(dir.path(), 0),
+        running_from(dir.path(), app.id()),
+    );
+    drop(app.stdin.take());
+    app.wait().unwrap();
+    assert_eq!(seen, (true, false));
 }
 
 // 잡는 결함: '자동 업데이트'를 꺼도 받아 둔 것이 다음에 켤 때 적용된다. 또는 꺼 둔 채 켤 때 화면이 알리는 '끔'이 단추로 받아 둔

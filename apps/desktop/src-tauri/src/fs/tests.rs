@@ -34,11 +34,11 @@ fn reg(fs: &Fs, ws: &Path, roots: Vec<PathBuf>) {
 
 fn fixture(settings: Option<&str>) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let ws = dir.path().join("ws");
-    let out = dir.path().join("out");
+    let ws = join(dir.path(), "ws");
+    let out = join(dir.path(), "out");
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::create_dir_all(&out).unwrap();
-    let fs = Fs::new(settings.map(|name| dir.path().join(name)));
+    let fs = Fs::new(settings.map(|name| join(dir.path(), name)));
     reg(&fs, &ws, vec![ws.clone()]);
     Fixture {
         _dir: dir,
@@ -289,17 +289,17 @@ fn watch_reports_changes_under_the_given_root_path() {
     let ws = json!(f.ws);
     let msgs = wait_for(&seen, |m| {
         let c = changes_of(m, ws.clone());
-        c.iter().any(|x| x["path"] == json!(f.ws.join("new.txt")))
-            && c.iter().any(|x| x["path"] == json!(f.ws.join("old.txt")))
+        c.iter().any(|x| x["path"] == json!(join(&f.ws, "new.txt")))
+            && c.iter().any(|x| x["path"] == json!(join(&f.ws, "old.txt")))
             && !changes_of(m, Value::Null).is_empty()
     });
     let mine = changes_of(&msgs, ws);
     assert!(
-        mine.contains(&json!({ "path": f.ws.join("new.txt"), "kind": "create", "isDir": false })),
+        mine.contains(&json!({ "path": join(&f.ws, "new.txt"), "kind": "create", "isDir": false })),
         "{msgs:?}"
     );
     assert!(
-        mine.contains(&json!({ "path": f.ws.join("old.txt"), "kind": "remove" })),
+        mine.contains(&json!({ "path": join(&f.ws, "old.txt"), "kind": "remove" })),
         "{msgs:?}"
     );
     assert!(
@@ -309,11 +309,24 @@ fn watch_reports_changes_under_the_given_root_path() {
     );
     assert_eq!(
         changes_of(&msgs, Value::Null)[0]["path"],
-        json!(core.join("settings.json"))
+        json!(join(&core, "settings.json"))
     );
 }
 
-use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+/// Windows는 파일 링크와 폴더 링크가 따로다.
+#[cfg(windows)]
+fn symlink(to: impl AsRef<Path>, link: impl AsRef<Path>) -> std::io::Result<()> {
+    let (to, link) = (to.as_ref(), link.as_ref());
+    if link.parent().unwrap().join(to).is_dir() {
+        std::os::windows::fs::symlink_dir(to, link)
+    } else {
+        std::os::windows::fs::symlink_file(to, link)
+    }
+}
 
 use crate::error::UNAVAILABLE;
 
@@ -342,7 +355,10 @@ fn find_walks_the_root_resolved_at_registration() {
     symlink(dir.path().join("a"), &link).unwrap();
     let fs = Fs::new(None);
     reg(&fs, &link, vec![link.clone()]);
-    std::fs::remove_file(&link).unwrap();
+    // 폴더 링크를 지우는 함수가 운영체제마다 다르다.
+    std::fs::remove_file(&link)
+        .or_else(|_| std::fs::remove_dir(&link))
+        .unwrap();
     symlink(dir.path().join("b"), &link).unwrap();
 
     let found = fs.find(link.to_str().unwrap(), ".rs", 10).unwrap();
@@ -370,6 +386,7 @@ fn saving_through_a_link_keeps_the_link_and_the_file_mode() {
     let f = fixture(None);
     let real = f.ws.join("real.txt");
     write(&real, "one");
+    #[cfg(unix)]
     std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o640)).unwrap();
     symlink(&real, f.ws.join("link.txt")).unwrap();
 
@@ -386,8 +403,11 @@ fn saving_through_a_link_keeps_the_link_and_the_file_mode() {
             .is_symlink()
     );
     assert_eq!(std::fs::read_to_string(&real).unwrap(), "two");
-    let mode = std::fs::metadata(&real).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o640);
+    #[cfg(unix)]
+    assert_eq!(
+        std::fs::metadata(&real).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
     let mut names: Vec<String> = std::fs::read_dir(&f.ws)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -523,7 +543,7 @@ fn the_settings_file_is_watched_once_its_folder_appears() {
     let msgs = wait_for(&seen, |m| !changes_of(m, Value::Null).is_empty());
     assert_eq!(
         changes_of(&msgs, Value::Null)[0]["path"],
-        json!(core.join("settings.json")),
+        json!(join(&core, "settings.json")),
         "{msgs:?}"
     );
 }
@@ -565,7 +585,7 @@ fn a_flood_asks_to_rescan_the_root_and_excluded_changes_do_not_count() {
     let msgs = wait_for(&seen, |m| {
         changes_of(m, wsv.clone())
             .iter()
-            .any(|c| c["path"] == json!(ws.join("marker.txt")))
+            .any(|c| c["path"] == json!(join(&ws, "marker.txt")))
     });
     assert!(
         !changes_of(&msgs, wsv.clone()).contains(&rescan),
@@ -583,7 +603,7 @@ fn a_flood_asks_to_rescan_the_root_and_excluded_changes_do_not_count() {
 #[test]
 fn a_rescan_notice_maps_to_the_given_folder() {
     let dir = tempfile::tempdir().unwrap();
-    let root = access::Root::new(dir.path().to_path_buf()).unwrap();
+    let root = access::Root::new(join(dir.path(), "")).unwrap();
     let targets = vec![watch::Target {
         workspace: Some("w".into()),
         root: root.clone(),
@@ -600,13 +620,14 @@ fn a_rescan_notice_maps_to_the_given_folder() {
         msgs,
         [json!({ "workspacePath": "w", "changes": [
             { "path": root.given, "kind": "rescan" },
-            { "path": root.given.join("sub"), "kind": "rescan" },
+            { "path": join(&root.given, "sub"), "kind": "rescan" },
         ] })]
     );
 }
 
 // ─── 라운드 2 ───
 
+#[cfg(unix)]
 fn set_xattr(path: &Path, name: &str, value: &[u8]) {
     let p = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
     let n = std::ffi::CString::new(name).unwrap();
@@ -624,6 +645,7 @@ fn set_xattr(path: &Path, name: &str, value: &[u8]) {
     assert_eq!(rc, 0, "{}", std::io::Error::last_os_error());
 }
 
+#[cfg(unix)]
 fn get_xattr(path: &Path, name: &str) -> Option<Vec<u8>> {
     let p = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
     let n = std::ffi::CString::new(name).unwrap();
@@ -666,17 +688,25 @@ fn saving_works_for_long_names_and_leaves_lookalike_files_alone() {
     assert_eq!(std::fs::read_to_string(&mine).unwrap(), "edited");
 }
 
-// 잡는 결함: 읽기 전용 파일을 저장이 새 파일로 바꿔 넣어 덮어쓴다. 바꿔 넣은 파일이 원본의 확장 속성(Finder 태그 등)을 잃는다.
+// 잡는 결함: 읽기 전용 파일을 저장이 새 파일로 바꿔 넣어 덮어쓴다.
 #[test]
-fn saving_refuses_a_read_only_file_and_keeps_extended_attributes() {
+fn saving_refuses_a_read_only_file() {
     let f = fixture(None);
     let ro = f.ws.join("ro.txt");
     write(&ro, "keep");
-    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let mut locked = std::fs::metadata(&ro).unwrap().permissions();
+    locked.set_readonly(true);
+    std::fs::set_permissions(&ro, locked).unwrap();
     let v = f.fs.read(ro.clone(), false, None).unwrap().version;
     assert!(f.fs.write(ro.clone(), "mine", Some(&v)).is_err());
     assert_eq!(std::fs::read_to_string(&ro).unwrap(), "keep");
+}
 
+// 잡는 결함: 바꿔 넣은 파일이 원본의 확장 속성(Finder 태그 등)을 잃는다.
+#[cfg(unix)]
+#[test]
+fn saving_keeps_extended_attributes() {
+    let f = fixture(None);
     let tagged = f.ws.join("tagged.txt");
     write(&tagged, "one");
     set_xattr(&tagged, "com.ergane.test", b"tag");
@@ -693,6 +723,7 @@ fn saving_refuses_a_read_only_file_and_keeps_extended_attributes() {
 
 // 잡는 결함: 원본의 ACL·확장 속성을 옮기지 못해도(확장 속성 읽기를 막는 ACL) 새 파일로 바꿔 넣어 그것들을 잃는다 — 옮기지
 // 못하면 원래 파일에 제자리로 써서 메타데이터를 그대로 둬야 한다.
+#[cfg(unix)]
 #[test]
 fn saving_writes_in_place_when_the_metadata_cannot_be_copied() {
     let f = fixture(None);
@@ -748,7 +779,7 @@ fn a_root_unresolved_at_registration_is_not_searched() {
 #[test]
 fn a_rescan_above_the_roots_reaches_every_root_below_and_the_settings_file() {
     let dir = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let base = ergane_platform::path::real(dir.path()).unwrap();
     std::fs::create_dir_all(base.join("a/ws")).unwrap();
     let ws = access::Root::new(base.join("a/ws")).unwrap();
     let settings = base.join("a/core/settings.json");
@@ -931,7 +962,7 @@ fn reveal_opens_a_folder_under_the_core_home() {
 
     assert_eq!(
         f.fs.check(&docs, Op::Reveal).unwrap(),
-        std::fs::canonicalize(&docs).unwrap()
+        ergane_platform::path::real(&docs).unwrap()
     );
 }
 
@@ -993,12 +1024,12 @@ fn text_beyond_500mb_waits_for_confirmation_and_then_opens_whatever_its_size() {
 // 파일은 저장할 때마다 충돌로 멈춘다. 도중에 그만둔 저장이나 충돌한 저장이 원래 파일을 건드리거나, 저장이 파일 권한을 바꾼다.
 #[test]
 fn a_file_read_and_saved_in_pieces_stays_whole() {
-    use std::os::unix::fs::PermissionsExt;
     let f = fixture(None);
     let p = f.ws.join("big.txt");
     // 세 바이트 글자라 8MiB 경계가 글자 가운데에 걸린다.
     let old = "가".repeat(pieces::PIECE / 3 + 1000);
     write(&p, &old);
+    #[cfg(unix)]
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o640)).unwrap();
 
     let first = f.fs.read_start(p.clone(), false, None).unwrap();
@@ -1025,6 +1056,7 @@ fn a_file_read_and_saved_in_pieces_stays_whole() {
     let id = send(&[&old, "끝"]);
     let saved = f.fs.write_end(id, p.clone(), Some(version)).unwrap();
     assert!(std::fs::read_to_string(&p).unwrap() == format!("{old}끝"));
+    #[cfg(unix)]
     assert_eq!(
         std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
         0o640

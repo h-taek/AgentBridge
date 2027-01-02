@@ -1,3 +1,4 @@
+import { hostOs, path as paths } from '@ergane/ui/platform';
 import { parser } from '@lezer/javascript';
 import { homeDir } from '@tauri-apps/api/path';
 import { homeOf } from '../../../core/home';
@@ -128,7 +129,7 @@ function standing(tabId: string, sessionId: string): string {
   if (!opener) return '사용자가 연 탭';
   return opener === sessionId ? '이 세션이 연 탭' : '다른 세션이 연 탭';
 }
-const homeFor = async (device: Device): Promise<string | null> => (device === LOCAL ? homeDir() : homeOf(device));
+const homeFor = async (device: Device): Promise<string | null> => (device === LOCAL ? homeDir().then(paths.read) : homeOf(device));
 async function resolveAddress(address: string, workspacePath: string): Promise<string> {
   const device = deviceOf(workspacePath);
   const target = classifyAddress(address, rootsOf(workspacePath).map(pathOf), await homeFor(device));
@@ -146,17 +147,18 @@ async function ready(id: string, label: string): Promise<void> {
   catch { throw new Error(`${label} 탭의 페이지를 열지 못했다.`); }
   await opening.get(id);
 }
-async function filePaths(paths: string[], ctx: Context): Promise<string[]> {
+async function filePaths(inputs: string[], ctx: Context): Promise<string[]> {
   const session = Object.values(state.sessions).flat().find((item) => item.sessionId === ctx.sessionId);
   const device = deviceOfSession(ctx.sessionId);
   const resolved: string[] = [];
-  for (const path of paths) {
-    if (path.startsWith('/')) resolved.push(path);
+  for (const input of inputs) {
+    const path = paths.read(input);
+    if (paths.isAbsolute(path)) resolved.push(path);
     else if (path.startsWith('~')) {
-      resolved.push(`${((await homeFor(device)) ?? '').replace(/\/+$/, '')}${path.slice(1)}` || '/');
+      resolved.push(paths.join((await homeFor(device)) ?? '/', path.slice(1).replace(/^[\\/]/, '')));
     } else {
       if (!session?.cwd) throw new Error(`${path}: 세션 작업 폴더를 알 수 없어 상대 경로를 풀지 못했다.`);
-      resolved.push(`${pathOf(session.cwd).replace(/\/+$/, '')}/${path}`);
+      resolved.push(paths.read(paths.join(pathOf(session.cwd), path)));
     }
   }
   return resolved;
@@ -395,7 +397,7 @@ async function executeInner(p: Context & { argv: string[] }, nested: boolean, ac
     if (name === 'click' || name === 'hover') { const [x, y] = await point(id, a[1]); await moveCursor(id, x, y); ensureActive(); if (name === 'click') pressCursor(id); if (name === 'click') await api.input(id, { kind: 'click', x, y, button: o['--right'] ? 'right' : 'left', count: Number(value('--count') ?? 1) as 1 | 2 | 3, mods: value('--mods')?.split('+') ?? [] }); else await api.input(id, { kind: 'move', x, y }); await frame(id, name === 'click' ? [x, y] : null); return ok(name === 'click' ? `${a[1]}${particle(a[1])} 눌렀다.` : `${a[1]}에 마우스를 올렸다.`); }
     if (name === 'drag') { const [x0, y0] = position(a[1])!, [x1, y1] = position(a[2])!; await moveCursor(id, x0, y0); ensureActive(); pressCursor(id); void moveCursor(id, x1, y1); await api.input(id, { kind: 'drag', x0, y0, x1, y1 }); await frame(id); return ok(`${a[1]}에서 ${a[2]}로 끌었다.`); }
     if (name === 'type') { await api.input(id, { kind: 'text', text: a[1] }); await frame(id); return ok(`${JSON.stringify(a[1])}${particle(a[1])} 입력했다.`); }
-    if (name === 'key') { const chords = a[1].trim().split(/\s+/); if (!a[1].trim()) return usage(name); for (let i = 0; i < Number(value('--repeat') ?? 1); i++) for (const chord of chords) { await api.input(id, { kind: 'key', chord }); ensureActive(); } await frame(id); return ok(`${JSON.stringify(a[1])} 키를 눌렀다.`); }
+    if (name === 'key') { const chords = a[1].trim().split(/\s+/); if (!a[1].trim()) return usage(name); for (let i = 0; i < Number(value('--repeat') ?? 1); i++) for (const chord of chords) { await api.input(id, { kind: 'key', chord: hostOs === 'windows' ? chord.replace(/\bcmd(?=\+)/gi, 'ctrl') : chord }); ensureActive(); } await frame(id); return ok(`${JSON.stringify(a[1])} 키를 눌렀다.`); }
     if (name === 'scroll') { const [x, y] = position(a[1])!, n = Number(value('--amount') ?? 3); await moveCursor(id, x, y); ensureActive(); await api.input(id, { kind: 'scroll', x, y, dx: a[2] === 'left' ? -n : a[2] === 'right' ? n : 0, dy: a[2] === 'up' ? -n : a[2] === 'down' ? n : 0 }); await frame(id); return ok(`${a[2]} 방향으로 스크롤했다.`); }
     if (name === 'js') { const result = await api.call(id, 'page', `const result = await (async () => {\n${scriptBody(a[1])}\n})(); return { isUndefined: result === undefined, value: result === undefined ? null : result };`, {}) as { isUndefined: boolean; value: unknown }; return ok(result.isUndefined ? 'undefined' : typeof result.value === 'string' ? result.value : JSON.stringify(result.value, null, 2)); }
     if (name === 'console' || name === 'network') { const records = recordsOf(id); const result = name === 'console' ? formatConsole(records.filter((r) => r.kind === 'console'), { pattern: value('--pattern'), errors: !!o['--errors'], limit: Number(value('--limit') ?? 100) }) : formatNetwork(records.filter((r) => r.kind === 'net'), { url: value('--url'), limit: Number(value('--limit') ?? 100) }); if (o['--clear']) resetRecords(id); return ok(result); }

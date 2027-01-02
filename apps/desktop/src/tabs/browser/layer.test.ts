@@ -2,8 +2,13 @@
 import { describe, expect, it, vi } from 'vitest';
 
 const invoke = vi.fn(async (_cmd: string, _args?: unknown) => undefined);
+const platform = vi.hoisted(() => ({ os: 'macos' }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 vi.mock('../../overlays', () => ({ overlayOpen: () => false }));
+vi.mock('@ergane/ui/platform', async (original) => ({
+  ...await original<typeof import('@ergane/ui/platform')>(),
+  get hostOs() { return platform.os; },
+}));
 
 const { clearHole, glassPieces, holePath, setHole } = await import('./layer');
 
@@ -56,6 +61,34 @@ describe('layer report', () => {
     flush();
     expect(lastHoles()).toEqual([]);
     vi.unstubAllGlobals();
+  });
+
+  it('reports a Windows menu without blur as a rounded face over the tab', () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    const flush = () => frames.splice(0).forEach((cb) => cb(0));
+    const menu = document.createElement('div');
+    menu.className = 'ov mn';
+    menu.style.borderRadius = '9px';
+    menu.getBoundingClientRect = () => new DOMRect(20, 30, 120, 80);
+    document.body.append(menu);
+    platform.os = 'windows';
+    try {
+      setHole(window, 't-menu', { x: 0, y: 40, width: 300, height: 200, radius: 8 });
+      flush();
+      const args = invoke.mock.calls.filter(([command]) => command === 'browser_layer_set').at(-1)?.[1];
+      expect(args).toMatchObject({
+        hits: [],
+        glass: [{ x: 20, y: 40, width: 120, height: 70, radius: 9, corners: 4 | 8 }],
+      });
+    } finally {
+      void clearHole('t-menu');
+      menu.remove();
+      flush();
+      flush();
+      platform.os = 'macos';
+      vi.unstubAllGlobals();
+    }
   });
 });
 

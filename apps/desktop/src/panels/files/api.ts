@@ -117,6 +117,8 @@ export const fsWatchSet = async (workspacePath: string, roots: string[], itemPat
   call<void>('fs_watch_set', { generation: await docGeneration(deviceOf(workspacePath)), workspacePath, roots, itemPaths, layoutPath });
 
 export const fsList = (dir: string) => fsCall<FsEntry[]>('fs_list', { dir });
+/** Windows 기기에 마운트된 드라이브의 뿌리 경로(`C:/` 등). */
+export const fsDrives = (device: Device) => call<string[]>('fs_drives', {}, device);
 /**
  * 파일의 글을 조각으로 읽는다. 큰 파일도 한 조각씩 받아 메모리를 두 벌 쓰지 않는다. `force`면 큰 파일 확인 기준을 넘어도 읽는다(사용자가
  * 확인했다). `known`은 이미 아는 버전이고, 그대로면 내용 없이 `unchanged`다.

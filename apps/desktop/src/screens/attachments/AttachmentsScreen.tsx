@@ -1,3 +1,4 @@
+import { fileKeys, formatKeybinding, matches } from '../../commands/registry';
 // 라이브러리 화면(spec/02 6.5절, 목업 12). 탭바 없이 가운데 전체를 쓰고, 모든 워크스페이스 세션들의 첨부를 최근 순 4열 벽돌
 // 배치로 보인다. 누르면 첨부 보기(목업 11), 우클릭은 세션 입력에 넣기 · Finder에 표시 · 삭제. 단축키는 마우스를 올린 카드에
 // 동작한다. attachments.changed가 오면 다시 받는다.
@@ -146,9 +147,9 @@ export function AttachmentsScreen() {
   const onKey = (e: KeyboardEvent) => {
     const f = hovered();
     const typing = e.target instanceof Element && e.target.closest('input, textarea, [contenteditable="true"]');
-    if (!f || !e.metaKey || e.ctrlKey || typing) return;
-    if (e.altKey && !e.shiftKey && e.code === 'KeyR') reveal(f);
-    else if (!e.altKey && !e.shiftKey && e.code === 'Backspace') void remove(f);
+    if (!f || typing) return;
+    if (matches(fileKeys.reveal, e)) reveal(f);
+    else if (matches(fileKeys.remove, e)) void remove(f);
     else return;
     e.preventDefault();
     e.stopPropagation();
@@ -170,9 +171,9 @@ export function AttachmentsScreen() {
         { id: 'insert', label: t('attachments.insert') },
         { separator: true },
         ...(deviceOf(f.path) === LOCAL
-          ? [{ id: 'reveal', label: t('attachments.reveal'), keybinding: '⌥⌘R' }, { separator: true as const }]
+          ? [{ id: 'reveal', label: t('attachments.reveal'), keybinding: formatKeybinding(fileKeys.reveal) }, { separator: true as const }]
           : []),
-        { id: 'delete', label: t('attachments.delete'), keybinding: '⌘⌫' },
+        { id: 'delete', label: t('attachments.delete'), keybinding: formatKeybinding(fileKeys.remove) },
       ],
       { probe: 'overlay.rc-att' },
     );

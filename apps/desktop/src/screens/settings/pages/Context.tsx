@@ -1,6 +1,6 @@
 // 컨텍스트 페이지(목업 09 #p-ctx): core 설정. 깨진 파일이면 모든 입력을 막는다(명세 7절 •2).
 // 우선순위는 칩을 끌어 순서를 바꾸고, 고정이면 하니스 하나만 고르는 줄이 보인다.
-import { For, Show, createSignal } from 'solid-js';
+import { For, Show, createSignal, onCleanup } from 'solid-js';
 import type { Harness, RefineModel, RefinePolicy, AssistantDetail, SettingsPatch } from '@ergane/ui/protocol';
 import { t } from '../../../i18n';
 import { toast } from '../../../overlays';
@@ -9,6 +9,8 @@ import { coreErrors, coreFailure, coreValues, messageOf, saveCore } from '../dat
 import { DETAILS, HARNESSES, harnessName, isWholeFileBroken, moveItem, POLICIES, REFINE_MODELS, SNAPSHOT_RANGE } from '../model';
 import { Row, Section } from '../parts';
 import { RangeInput } from './RangeInput';
+import { dragWithPointer } from '../../../shell/drag';
+import { winOf } from '../../../ui/windows';
 
 /** core 설정을 쓰고, 실패하면 알린다. */
 export async function save(patch: SettingsPatch): Promise<void> {
@@ -22,11 +24,23 @@ export async function save(patch: SettingsPatch): Promise<void> {
 /** 우선순위 칩. 끌어 놓은 칩을 놓은 칩 자리로 옮기고 그 순서를 core에 쓴다. */
 function PriorityChips(props: { order: Harness[]; disabled: boolean }) {
   const [dragging, setDragging] = createSignal<Harness | null>(null);
-  const drop = (target: Harness) => {
-    const from = dragging();
-    setDragging(null);
-    if (!from || from === target || props.disabled) return;
-    void save({ 'refine.priorityOrder': moveItem(props.order, from, props.order.indexOf(target)) });
+  let stop: (() => void) | undefined;
+  onCleanup(() => stop?.());
+  const start = (e: PointerEvent, from: Harness) => {
+    if (props.disabled || e.button !== 0) return;
+    stop?.();
+    const chip = e.currentTarget as HTMLElement;
+    const group = chip.parentElement;
+    const win = winOf(chip);
+    setDragging(from);
+    stop = dragWithPointer(e, () => {}, (up) => {
+      setDragging(null);
+      const hit = up && win.document.elementFromPoint(up.clientX, up.clientY)?.closest<HTMLElement>('[data-harness]');
+      if (!hit || !group?.contains(hit) || props.disabled) return;
+      const target = props.order.findIndex((h) => h === hit.dataset.harness);
+      if (target < 0 || props.order[target] === from || !props.order.includes(from)) return;
+      void save({ 'refine.priorityOrder': moveItem(props.order, from, target) });
+    });
   };
   return (
     <div class="order" data-probe="settings.priority">
@@ -35,18 +49,9 @@ function PriorityChips(props: { order: Harness[]; disabled: boolean }) {
           <span
             class="chip"
             classList={{ drag: dragging() === h, off: props.disabled }}
-            draggable={!props.disabled}
+            data-harness={h}
             data-probe={`settings.priority.${h}`}
-            onDragStart={(e) => {
-              setDragging(h);
-              e.dataTransfer?.setData('text/plain', h);
-            }}
-            onDragEnd={() => setDragging(null)}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              drop(h);
-            }}
+            onPointerDown={(e) => start(e, h)}
           >
             <em>{i() + 1}</em>
             {harnessName(h)}

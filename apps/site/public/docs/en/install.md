@@ -4,8 +4,7 @@ Install the desktop app, the VS Code extension, or both.
 
 ## Requirements
 
-- A Mac with Apple silicon
-- macOS 13.3 or later for the desktop app
+- An Apple Silicon Mac with macOS 13.3 or later, or a Windows 11 x64 PC
 - At least one of these CLIs
 
 | Harness | Command | Sign in |
@@ -20,6 +19,8 @@ Install the desktop app, the VS Code extension, or both.
 
 ## Desktop app
 
+### macOS
+
 Run in a terminal:
 
 ```
@@ -31,6 +32,16 @@ Or download it yourself:
 1. Download `ergane-desktop-darwin-arm64-<version>.dmg` from [GitHub Releases](https://github.com/h-taek/Ergane/releases).
 2. Open the file and install Ergane.
 3. Launch Ergane.
+
+### Windows
+
+Run in PowerShell:
+
+```
+irm https://ergane.work/install.ps1 | iex
+```
+
+Or download `ergane-desktop-windows-x64-<version>-setup.exe` from [GitHub Releases](https://github.com/h-taek/Ergane/releases), open it, and follow the installer. If Windows shows a protection prompt, select **More info > Run anyway**.
 
 New versions install automatically and take effect when you restart the app. You can turn off automatic updates in **Settings > General**.
 

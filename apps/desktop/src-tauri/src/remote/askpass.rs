@@ -16,22 +16,22 @@ pub const ENV: &str = "ERGANE_ASKPASS_SOCK";
 
 /// `ssh`가 부른 프로그램 노릇. 답을 표준 출력에 쓴다. 답이 없으면 실패로 끝나고 `ssh`는 그 방법을 포기한다.
 pub fn helper(sock: &str) -> i32 {
-    let ask = || -> std::io::Result<Option<String>> {
-        let mut s = ipc::connect_blocking(&Endpoint::named(sock))?;
-        let prompt = std::env::args().nth(1).unwrap_or_default();
-        s.write_all(&line(&json!({ "prompt": prompt })))?;
-        let mut l = String::new();
-        std::io::BufReader::new(s).read_line(&mut l)?;
-        let v: Value = serde_json::from_str(&l).unwrap_or(Value::Null);
-        Ok(v["answer"].as_str().map(str::to_owned))
-    };
-    match ask() {
+    match ask(sock, &std::env::args().nth(1).unwrap_or_default()) {
         Ok(Some(a)) => {
             println!("{a}");
             0
         }
         _ => 1,
     }
+}
+
+pub(super) fn ask(sock: &str, prompt: &str) -> std::io::Result<Option<String>> {
+    let mut s = ipc::connect_blocking(&Endpoint::named(sock))?;
+    s.write_all(&line(&json!({ "prompt": prompt })))?;
+    let mut l = String::new();
+    std::io::BufReader::new(s).read_line(&mut l)?;
+    let v: Value = serde_json::from_str(&l).unwrap_or(Value::Null);
+    Ok(v["answer"].as_str().map(str::to_owned))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,16 +48,20 @@ pub fn kind_of(prompt: &str) -> Kind {
     }
 }
 
-/// 물음을 받기 시작한다. `answer`가 `None`이면 답 없이 닫는다. 돌려준 손잡이를 버리면 그만 받는다.
-pub fn listen<F, Fut>(sock: &Path, answer: F) -> std::io::Result<tokio::task::JoinHandle<()>>
+/// 물음을 받기 시작하고 붙을 곳을 돌려준다. `answer`가 `None`이면 답 없이 닫는다. 작업을 끝내면 그만 받는다.
+pub fn listen<F, Fut>(
+    sock: &Path,
+    answer: F,
+) -> std::io::Result<(Endpoint, tokio::task::JoinHandle<()>)>
 where
     F: Fn(String) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Option<String>> + Send,
 {
     let _ = std::fs::remove_file(sock);
     let mut listener = Listener::bind(sock)?;
+    let endpoint = listener.endpoint().clone();
     let answer = Arc::new(answer);
-    Ok(tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         // 그만 받으면 답을 기다리던 물음도 함께 버린다.
         let mut open = tokio::task::JoinSet::new();
         while let Ok(s) = listener.accept().await {
@@ -73,5 +77,6 @@ where
                 }
             });
         }
-    }))
+    });
+    Ok((endpoint, task))
 }

@@ -2,7 +2,7 @@
 // - 고치기: 치는 대로 문서에 넣는다. 그래서 자동 저장 · 되돌리기 · 닫기 전 저장이 편집기와 같다. 셀 하나를 고친 것은 되돌리기 한 번이다.
 // - 자리: 맨 위 줄과 고른 셀을 파일의 줄로 기억해, 행이 늘거나 줄어도 보던 곳이 남는다.
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from 'solid-js';
-import { matches } from '../../../commands/registry';
+import { editorKeys, matches, resolveBinding } from '../../../commands/registry';
 import { createBox, createModel, onKeys, textOf } from '../monaco/setup';
 import { joined } from '../text';
 import { Virtual, type VirtualHandle } from '../../../ui/virtual';
@@ -397,15 +397,15 @@ export function TableView(props: {
     ArrowRight: () => move(0, 1),
     PageUp: () => move(-page(), 0),
     PageDown: () => move(page(), 0),
-    'Cmd+ArrowUp': () => move(-Infinity, 0),
-    'Cmd+ArrowDown': () => move(Infinity, 0),
-    'Cmd+ArrowLeft': () => move(0, -Infinity),
-    'Cmd+ArrowRight': () => move(0, Infinity),
+    'Mod+ArrowUp': () => move(-Infinity, 0),
+    'Mod+ArrowDown': () => move(Infinity, 0),
+    'Mod+ArrowLeft': () => move(0, -Infinity),
+    'Mod+ArrowRight': () => move(0, Infinity),
     Enter: () => picked() && edit(rowOf(picked()!.line), picked()!.col),
-    'Cmd+C': copy,
-    'Cmd+Z': () => !props.readOnly && void source.model.undo(),
-    'Shift+Cmd+Z': () => !props.readOnly && void source.model.redo(),
-    'Cmd+S': () => props.onSave(),
+    'Mod+C': copy,
+    'Mod+Z': () => !props.readOnly && void source.model.undo(),
+    [resolveBinding(editorKeys.redo)]: () => !props.readOnly && void source.model.redo(),
+    'Mod+S': () => props.onSave(),
     ...panels.keys,
     Escape: () => panels.close() || (detail() ? void setDetail(false) : false),
   };
@@ -538,7 +538,7 @@ export function TableView(props: {
           Escape: () => cancel(),
           Tab: () => void next(1),
           'Shift+Tab': () => void next(-1),
-          'Cmd+S': () => props.onSave(),
+          'Mod+S': () => props.onSave(),
         });
         editor.onDidBlurEditorText(onBlur);
         host.addEventListener('beforeinput', onBreak, true);
@@ -585,7 +585,7 @@ export function TableView(props: {
           else if (matches('Alt+Enter', e)) field.setRangeText('\n', field.selectionStart, field.selectionEnd, 'end');
           else if (matches('Escape', e)) cancel();
           else if (matches('Tab', e) || matches('Shift+Tab', e)) next(e.shiftKey ? -1 : 1);
-          else if (matches('Cmd+S', e)) props.onSave();
+          else if (matches('Mod+S', e)) props.onSave();
           else return;
           e.preventDefault();
           if (matches('Alt+Enter', e)) field.dispatchEvent(new InputEvent('input'));

@@ -1,10 +1,10 @@
 # Overview
 
-Ergane is a macOS app that runs Claude Code, Codex, Antigravity, OpenCode, and Hermes in one place and gives them shared context and memory.
+Ergane is a macOS and Windows app that runs Claude Code, Codex, Antigravity, OpenCode, and Hermes in one place and gives them shared context and memory.
 
 ## What you can do
 
-- **Run agents side by side.** Ergane runs the CLIs already installed on your Mac, so your slash commands, approvals, and subscriptions work as they always do.
+- **Run agents side by side.** Ergane runs the CLIs already installed on your computer, so your slash commands, approvals, and subscriptions work as they always do.
 - **Share context across agents.** Every agent can read the project's conversations and summary. [Working context](https://ergane.work/docs/en/context.md)
 - **Save rules to shared memory.** Save rules and preferences to memory and every agent can read them. [Memory](https://ergane.work/docs/en/memory.md)
 - **Let agents delegate.** An agent can start other agents, review their work, and merge it. [Subagents](https://ergane.work/docs/en/subagents.md)

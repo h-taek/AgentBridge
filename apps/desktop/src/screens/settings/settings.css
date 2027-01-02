@@ -16,6 +16,10 @@
   padding-top: 36px;
 }
 
+:root[data-os='windows'] .snav {
+  padding-top: 0;
+}
+
 .snav .back {
   display: flex;
   align-items: center;
@@ -312,7 +316,7 @@
   padding: 0 4px 0 8px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.07);
-  font: 12.5px ui-monospace, Menlo, monospace;
+  font: 12.5px var(--ui-mono-font);
   color: var(--ink);
 }
 .argin .tx {
@@ -332,12 +336,12 @@
   outline: 0;
   background: transparent;
   padding: 0 10px;
-  font: 12.5px ui-monospace, Menlo, monospace;
+  font: 12.5px var(--ui-mono-font);
   color: var(--ink);
 }
 
 .keys {
-  font: 12.5px ui-monospace, Menlo, monospace;
+  font: 12.5px var(--ui-mono-font);
   color: var(--ink);
   padding: 2px 8px;
   border-radius: 5px;
@@ -366,7 +370,7 @@
   font-variant-numeric: tabular-nums;
 }
 .mt .mid {
-  font: 12.5px ui-monospace, Menlo, monospace;
+  font: 12.5px var(--ui-mono-font);
   color: var(--ink);
 }
 .mt .dim {
@@ -403,7 +407,7 @@
   padding: 10px 12px;
   border-radius: 6px;
   background: rgba(0, 0, 0, 0.25);
-  font: 12px/1.5 ui-monospace, Menlo, monospace;
+  font: 12px/1.5 var(--ui-mono-font);
   color: var(--fg);
   white-space: pre-wrap;
 }

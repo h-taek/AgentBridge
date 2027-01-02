@@ -1,8 +1,10 @@
+import { path as paths } from '@ergane/ui/platform';
+import { pathOf, displayPath } from '../../core/ref';
 // 검색 창의 순수 규칙(spec/02 6.4절): 입력 해석, 묶음별 결과 줄 만들기, 찾은 글자 나누기, 경로로 열기의 경로 읽기. 화면(Search.tsx)과 core·파일 요청은 모른다.
 import type { Harness, SearchConversationHit, SessionActivity, SessionListItem } from '@ergane/ui/protocol';
 import type { ContextDoc } from '../../state/model';
 import { toEntries } from '../../shell/sessionRows';
-import { formatKeybinding, type Command } from '../../commands/registry';
+import { keyCaps, type Command } from '../../commands/registry';
 import type { FsEntry, FsFound } from '../../panels/files/api';
 import { collator } from '../../panels/files/tree';
 import { entriesShown, foldName, splitTyped } from '../../panels/files/typedPath';
@@ -55,30 +57,22 @@ export function parseInput(raw: string): Parsed {
   return { commandsOnly: false, text: raw.trim(), path: null };
 }
 
-/** `.`·`..` 마디를 없앤 폴더 경로(`/`로 끝난다). 백엔드는 두 마디가 든 경로를 받지 않는다. */
-function collapse(dir: string): string {
-  const out: string[] = [];
-  for (const part of dir.split('/')) {
-    if (part === '..') out.pop();
-    else if (part !== '' && part !== '.') out.push(part);
-  }
-  return out.length === 0 ? '/' : `/${out.join('/')}/`;
-}
-
 /** '$' 뒤의 글을 보일 폴더와 거를 이름으로 나눈다. `/`나 `~`로 시작하지 않으면 홈 폴더 기준이다. */
 export function pathTarget(typed: string, home: string): { dir: string; name: string } {
   let text = typed.trim();
-  if (!/^(\/|~(\/|$))/.test(text)) text = `~/${text}`;
+  if (paths.isWindows(text) || paths.isWindows(home)) text = text.replaceAll('\\', '/');
+  if (!paths.isAbsolute(text) && !/^~(\/|$)/.test(text)) text = `~/${text}`;
   // 이름 자리의 '..'은 거를 이름이 아니라 윗 폴더다.
   if (text.endsWith('/..')) text = `${text}/`;
-  const { dir, name } = splitTyped(text, home);
-  return { dir: collapse(dir), name };
+  return splitTyped(text, home);
 }
 
 /** 보이는 폴더 경로: 홈 아래는 `~`로 줄인다. 끝의 `/`는 그대로다. */
 export function tildeDir(dir: string, home: string): string {
-  const base = home.replace(/\/$/, '');
-  return base !== '' && dir.startsWith(`${base}/`) ? `~${dir.slice(base.length)}` : dir;
+  if (!home || home === '/') return dir;
+  if (paths.equal(home, dir)) return dir.endsWith('/') ? '~/' : dir;
+  if (!paths.isUnder(home, dir)) return dir;
+  return `~/${paths.relative(home, dir)}${dir.endsWith('/') ? '/' : ''}`;
 }
 
 const fold = (s: string) => s.toLocaleLowerCase();
@@ -181,7 +175,7 @@ export function fileRows(found: readonly FsFound[]): Row[] {
     rows.push({
       key: `file:${f.path}`,
       group: 'files',
-      title: f.relative.slice(f.relative.lastIndexOf('/') + 1),
+      title: paths.name(f.relative),
       sub: f.relative,
       icon: 'file',
       target: { kind: 'file', path: f.path },
@@ -197,25 +191,21 @@ export function fileRows(found: readonly FsFound[]): Row[] {
 export function pathRows(entries: readonly FsEntry[], name: string, at: string, shown: string): Row[] {
   const exact = foldName(name);
   const same = (e: FsEntry) => Number(foldName(e.name) === exact);
-  const sub = shown.replace(/(.)\/$/, '$1').normalize('NFC');
+  const windows = paths.isWindows(pathOf(at));
+  const folder = shown.replace(/(.)\/$/, '$1');
+  const sub = displayPath(at, windows ? folder : folder.normalize('NFC'));
   return entriesShown(entries, name)
     .sort((a, b) => same(b) - same(a) || Number(b.isDir) - Number(a.isDir) || collator.compare(a.name, b.name))
     .map((e) => ({
       key: `path:${e.path}`,
       group: 'path' as const,
       // 화면 글은 NFC다. 친 글만큼 강조하는 길이가 맞는다.
-      title: e.name.normalize('NFC'),
+      title: windows ? e.name : e.name.normalize('NFC'),
       sub,
       icon: e.isDir ? ('folder' as const) : ('file' as const),
       target: e.isDir ? { kind: 'folder' as const, input: `$${shown}${e.name}/` } : { kind: 'file' as const, path: e.path },
       at,
     }));
-}
-
-/** '⇧⌘W' → ['⇧', '⌘', 'W']. 수식키 기호는 하나씩, 나머지는 키 하나다. */
-export function splitKeys(formatted: string): string[] {
-  const m = /^([⌃⌥⇧⌘]*)(.*)$/u.exec(formatted)!;
-  return [...Array.from(m[1]), ...(m[2] ? [m[2]] : [])];
 }
 
 /**
@@ -238,7 +228,7 @@ export function commandRows(
       group: 'commands' as const,
       title,
       sub,
-      keys: c.keybinding ? splitKeys(formatKeybinding(c.keybinding)) : undefined,
+      keys: c.keybinding ? keyCaps(c.keybinding) : undefined,
       icon: 'term' as const,
       target: { kind: 'command' as const, id: c.id },
     }));

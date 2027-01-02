@@ -1,4 +1,4 @@
-// 모양 설정을 창에 반영한다. 창 바탕(--glass)은 창 흐림(macOS vibrancy) 위에 얹는 어두운 면이고, 그 불투명도를 여기서 정한다.
+// 모양 설정을 창에 반영한다. 창 바탕(--glass)은 창 흐림(macOS vibrancy · Windows Acrylic) 위에 얹는 어두운 면이고, 그 불투명도를 여기서 정한다.
 // 투명 효과를 끄면 창 흐림을 걷고(glass_set) 불투명한 바탕, 켜면 투명도(0~100)에 따른 반투명 바탕이다. html[data-transparency]도 붙인다.
 // 앱이 뜰 때 한 번 읽어 맞추고(index.ts가 모듈을 불러올 때), 바꿀 때마다 즉시 바꾼다.
 import { onAppSettings, readAppSettings } from '../../app_store/api';
@@ -17,11 +17,12 @@ let glassOn: boolean | undefined;
 
 export function applyAppearance(a: Pick<AppSettings['appearance'], 'transparency' | 'glassLevel'>): void {
   const root = document.documentElement;
-  root.dataset.transparency = a.transparency ? 'on' : 'off';
-  root.style.setProperty('--glass', a.transparency ? `rgba(16, 16, 16, ${glassAlpha(a.glassLevel)})` : '#101010');
-  if (a.transparency !== glassOn) {
-    glassOn = a.transparency;
-    void call('glass_set', { on: a.transparency }).catch(() => undefined);
+  const { transparency } = a;
+  root.dataset.transparency = transparency ? 'on' : 'off';
+  root.style.setProperty('--glass', transparency ? `rgba(16, 16, 16, ${glassAlpha(a.glassLevel)})` : '#101010');
+  if (transparency !== glassOn) {
+    glassOn = transparency;
+    void call('glass_set', { on: transparency }).catch(() => undefined);
   }
 }
 

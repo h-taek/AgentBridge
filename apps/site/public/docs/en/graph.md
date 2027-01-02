@@ -48,7 +48,7 @@ The agent looks up the connections with `ergane graph` commands. See [ergane com
 
 ## What is indexed
 
-Ergane indexes a project when you open it and updates the index as files change. The index stays on your Mac.
+Ergane indexes a project when you open it and updates the index as files change. The index stays on your computer.
 
 | Coverage | Files |
 |---|---|

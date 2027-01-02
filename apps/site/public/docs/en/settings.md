@@ -1,6 +1,6 @@
 # Settings
 
-Press [[⌘]][[,]] or select the gear icon at the bottom of the left panel.
+Press [[⌘]][[,]], [[Ctrl]][[,]] or select the gear icon at the bottom of the left panel.
 
 ## General
 
@@ -12,7 +12,7 @@ Press [[⌘]][[,]] or select the gear icon at the bottom of the left panel.
 | Automatic updates | On | Checks for and installs new versions. Select **Check for updates** to check now |
 | Terminal | Default shell, hardware acceleration on | Shell, hardware acceleration |
 
-Press [[⌘]][[=]] or [[⌘]][[-]] to zoom the whole window and [[⌘]][[0]] to reset it. The default is 90%.
+Press [[⌘]][[=]] / [[⌘]][[-]], [[Ctrl]][[=]] / [[Ctrl]][[-]] to zoom the whole window and [[⌘]][[0]], [[Ctrl]][[0]] to reset it. The default is 90%.
 
 ## Agents
 
@@ -49,7 +49,7 @@ Turn the snow effect on the new session screen on or off, adjust the window's tr
 
 | Setting | Default | Description |
 |---|---|---|
-| Monospace font | SF Mono | Used in terminals, the editor, and diffs |
+| Monospace font | SF Mono (macOS), Cascadia Mono (Windows) | Used in terminals, the editor, and diffs |
 | Terminal | 12 px, line height 1.1 | Font size, line height |
 | Editor | 12 px, line height 1.5 | Font size, line height |
 | Markdown preview | 13 px, line height 1.5 | Font size, line height |

@@ -6,7 +6,7 @@ Show an iOS Simulator or Android Emulator next to your session.
 
 | Device | Required software |
 |---|---|
-| iOS Simulator | Xcode |
+| iOS Simulator | Xcode on macOS |
 | Android Emulator | Android SDK platform-tools |
 
 ## Open a screen

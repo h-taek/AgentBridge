@@ -24,6 +24,7 @@ use tauri::{AppHandle, Manager, Runtime};
 use crate::compare::{self, Follow, Which};
 use crate::error::AppResult;
 use crate::service::{Args, Client, Event, Sink, out, unknown};
+use crate::watcher::Hub;
 
 use history::Graph;
 use ops::{Branches, Mode};
@@ -31,6 +32,7 @@ use status::{Change, Status};
 
 #[derive(Default)]
 struct Inner {
+    watcher: Hub,
     sinks: watch::Sinks,
     /// 지켜보는 저장소들(폴더 → 작업 트리도 보는지, 감시). 화면의 구독자(Git 패널·파일 패널 표시·열린 diff 탭)가 묶어 보낸다.
     handles: Mutex<HashMap<String, (bool, watch::Handle)>>,
@@ -44,6 +46,14 @@ struct Inner {
 pub struct Git(Arc<Inner>);
 
 impl Git {
+    /// 파일 감시와 감시 하나를 나눠 쓴다.
+    pub fn new(watcher: Hub) -> Self {
+        Self(Arc::new(Inner {
+            watcher,
+            ..Inner::default()
+        }))
+    }
+
     /// 감시와 구독을 모두 버린다.
     pub fn clear(&self) {
         self.clear_handles();
@@ -184,15 +194,15 @@ impl Git {
             } else {
                 None
             };
-            if let Some(h) = watch::start(
+            let handle = watch::start(
+                &self.0.watcher,
                 cwd.clone(),
                 &repo.git_dir,
                 &repo.common_dir,
                 wt,
                 self.0.sinks.clone(),
-            ) {
-                keep.insert(cwd, (work_tree, h));
-            }
+            );
+            keep.insert(cwd, (work_tree, handle));
         }
         *self.0.handles.lock().unwrap_or_else(|e| e.into_inner()) = keep;
     }
