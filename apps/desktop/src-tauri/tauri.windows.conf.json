@@ -29,7 +29,14 @@
       "bin/ergane.exe": "bin/ergane.exe"
     },
     "windows": {
-      "nsis": { "languages": ["English", "Korean"] }
+      "nsis": {
+        "languages": ["English", "Korean"],
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "sidebarImage": "icons/installer/sidebar.bmp",
+        "headerImage": "icons/installer/header.bmp",
+        "uninstallerHeaderImage": "icons/installer/header.bmp"
+      }
     }
   }
 }
