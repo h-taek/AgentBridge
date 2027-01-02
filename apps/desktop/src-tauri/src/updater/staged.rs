@@ -114,6 +114,8 @@ impl Staged {
             tracing::warn!("업데이트를 바꾸지 않는다: {e}");
             return false;
         }
+        tracing::info!("업데이트 {}로 바꾼다", update.version);
+        // Windows에서는 설치 파일이 뜨면 여기서 프로세스가 끝난다. 받아 둔 것은 새 앱이 버린다.
         let installed = update.install(&bundle);
         self.discard();
         match installed {

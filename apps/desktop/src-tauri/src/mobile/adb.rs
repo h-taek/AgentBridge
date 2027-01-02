@@ -348,9 +348,8 @@ impl Instance {
 /// 다른 모듈의 시험이 쓰는 가짜 인스턴스(바로 끝나는 프로세스).
 #[cfg(test)]
 pub fn test_instance(avd: &str) -> Arc<Instance> {
-    // 바로 끝나는 프로세스면 된다.
-    let child = Command::new(std::env::current_exe().unwrap())
-        .arg("--help")
+    // 바로 끝나는 프로그램이면 된다. 두 운영체제에 다 있는 것을 쓴다.
+    let child = Command::new("hostname")
         .stdout(Stdio::null())
         .prepare(Launch::Group)
         .spawn()

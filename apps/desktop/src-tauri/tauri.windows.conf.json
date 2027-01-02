@@ -16,6 +16,11 @@
       }
     ]
   },
+  "plugins": {
+    "updater": {
+      "windows": { "installMode": "quiet" }
+    }
+  },
   "bundle": {
     "targets": ["nsis"],
     "icon": ["icons/icon.ico", "icons/icon.png"],
