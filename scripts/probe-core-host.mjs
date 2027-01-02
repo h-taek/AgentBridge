@@ -8,6 +8,7 @@
 //   주지 않으면 codex를 띄우지 않고 멈춘다.
 //   PROBE_PROMPT_FILE=<파일>이면 그 파일의 글이 프롬프트다(윈도우의 명령줄 한도보다 긴 것).
 //   PROBE_NO_REFINE=1이면 요약하지 않는다(가짜 모델로 볼 때).
+//   PROBE_RESUME=1이면 한 턴을 더 시켜 도중에 중단하고, 탭을 닫았다가 이어 열어 또 한 턴을 돌린다.
 //   PROBE_KEEP=1이면 세션을 지우지 않는다. PROBE_HOLD=<초>면 끝내기 전에 세션을 그만큼 띄워 둔다.
 import net from 'node:net';
 import { execFileSync } from 'node:child_process';
@@ -93,7 +94,9 @@ function answerQueries(text) {
 let trustAnswered = 0;
 function answerTrust() {
   const tail = plain(screenAll).replace(/\s+/g, '');
-  const asks = (tail.match(/Yes,Itrustthisfolder|Yes,addit|Trustandcontinue|Trustallandcontinue/g) || []).length;
+  const found = tail.match(/Yes,Itrustthisfolder|Yes,addit|Trustandcontinue|Trustallandcontinue/g) || [];
+  // codex는 답한 창을 한 번 더 그린다. 두 번 답하면 번호 키가 지시로 들어간다.
+  const asks = harness === 'codex' ? new Set(found).size : found.length;
   if (asks > trustAnswered) {
     trustAnswered = asks;
     // claude는 '아니오'가, codex 훅 검토는 '검토'가 기본 선택이라 한 칸 내리고, codex 폴더 신뢰는 '신뢰'가 기본이라 바로 Enter.
@@ -166,12 +169,58 @@ async function main() {
     }
   }
 
+  if (process.env.PROBE_RESUME) await interruptAndResume(ws);
+
   return leave();
+}
+
+const type = (text) => call('session.input', { sessionId, dataBase64: Buffer.from(text).toString('base64') });
+
+/** 화면에 치고 보낸다. 여러 글자가 한꺼번에 오면 붙여넣기로 보는 하니스가 있어 Enter를 따로 친다. */
+async function ask(text) {
+  await type(text);
+  await sleep(800);
+  await type('\r');
+}
+
+/** 도는 턴을 중단하고, 탭을 닫았다가 같은 대화를 이어 열어 한 턴을 돌린다. 답이 나오기 전에 끊긴 턴은 기록되지 않는다. */
+async function interruptAndResume(ws) {
+  const turns = async () => (await call('context.get', { workspaceId: ws })).turns.filter((t) => t.sessionId === sessionId);
+  await sleep(2000);
+  await ask('SLOWTEST 1부터 500까지 한 줄에 하나씩 세어라');
+  await sleep(6000);
+  // opencode는 Esc를 두 번 받아야 멈춘다.
+  for (const key of { hermes: ['\x03'], opencode: ['\x1b', '\x1b'] }[harness] ?? ['\x1b']) {
+    await type(key);
+    await sleep(400);
+  }
+  step('중단');
+  await sleep(8000);
+  await call('session.detach', { sessionId });
+  await sleep(1500);
+  screen = '';
+  await call('session.open', { sessionId, cols: 120, rows: 32 });
+  // 앞 대화가 그려지면 곧 글을 받을 준비가 된다. 새 홈의 hermes는 그 전에 사용 정보를 보낼지 한 번 묻는다. 기본값(보내지 않음)으로 답한다.
+  let declined = false;
+  for (const end = Date.now() + 200000; Date.now() < end && !plain(screen).includes('SLOWTEST'); await sleep(500)) {
+    if (declined || !/Help improve Hermes\?[\s\S]*default 2/.test(plain(screen))) continue;
+    declined = true;
+    await type('\r');
+  }
+  await sleep(6000);
+  const again = '다시 한 단어로 답하라: PONG';
+  await ask(again);
+  let found = false;
+  for (const end = Date.now() + 60000; Date.now() < end && !found; await sleep(500)) found = (await turns()).some((t) => t.user.includes(again));
+  for (const t of await turns()) step('턴', `user=${JSON.stringify(t.user.slice(0, 40))} answer=${JSON.stringify((t.assistantBody || '').slice(0, 40))}`);
+  if (found) return;
+  step('이어 연 뒤의 턴이 기록되지 않았다');
+  console.log(plain(screen).slice(-1500));
+  process.exitCode = 1;
 }
 
 /** 명령 하나를 치고 그 결과가 화면에 나오는지 본다. */
 async function shellSession() {
-  const type = (text) => call('session.input', { sessionId, dataBase64: Buffer.from(text).toString('base64') });
   await sleep(3000);
   await type('echo "PO""NG 한글"\r');
   const until = Date.now() + 15000;
