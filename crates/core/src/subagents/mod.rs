@@ -1177,7 +1177,7 @@ async fn agent_send(c: CliCtx, args: Vec<String>) -> Result<String, CoreError> {
     Ok(format!("{name}에 지침을 보냈다."))
 }
 
-/// 멈춘 서브를 이어 열면서 지시를 넘긴다. 돌던 폴더가 없으면 원본에서 열지 않고 거절한다.
+/// 멈춘 서브를 이어 열면서 지시를 넘긴다. 부른 세션의 폴더가 없으면 원본에서 열지 않고 거절한다.
 async fn reopen(me: &Caller, sub: &SubRow, prompt: &str) -> Result<Reopened, CoreError> {
     let (core, name) = (&me.core, &sub.name);
     let lock = trees_lock(core, &me.ws);
@@ -1187,11 +1187,8 @@ async fn reopen(me: &Caller, sub: &SubRow, prompt: &str) -> Result<Reopened, Cor
             "부른 세션이 끝나 서브를 다시 열지 않았다",
         ));
     }
-    let folder_gone = match sub.isolated {
-        true => !core.paths().tree_dir(&me.ws, name).is_dir(),
-        false => base_dir(core, &me.ws, &me.sid).is_err(),
-    };
-    if folder_gone {
+    // 격리 서브의 worktree는 여는 쪽이 다시 만든다.
+    if !sub.isolated && base_dir(core, &me.ws, &me.sid).is_err() {
         return Err(CoreError::failed(format!(
             "{name}의 작업 폴더가 없어 다시 열 수 없다."
         )));

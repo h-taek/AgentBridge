@@ -182,6 +182,21 @@ pub async fn add_worktree(repo: &Path, tree: &Path, name: &str) -> Result<(), Co
     .map(drop)
 }
 
+/// 폴더가 사라진 서브 worktree를 같은 자리에 다시 만든다. 브랜치가 남아 있으면 그것을, 없으면 지금 HEAD에서 갈라진 새
+/// 브랜치를 올린다.
+pub async fn restore_worktree(repo: &Path, tree: &Path, name: &str) -> Result<(), CoreError> {
+    // 폴더만 지웠으면 옛 연결이 남아 같은 자리에 만들지 못한다.
+    prune_worktrees(repo).await?;
+    if !list_agent_branches(repo).await?.iter().any(|b| b == name) {
+        return add_worktree(repo, tree, name).await;
+    }
+    let branch = format!("{AGENT_BRANCH_PREFIX}{name}");
+    let tree = path_str(tree);
+    run(repo, &["worktree", "add", &tree, &branch], &[], WRITE_LIMIT)
+        .await
+        .map(drop)
+}
+
 /// `tree`가 이 저장소가 만든 서브 worktree인가: 심링크가 아닌 실제 폴더이고, 저장소의 worktree 목록에 그 절대 경로로
 /// 올라 있으며, 그 브랜치가 `ergane/<이름>`이다. 강제로 지우기 전(고아 청소, 만들다 실패한 것 걷기)에 본다.
 pub async fn owns_worktree(repo: &Path, tree: &Path, name: &str) -> Result<bool, CoreError> {
@@ -358,6 +373,9 @@ pub async fn delete_branch(repo: &Path, name: &str) -> Result<(), CoreError> {
 }
 
 // ─── 격리 안내문 ───
+
+/// worktree를 다시 만든 서브에게 보내는 말. 앞 대화가 본 파일은 옛 것이다.
+pub const RESTORED_NOTICE: &str = "This session's worktree had been deleted, so it was created again. Files here may differ from what you saw earlier in this conversation: read them again before you rely on them or edit them. Anything that was not committed is gone, installed dependencies and build output included.";
 
 /// `git status --porcelain --ignored`의 `!!` 행(새 체크아웃에 없는 것). 실패하면 `Err`(안내문을 빼고 띄운다).
 pub async fn list_missing_paths(repo: &Path) -> Result<Vec<String>, CoreError> {

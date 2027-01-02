@@ -33,6 +33,7 @@ use crate::contracts::{
 use crate::core::{Core, HostId};
 use crate::error::CoreError;
 use crate::fsutil::now_iso;
+use crate::git;
 use crate::harness::Harness;
 use crate::protocol::{
     App, Empty, Event, SessionClosePlanResult, SessionCreateResult, SessionDetachResult,
@@ -667,6 +668,53 @@ pub(crate) fn session_cwd(core: &Core, ws: &str, meta: &SessionMeta) -> PathBuf 
         .unwrap_or_else(|| workspace_path(core, ws))
 }
 
+/// 이 세션이 도는 격리 worktree(자기 것, 격리하지 않은 서브면 부모의 것)의 폴더가 사라졌으면 다시 만든다. 자기 것을 다시
+/// 만들었으면 하니스에 알릴 안내문을 낸다.
+async fn restore_trees(
+    core: &Core,
+    ws: &str,
+    meta: &SessionMeta,
+) -> Result<Option<String>, CoreError> {
+    let root = workspace_path(core, ws);
+    let parent = meta
+        .parent_session_id
+        .as_deref()
+        .and_then(|p| workspace_store::get_session(core.paths(), ws, p).ok())
+        .filter(|p| p.cleaned_at.is_none());
+    let mut base = root.clone();
+    let mut notice = None;
+    for m in parent.iter().chain([meta]) {
+        let Some(name) = m.agent_name.as_deref().filter(|_| m.isolated == Some(true)) else {
+            continue;
+        };
+        let tree = core.paths().tree_dir(ws, name);
+        if !tree.is_dir() {
+            git::restore_worktree(&base, &tree, name)
+                .await
+                .map_err(|e| {
+                    CoreError::new(
+                        e.kind,
+                        format!("{name}의 작업 폴더를 다시 만들지 못했다 — {}", e.message),
+                    )
+                })?;
+            crate::trust::trust_isolated_worktree(core.home(), &tree);
+            tracing::info!(name, "사라진 격리 worktree를 다시 만들었다");
+            if m.session_id == meta.session_id {
+                notice = Some(match git::list_missing_paths(&root).await {
+                    Ok(missing) => format!(
+                        "{}\n\n{}",
+                        git::RESTORED_NOTICE,
+                        git::isolation_preamble(&root, &tree, &missing)
+                    ),
+                    Err(_) => git::RESTORED_NOTICE.to_owned(),
+                });
+            }
+        }
+        base = tree;
+    }
+    Ok(notice)
+}
+
 fn workspace_path(core: &Core, ws: &str) -> PathBuf {
     workspace_store::read_workspace(core.paths(), ws)
         .ok()
@@ -819,6 +867,11 @@ async fn resume_in_lane(
             CoreError::not_found("정리된 서브는 다시 열 수 없다").with_text("agent.gone", [])
         );
     }
+    let notice = restore_trees(core, ws, meta).await?;
+    let prompt = prompt.map(|p| match notice {
+        Some(n) => format!("{n}\n\n{p}"),
+        None => p,
+    });
     let shell = meta.kind == Some(SessionKind::Shell);
     let spec = SpawnSpec {
         ws: ws.to_owned(),

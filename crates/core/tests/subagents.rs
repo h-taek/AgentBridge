@@ -386,8 +386,10 @@ async fn orchestrator_owns_its_subs() {
         .unwrap()
         .to_owned();
     ok(&rig, &ws, &orch_sid, &["agent", "stop", &reader]).await;
+    std::fs::remove_dir_all(&orch_tree).unwrap();
     open(&mut host, &sub_id(&rig, &ws, &reader)).await;
     assert_eq!(rig.pty.last_plan().cwd, orch_tree);
+    assert!(orch_tree.join("plan.txt").is_file());
 
     let start = ["agent", "start", "--title", "t", "--prompt", "p"];
     let nested = refused(&rig, &ws, &worker_sid, &start).await;
@@ -433,16 +435,18 @@ async fn orchestrator_owns_its_subs() {
     assert_eq!(plan.args.last().unwrap(), "더");
     assert!(told_orchestrator(), "다시 열어도 같은 지시문이다");
     assert!(plan.args.join(" ").contains("--effort high"), "{plan:?}");
-    // worktree가 사라진 서브는 원본 폴더에서 열지 않는다.
-    let aside = worker_tree.with_extension("aside");
-    std::fs::rename(&worker_tree, &aside).unwrap();
-    assert_eq!(
-        refused(&rig, &ws, &orch_sid, &to_worker).await,
-        format!("ergane: {worker}의 작업 폴더가 없어 다시 열 수 없다.\n")
-    );
-    std::fs::rename(&aside, &worker_tree).unwrap();
+    // 폴더만 사라진 서브는 남은 브랜치로 폴더를 다시 만들고, 그 사실을 지침 앞에 알린다.
+    git(&worker_tree, &["commit", "-qam", "worker"]);
+    std::fs::remove_dir_all(&worker_tree).unwrap();
     ok(&rig, &ws, &orch_sid, &to_worker).await;
-    assert_eq!(rig.pty.last_plan().cwd, worker_tree);
+    let plan = rig.pty.last_plan();
+    assert_eq!(plan.cwd, worker_tree);
+    assert_eq!(read(&worker_tree), "worker\n");
+    let prompt = plan.args.last().unwrap();
+    assert!(
+        prompt.contains("it was created again") && prompt.ends_with("\n\n더"),
+        "{prompt}"
+    );
 
     let receipt = ok(&rig, &ws, &main, &["agent", "close", &orch]).await;
     let at = |name: &str| receipt.find(&format!("{name}을 정리했다")).unwrap();
@@ -1185,7 +1189,8 @@ async fn session_args_reach_the_sub_and_survive_reopen() {
     assert_eq!(args[..5], added, "{args:?}");
 }
 
-// 기대값 출처: spec/02 4.9절 '모델과 effort'(subEffort, 다시 열 때, 서브 행 괄호), spec/03 7.2절 인자 표.
+// 기대값 출처: spec/02 4.9절 '모델과 effort'(subEffort, 다시 열 때, 서브 행 괄호), 4.10절 worktree 다시 만들기,
+// spec/03 7.2절 인자 표.
 #[tokio::test(flavor = "multi_thread")]
 async fn reopened_sub_keeps_model_parent_and_tree() {
     let rig = Rig::start().await;
@@ -1260,6 +1265,37 @@ async fn reopened_sub_keeps_model_parent_and_tree() {
         instructions.contains("This session is a subagent"),
         "다시 연 서브도 서브 지시문을 받는다"
     );
+
+    // 합친 뒤 worktree와 브랜치를 지운 서브는 원본의 지금 커밋에서 같은 자리에 다시 만들어 연다.
+    ok(&rig, &ws, &main, &["agent", "stop", "golden-gate"]).await;
+    let tree = p.tree_dir(&ws, "golden-gate");
+    let drop_tree = || {
+        let at = tree.to_str().unwrap();
+        git(&rig.proj, &["worktree", "remove", "--force", at]);
+        git(&rig.proj, &["branch", "-D", "ergane/golden-gate"]);
+    };
+    drop_tree();
+    std::fs::write(rig.proj.join("later.txt"), "later\n").unwrap();
+    git(&rig.proj, &["add", "later.txt"]);
+    git(&rig.proj, &["commit", "-qm", "later"]);
+    open(&mut host, &sid).await;
+    assert_eq!(rig.pty.last_plan().cwd, tree);
+    assert!(tree.join("later.txt").is_file());
+
+    // 만들지 못하면 원본 폴더에서 열지 않는다.
+    ok(&rig, &ws, &main, &["agent", "stop", "golden-gate"]).await;
+    drop_tree();
+    std::fs::write(&tree, "").unwrap();
+    let opened = rig.pty.plans().len();
+    let send = ["agent", "send", "golden-gate", "--prompt", "더"];
+    let why = refused(&rig, &ws, &main, &send).await;
+    assert!(
+        why.starts_with(
+            "ergane: golden-gate을 다시 열지 못했다 — golden-gate의 작업 폴더를 다시 만들지 못했다"
+        ),
+        "{why}"
+    );
+    assert_eq!(rig.pty.plans().len(), opened);
 }
 
 // 잡는 결함: (1) 정리가 끝난 서브의 진행 기록이 남는다(영수증을 로그에 남긴 뒤 지우지 않는다). (2) 정리 표시를 남긴 뒤 죽어
