@@ -193,6 +193,49 @@ describe('session list', () => {
     dispose();
   });
 
+  // 잡는 결함: 서브 목록의 '더 보기'가 아무것도 열지 않는다. 보고 있는 탭의 서브가 확인 표시가 지워지는 순간 목록에서 사라진다.
+  // 접었다 펴도 펼친 수가 남는다.
+  it('opens more subs, keeps the viewed one, and starts over after folding them', async () => {
+    vi.resetModules();
+    const sub = (n: number, activity: SessionListItem['activity'] = 'idle') => ({ ...item(n, activity), parentSessionId: 's1' });
+    list = [item(1), sub(2, 'done'), ...Array.from({ length: 8 }, (_, i) => sub(i + 3))];
+    const store = await import('../state/store');
+    const { render } = await import('solid-js/web');
+    const { LeftPanel } = await import('./LeftPanel');
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const dispose = render(() => <LeftPanel />, root);
+    store.openWorkspace('/ws');
+    await flush();
+    await flush();
+    const subs = () => [...root.querySelectorAll<HTMLElement>('.row.child[data-session]')].map((r) => r.dataset.session);
+    const count = () => root.querySelector<HTMLElement>('[data-probe="shell.left.subcount"]')!;
+    const more = () => root.querySelector<HTMLElement>('[data-probe="shell.left.more-subs"]');
+    const first = ['s10', 's9', 's8', 's7', 's6', 's5', 's2'];
+    count().click();
+    await flush();
+    expect(subs()).toEqual(first);
+
+    root.querySelector<HTMLElement>('[data-session="s2"]')!.click();
+    await flush();
+    list = [item(1), ...Array.from({ length: 9 }, (_, i) => sub(i + 2))];
+    await store.refreshSessions('/ws');
+    await flush();
+    expect(subs()).toEqual(first);
+    expect(root.querySelector('[data-session="s2"]')!.classList.contains('sel')).toBe(true);
+
+    more()!.click();
+    await flush();
+    expect(subs()).toHaveLength(9);
+    expect(more()).toBeNull();
+    count().click();
+    await flush();
+    count().click();
+    await flush();
+    expect(subs()).toEqual(first);
+    dispose();
+  });
+
   // 잡는 결함: 왼쪽 패널 오른쪽 가장자리를 끌어도 폭이 바뀌지 않는다(폭이 CSS에 고정).
   it('resizes from its right edge', async () => {
     vi.resetModules();

@@ -317,6 +317,13 @@
 .row.morer:hover {
   color: var(--ink);
 }
+/* 서브 목록의 '더 보기': 서브 줄의 상태 원과 같은 자리에서 시작한다(들여쓰기 안내선은 .row.child의 것). */
+.row.morer.child {
+  padding-left: 45.5px;
+}
+.row.morer.child.deep {
+  padding-left: 65.5px;
+}
 /* 세 하니스가 모두 100%여도(고리 셋·세 자리 숫자 셋) 새로고침·톱니 단추와 함께 왼쪽 패널 최소 폭 264px에 든다.
    18 + 4 + '100%'(약 28) = 50px 단위 셋과 간격 8px 둘 = 166px, 단추 26px 둘, 간격 4px 셋, 안쪽 여백 14 + 6 = 250px. */
 .sfoot {

@@ -5,6 +5,9 @@ import { sessionTitle } from '../state/actions';
 
 /** 워크스페이스마다 처음 보이는 메인 세션 수. 넘는 것은 '더 보기'로 펼친다(다시 접지 않는다). */
 export const MAIN_LIMIT = 6;
+/** 서브 목록에 처음 보이는 수와 '더 보기'로 더 여는 수. */
+export const SUB_LIMIT = 6;
+export const SUB_MORE = 10;
 
 export interface SessionEntry {
   sessionId: string;
@@ -88,26 +91,34 @@ export function subsBelow(entries: readonly SessionEntry[], sessionId: string): 
 export type Row =
   /** `subCount`는 직속 서브 수, `depth`는 메인 0 · 메인의 서브 1 · 오케스트레이터의 서브 2. */
   | { type: 'main' | 'sub'; entry: SessionEntry; activity: SessionActivity; subCount: number; depth: number }
-  | { type: 'more' };
+  /** `parent`가 있으면 그 세션의 서브 목록을 더 여는 줄이고, 없으면 메인 목록의 것이다. */
+  | { type: 'more'; parent?: string; depth?: number };
 
 /**
  * 한 워크스페이스의 줄. 고정한 메인이 먼저 고정한 것부터 맨 위에 모두 오고, 그 밖의 메인은 `showAll`이면 모두, 아니면 MAIN_LIMIT개와 '더 보기'. `expanded`에 든 세션 아래에 서브 줄을 둔다.
+ * 서브는 SUB_LIMIT개와 `expanded`의 값(더 연 수)만큼, 그리고 상태가 있는 것과 `viewed`(보고 있는 탭)인 것을 보이고, 남으면 '더 보기'를 둔다.
  * 줄의 상태는 자기와 그 아래 전부를 모은 값이다.
  */
-export function buildRows(entries: readonly SessionEntry[], showAll: boolean, expanded: ReadonlySet<string>): Row[] {
+export function buildRows(
+  entries: readonly SessionEntry[],
+  showAll: boolean,
+  expanded: ReadonlyMap<string, number>,
+  viewed: (sessionId: string) => boolean = () => false,
+): Row[] {
   const tree = sessionTree(entries);
   const pinned = tree.filter((n) => n.entry.pinnedAt).sort((a, b) => a.entry.pinnedAt!.localeCompare(b.entry.pinnedAt!));
   const mains = tree.filter((n) => !n.entry.pinnedAt);
   const rows: Row[] = [];
+  const activity = (n: SessionNode) => aggregate(visibleActivity(n.entry), below(n).map(visibleActivity));
+  const alwaysShown = (n: SessionNode) => activity(n) !== 'idle' || [n.entry, ...below(n)].some((e) => viewed(e.sessionId));
   const add = (n: SessionNode, depth: number) => {
-    rows.push({
-      type: depth === 0 ? 'main' : 'sub',
-      entry: n.entry,
-      activity: aggregate(visibleActivity(n.entry), below(n).map(visibleActivity)),
-      subCount: n.subs.length,
-      depth,
-    });
-    if (expanded.has(n.entry.sessionId)) for (const s of n.subs) add(s, depth + 1);
+    rows.push({ type: depth === 0 ? 'main' : 'sub', entry: n.entry, activity: activity(n), subCount: n.subs.length, depth });
+    let extra = expanded.get(n.entry.sessionId);
+    if (extra === undefined) return;
+    // 더 연 수는 가려진 줄에만 쓴다. 그래야 누를 때마다 그만큼 늘어난다.
+    const shown = n.subs.filter((s, i) => i < SUB_LIMIT || alwaysShown(s) || extra!-- > 0);
+    for (const s of shown) add(s, depth + 1);
+    if (shown.length < n.subs.length) rows.push({ type: 'more', parent: n.entry.sessionId, depth: depth + 1 });
   };
   for (const m of [...pinned, ...(showAll ? mains : mains.slice(0, MAIN_LIMIT))]) add(m, 0);
   if (!showAll && mains.length > MAIN_LIMIT) rows.push({ type: 'more' });

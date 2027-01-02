@@ -375,7 +375,7 @@ async fn require_sdk() -> AppResult<adb::Sdk> {
 }
 
 async fn running_serial(sdk: &adb::Sdk, device: &DeviceRef) -> AppResult<String> {
-    adb::resolve_serial(sdk, &device.id, device.name.as_deref(), device.physical)
+    adb::resolve_serial(sdk, &device.id, device.name.as_deref())
         .await?
         .ok_or_else(|| {
             AppError::new(UNAVAILABLE, "기기가 켜져 있지 않다").with_text("mobile.off", [])
@@ -396,7 +396,7 @@ async fn mobile_boot(state: &Mobile, device: DeviceRef) -> AppResult<()> {
         }
         Platform::Android => {
             let sdk = require_sdk().await?;
-            if adb::resolve_serial(&sdk, &device.id, device.name.as_deref(), device.physical)
+            if adb::resolve_serial(&sdk, &device.id, device.name.as_deref())
                 .await?
                 .is_some()
             {
@@ -587,8 +587,7 @@ async fn connect(
         Platform::Android => {
             let sdk = require_sdk().await?;
             let Some(serial) =
-                adb::resolve_serial(&sdk, &device.id, device.name.as_deref(), device.physical)
-                    .await?
+                adb::resolve_serial(&sdk, &device.id, device.name.as_deref()).await?
             else {
                 return Err(
                     AppError::new(NOT_FOUND, "기기가 켜져 있지 않다").with_text("mobile.off", [])

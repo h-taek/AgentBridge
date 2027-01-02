@@ -257,16 +257,7 @@ pub async fn list(sdk: &Sdk, booting: &Booting) -> AppResult<Vec<DeviceInfo>> {
 }
 
 /// 기기 참조(시리얼 또는 AVD 이름)를 켜져 있는 기기의 시리얼로 푼다. 켜져 있지 않으면 `None`이다.
-pub async fn resolve_serial(
-    sdk: &Sdk,
-    id: &str,
-    name: Option<&str>,
-    physical: Option<bool>,
-) -> AppResult<Option<String>> {
-    // 실제 휴대폰은 다루지 않는다(spec 6.3). 예전에 저장된 실기기 참조도 찾지 않는다.
-    if physical == Some(true) {
-        return Ok(None);
-    }
+pub async fn resolve_serial(sdk: &Sdk, id: &str, name: Option<&str>) -> AppResult<Option<String>> {
     let running = running_devices(sdk).await?;
     // 에뮬레이터는 AVD 이름이 식별자다. 시리얼(emulator-5554)은 포트 번호라 다시 켜면 다른 AVD의 것이 될 수 있어 믿지 않고, 이름을
     // 모르면 시리얼로 대신하지도 않는다. 꺼진 AVD를 고른 참조는 id가 곧 AVD 이름이다.
@@ -645,19 +636,17 @@ esac"#,
     async fn an_emulator_is_found_by_avd_name_not_by_a_reused_serial() {
         let dir = tempfile::tempdir().unwrap();
         let sdk = two_emulators(dir.path());
-        let found = resolve_serial(&sdk, "emulator-5554", Some("Pixel_8"), None)
+        let found = resolve_serial(&sdk, "emulator-5554", Some("Pixel_8"))
             .await
             .unwrap();
         assert_eq!(found.as_deref(), Some("emulator-5556"));
         // 그 AVD가 떠 있지 않으면 같은 시리얼의 다른 에뮬레이터로 대신하지 않는다.
-        let none = resolve_serial(&sdk, "emulator-5554", Some("Pixel_Gone"), None)
+        let none = resolve_serial(&sdk, "emulator-5554", Some("Pixel_Gone"))
             .await
             .unwrap();
         assert_eq!(none, None);
         // 실제 휴대폰(R58M)은 시리얼로도 찾지 않는다.
-        let phone = resolve_serial(&sdk, "R58M", Some("SM_G"), None)
-            .await
-            .unwrap();
+        let phone = resolve_serial(&sdk, "R58M", Some("SM_G")).await.unwrap();
         assert_eq!(phone, None);
     }
 
@@ -906,29 +895,12 @@ exec sleep 30"#,
         let dir = tempfile::tempdir().unwrap();
         let sdk = two_emulators(dir.path());
         assert_eq!(
-            resolve_serial(&sdk, "emulator-5554", None, None)
-                .await
-                .unwrap(),
+            resolve_serial(&sdk, "emulator-5554", None).await.unwrap(),
             None
         );
-        // 예전에 저장된 실기기 참조는 이름이 떠 있는 에뮬레이터와 같아도 찾지 않는다.
-        for (id, name) in [
-            ("R58M", "Pixel_8"),
-            ("Gone", "Pixel_8"),
-            ("emulator-5556", "Pixel_8"),
-        ] {
-            assert_eq!(
-                resolve_serial(&sdk, id, Some(name), Some(true))
-                    .await
-                    .unwrap(),
-                None,
-                "{id}"
-            );
-        }
+        // 실제 휴대폰은 시리얼과 이름이 맞아도 찾지 않는다.
         assert_eq!(
-            resolve_serial(&sdk, "R58M", Some("R58M"), Some(false))
-                .await
-                .unwrap(),
+            resolve_serial(&sdk, "R58M", Some("R58M")).await.unwrap(),
             None
         );
     }

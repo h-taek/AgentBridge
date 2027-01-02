@@ -88,7 +88,7 @@ fn caller(c: &CliCtx) -> Result<Caller, CoreError> {
 }
 
 fn workspace_path(core: &Core, ws: &str) -> Result<PathBuf, CoreError> {
-    workspace_store::read_workspace(core.paths(), ws, &now_iso())?
+    workspace_store::read_workspace(core.paths(), ws)?
         .workspace_path()
         .map(PathBuf::from)
         .ok_or_else(|| CoreError::failed("이 프로젝트의 폴더 경로를 알 수 없다"))

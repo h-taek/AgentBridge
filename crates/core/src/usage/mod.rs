@@ -6,6 +6,7 @@ mod normalize;
 
 use std::{
     collections::BTreeMap,
+    path::Path,
     pin::Pin,
     sync::{
         Arc, RwLock,
@@ -15,7 +16,7 @@ use std::{
 };
 
 use tokio::{
-    sync::{Mutex, watch},
+    sync::{Mutex, MutexGuard, watch},
     time::Instant,
 };
 
@@ -29,7 +30,7 @@ use crate::{
     paths::HomeEnv,
     proc::{self, QuietError, TimeoutSignal},
     protocol::{ClientKind, Event, Method, UsageResult, methods},
-    registry::{ConnInfo, Ctx, Registry},
+    registry::{BoxFuture, ConnInfo, Ctx, Registry},
     types::{UsageSnapshot, UsageStatus, UsageWindow, UsageWindowId},
 };
 
@@ -145,6 +146,20 @@ impl Renewal {
         read.await
     }
 
+    /// 줄을 잡은 뒤에도 `due`면 갱신하고, 줄을 쥔 채 돌려준다.
+    async fn hold(
+        &self,
+        due: impl Fn() -> bool,
+        run: impl Future<Output = ()>,
+    ) -> MutexGuard<'_, ()> {
+        let guard = self.running.lock().await;
+        if due() {
+            run.await;
+            self.completed.fetch_add(1, Ordering::Release);
+        }
+        guard
+    }
+
     async fn complete_since(&self, observed: u64, run: impl Future<Output = ()>) {
         let _guard = self.running.lock().await;
         if self.epoch() == observed {
@@ -185,10 +200,24 @@ impl UsageView for Store {
                 })
         })
     }
+
+    fn codex_login<'a>(
+        &'a self,
+        version: &'a str,
+        codex_home: &'a Path,
+        expiring: &'a (dyn Fn() -> bool + Send + Sync),
+        command: BoxFuture<'a, Result<tokio::process::Command, CoreError>>,
+    ) -> BoxFuture<'a, Option<MutexGuard<'a, ()>>> {
+        let renewal = &self.renewing[index(Harness::Codex)];
+        let launch = launch_renewal(Harness::Codex, codex_home, version, REFRESH_LIMIT, command);
+        Box::pin(async move { Some(renewal.hold(expiring, launch).await) })
+    }
 }
 
+/// `codex_home`은 만료를 확인하는 codex 홈이다. `command`의 로그인 셸 환경은 `CODEX_HOME`이 다를 수 있어 그 홈을 준다.
 async fn launch_renewal(
     cli: Harness,
+    codex_home: &Path,
     version: &str,
     limit: Duration,
     command: impl Future<Output = Result<tokio::process::Command, CoreError>>,
@@ -218,7 +247,10 @@ async fn launch_renewal(
                 command.args(["--print", "/usage", "--print-timeout", "25s"]);
                 proc::run_quiet_classified(&mut command, None, limit, TimeoutSignal::Kill).await
             }
-            Harness::Codex => codex_app_server::refresh_command(&mut command, version, limit).await,
+            Harness::Codex => {
+                command.env("CODEX_HOME", codex_home);
+                codex_app_server::refresh_command(&mut command, version, limit).await
+            }
             Harness::Opencode | Harness::Hermes => unreachable!("사용량을 조회하지 않는다"),
         };
         result.map_err(|err| match err {
@@ -283,6 +315,7 @@ impl Store {
         }
         launch_renewal(
             cli,
+            &core.home().codex_dir(),
             core.version(),
             REFRESH_LIMIT,
             boxed(|| env_probe::command(cli)),
@@ -528,8 +561,10 @@ mod tests {
         let _scope = tracing::subscriber::set_default(subscriber);
         let limit = Duration::from_secs(5);
 
+        let codex_home = Path::new("/nonexistent");
         launch_renewal(
             Harness::Claude,
+            codex_home,
             "test",
             limit,
             ready(Err(crate::error::CoreError::not_found(
@@ -539,11 +574,12 @@ mod tests {
         .await;
         let mut exits = tokio::process::Command::new("/bin/sh");
         exits.args(["-c", "printf fixture-private-output >&2; exit 9"]);
-        launch_renewal(Harness::Agy, "test", limit, ready(Ok(exits))).await;
+        launch_renewal(Harness::Agy, codex_home, "test", limit, ready(Ok(exits))).await;
         let mut stalls = tokio::process::Command::new("/bin/sh");
         stalls.args(["-c", "exec /bin/sleep 3"]);
         launch_renewal(
             Harness::Codex,
+            codex_home,
             "test",
             Duration::from_millis(100),
             ready(Ok(stalls)),
@@ -632,7 +668,8 @@ mod tests {
                     || async {
                         // Same shape as the real renewal: the login-shell probe
                         // future is about 17 KiB.
-                        launch_renewal(Harness::Codex, "test", REFRESH_LIMIT, async {
+                        let codex_home = home.codex_dir();
+                        launch_renewal(Harness::Codex, &codex_home, "test", REFRESH_LIMIT, async {
                             let pad = [0u8; 17_000];
                             tokio::task::yield_now().await;
                             std::hint::black_box(&pad);
@@ -735,24 +772,38 @@ mod tests {
 
     #[tokio::test]
     async fn overlapping_lookups_share_one_credential_renewal() {
-        use std::{cell::Cell, future::poll_fn, pin::pin, task::Poll};
+        use std::{future::poll_fn, pin::pin, sync::atomic::AtomicBool, task::Poll};
         use tokio::sync::oneshot;
 
-        let renewal = Renewal::default();
+        let store = Store::default();
+        let renewal = &store.renewing[index(Harness::Codex)];
         let observed = renewal.epoch();
-        let refreshed = Cell::new(false);
+        let refreshed = AtomicBool::new(false);
         let (entered, wait_for_entry) = oneshot::channel();
         let (release, wait_for_release) = oneshot::channel();
         tokio::join!(
             renewal.complete_since(observed, async {
                 entered.send(()).unwrap();
                 wait_for_release.await.unwrap();
-                refreshed.set(true);
+                refreshed.store(true, Ordering::SeqCst);
             }),
             async {
                 wait_for_entry.await.unwrap();
+                // 요약의 갱신도 같은 줄에 선다. 이미 갱신됐으면 띄우지 않는다.
+                let mut summary = pin!(async {
+                    let due = || !refreshed.load(Ordering::SeqCst);
+                    let command =
+                        Box::pin(async { panic!("요약은 갱신을 또 띄우지 않는다") });
+                    let codex_home = Path::new("/nonexistent");
+                    store.codex_login("test", codex_home, &due, command).await;
+                });
+                assert!(poll_fn(|cx| Poll::Ready(summary.as_mut().poll(cx).is_pending())).await);
                 let mut joined = pin!(async {
-                    assert!(renewal.read(async { refreshed.get() }).await);
+                    assert!(
+                        renewal
+                            .read(async { refreshed.load(Ordering::SeqCst) })
+                            .await
+                    );
                     renewal
                         .complete_since(observed, async {
                             panic!("the overlapping lookup must reuse the completed renewal");
@@ -761,10 +812,26 @@ mod tests {
                 });
                 assert!(poll_fn(|cx| Poll::Ready(joined.as_mut().poll(cx).is_pending())).await);
                 release.send(()).unwrap();
+                summary.await;
                 joined.await;
-                assert!(refreshed.get());
+                assert!(refreshed.load(Ordering::SeqCst));
             }
         );
+
+        // 요약이 갱신했으면 그 전에 시작한 조회는 갱신을 다시 띄우지 않는다.
+        let observed = renewal.epoch();
+        let command = Box::pin(async { Err(CoreError::failed("시험")) });
+        let codex_home = Path::new("/nonexistent");
+        drop(
+            store
+                .codex_login("test", codex_home, &|| true, command)
+                .await,
+        );
+        renewal
+            .complete_since(observed, async {
+                panic!("the lookup must reuse the summary's renewal");
+            })
+            .await;
     }
 
     #[test]

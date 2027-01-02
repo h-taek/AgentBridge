@@ -75,21 +75,23 @@ async fn new_and_resumed_args_follow_harness_table() {
             }
             "codex" => {
                 assert_eq!(
-                    args[0..2],
+                    args[0..3],
                     [
+                        s("--no-daemon"),
                         s("-c"),
                         format!("sandbox_workspace_write.writable_roots=[\"{root}\"]")
                     ]
                 );
-                assert_eq!(args[2], "-c");
-                assert!(args[3].starts_with("developer_instructions=\"# Ergane"));
+                assert_eq!(args[3], "-c");
+                assert!(args[4].starts_with("developer_instructions=\"# Ergane"));
                 assert_eq!(
-                    args[4..],
+                    args[5..],
                     [
                         s("-c"),
                         s("model=\"m1\""),
                         s("-c"),
                         s("model_reasoning_effort=\"high\""),
+                        s("--"),
                         s("첫 말")
                     ]
                 );
@@ -159,7 +161,11 @@ async fn new_and_resumed_args_follow_harness_table() {
         );
         match harness {
             "claude" => assert_eq!(after(&args, "--resume"), Some(sid.as_str())),
-            "codex" => assert_eq!(after(&args, "resume"), Some(msid.as_str())),
+            "codex" => {
+                assert_eq!(args[0], "--no-daemon");
+                let tail = ["-c", "tui.resume_cwd=\"current\"", "resume", &msid];
+                assert!(args.ends_with(&tail.map(String::from)), "{args:?}");
+            }
             _ => assert_eq!(after(&args, "--conversation"), Some(msid.as_str())),
         }
         a.request("session.detach", json!({ "sessionId": sid }))
@@ -177,7 +183,14 @@ async fn new_and_resumed_args_follow_harness_table() {
         let args = rig.pty.last_plan().args;
         let tail: &[&str] = match harness {
             "claude" => &["--", "더"],
-            "codex" => &["resume", &msid, "더"],
+            "codex" => &[
+                "-c",
+                "tui.resume_cwd=\"current\"",
+                "resume",
+                &msid,
+                "--",
+                "더",
+            ],
             _ => &["-i", "더"],
         };
         assert!(
@@ -1080,254 +1093,40 @@ fn users(p: &std::path::Path) -> Vec<String> {
         .collect()
 }
 
-// 잡는 결함: claude `/clear` 뒤 새 기록(새 session_id·transcript_path)을 읽지 않아 그 뒤 턴이 빠진다. 넘어가며 옛 기록의 남은
-// 꼬리(끊긴 턴)를 버리거나, 새 기록을 옛 읽기 위치부터 읽어 앞 턴을 건너뛰거나, 겹쳐 온 같은 전환 신호로 두 번 넘어가거나,
-// 이어 열기·이름이 `/clear` 전 대화를 가리킨다. 넘어간 뒤 옛 기록을 가리키는 종료 신호(전환 전 예약된 읽기, 뜰 때 따라잡기의
-// turn-signal.json, 세션 끝 읽기)가 새 기록의 읽기 위치를 옛 파일로 덮어 그 뒤 턴이 빠진다. 옛 기록(modelSessionId null)도 같다.
-// 기대값 출처: spec/03 10.3절 'claude 기록 전환', 6.3절 SessionMeta, 7.2절 이어 열기; research/01 2절 `/clear` 훅 순서(2.1.348).
+// 잡는 결함: 첫 종료 신호 전에 닫힌 세션은 읽을 자리를 몰라 그 턴을 잃는다(claude·agy의 시작 표시에 기록 경로가 없다).
+// `/clear` 뒤 종료 신호 없이 닫히면 세션 끝의 읽기와 뜰 때 따라잡기가 앞 대화의 종료 표시를 읽어 새 대화의 턴을 놓친다.
+// 기대값 출처: spec/03 8.1절 '세션 끝에 미완 꼬리 기록', 2.3절 따라잡기, 10.3절.
+// 경우: 시작 신호만 있는 agy, `/clear` 뒤 다른 프로젝트 폴더에 새 기록이 생긴 claude.
 #[tokio::test(flavor = "multi_thread")]
-async fn claude_clear_switches_record() {
+async fn a_turn_without_a_stop_is_read_from_the_start_mark() {
     let rig = Rig::start().await;
     let (mut a, ws) = rig.host(true).await;
-    let (sid, _) = rig.create(&mut a, "claude", json!({})).await;
-    // 옛 TS 기록: claude 세션의 modelSessionId가 null이면 sessionId가 하니스 세션 id다.
-    let patch = SessionPatch {
-        model_session_id: Some(None),
-        ..Default::default()
-    };
-    workspace_store::update_session(&rig.core, &ws, &sid, patch)
-        .await
-        .unwrap();
-    let dir = rig.home.path().join(".claude/projects/-proj");
-    std::fs::create_dir_all(&dir).unwrap();
-    let new1 = "0f8e2d4c-1b3a-4c5d-8e9f-a1b2c3d4e5f6";
-    let new2 = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
-    let (old_p, new1_p, new2_p) = (
-        dir.join(format!("{sid}.jsonl")),
-        dir.join(format!("{new1}.jsonl")),
-        dir.join(format!("{new2}.jsonl")),
-    );
     let turns = rig.core.paths().turns_jsonl(&ws);
-    let ev = |id: &str, p: &std::path::Path| json!({ "session_id": id, "transcript_path": p });
 
-    // `/clear` 전: 한 턴이 끝나고, 다음 턴은 끊겼다(종료 신호 없음). 끊긴 답이 길어 옛 기록이 새 기록 앞부분보다 길다.
+    let (agy, _) = rig.create(&mut a, "agy", json!({})).await;
+    let f = rig.home.path().join("agy.jsonl");
     append(
-        &old_p,
-        &(claude_prompt("u1", "q1") + &claude_answer("a1", true)),
-    );
-    append(
-        &old_p,
-        &json!({"type":"custom-title","customTitle":"옛 이름"}).to_string(),
-    );
-    append(&old_p, "\n");
-    rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(&sid, &old_p))
-        .await;
-    rig.hook(&ws, &sid, "claude", "Stop", ev(&sid, &old_p))
-        .await;
-    until("q1", || lines(&turns) == 1).await;
-    append(
-        &old_p,
-        &(claude_prompt("u2", "q2") + &claude_answer(&"끊긴 답 ".repeat(300), false)),
-    );
-
-    // `/clear` 뒤: 새 기록의 턴은 옛 기록 길이보다 앞에 있고, 뒤에 긴 줄이 붙어 새 기록이 옛 기록보다 길다.
-    append(
-        &new1_p,
-        &(claude_prompt("u3", "q3")
-            + &claude_answer("a3", true)
-            + &json!({"type":"custom-title","customTitle":"새 이름"}).to_string()
+        &f,
+        &(json!({"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"q0"})
+            .to_string()
             + "\n"
-            + &json!({"type":"ai-title","aiTitle":"x".repeat(8000)}).to_string()
+            + &json!({"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","content":"a0"})
+                .to_string()
             + "\n"),
     );
-    let (r1, r2) = tokio::join!(
-        rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(new1, &new1_p)),
-        rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(new1, &new1_p)),
-    );
-    let _ = (r1, r2);
-    rig.hook(&ws, &sid, "claude", "Stop", ev(new1, &new1_p))
-        .await;
-    until("q3", || lines(&turns) == 3).await;
-    assert_eq!(users(&turns), ["q1", "q2", "q3"]);
-    let m = rig.session_json(&ws, &sid);
-    assert_eq!(
-        (
-            m["modelSessionId"].clone(),
-            m["priorModelSessionIds"].clone()
-        ),
-        (json!(new1), json!([sid])),
-        "겹쳐 온 전환 신호에도 한 번만 넘어간다"
-    );
-    until("이름은 새 기록에서 읽는다", || {
-        rig.session_json(&ws, &sid)["title"] == "새 이름"
-    })
-    .await;
-
-    // 넘어가기 전 기록의 늦게 처리된 종료 신호는 되돌리지 않고 종료 표시도 덮지 않는다.
-    let signal = rig.core.paths().turn_signal_json(&ws, &sid);
-    let before = std::fs::read(&signal).unwrap();
-    rig.hook(&ws, &sid, "claude", "Stop", ev(&sid, &old_p))
-        .await;
-    let m = rig.session_json(&ws, &sid);
-    assert_eq!(
-        (
-            m["modelSessionId"].clone(),
-            m["priorModelSessionIds"].clone()
-        ),
-        (json!(new1), json!([sid])),
-        "늦은 옛 신호로 되돌아갔다"
-    );
-    assert_eq!(std::fs::read(&signal).unwrap(), before);
-
-    // 이어 열기는 지금 하니스 세션 id로.
-    a.request("session.detach", json!({ "sessionId": sid }))
-        .await
-        .unwrap();
-    a.request(
-        "session.open",
-        json!({ "sessionId": sid, "cols": 80, "rows": 24 }),
-    )
-    .await
-    .unwrap();
-    assert_eq!(after(&rig.pty.last_plan().args, "--resume"), Some(new1));
-
-    // 두 번째 `/clear`: 전환 신호만 받고 core가 내려간다. turn-signal.json은 앞 기록을 가리킨 채다.
-    append(
-        &new2_p,
-        &(claude_prompt("u4", "q4")
-            + &claude_answer("a4", true)
-            + &json!({"type":"ai-title","aiTitle":"y".repeat(16000)}).to_string()
-            + "\n"),
-    );
-    rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(new2, &new2_p))
-        .await;
-    assert_eq!(
-        rig.session_json(&ws, &sid)["priorModelSessionIds"],
-        json!([sid, new1])
-    );
-    let Rig { home, core, .. } = rig;
-    drop(a);
-    core.shutdown(ergane_core::protocol::CloseReason::Idle)
-        .await;
-    drop(core);
-    let rig = Rig::start_in(home, RigOptions::default()).await;
-    let turns = rig.core.paths().turns_jsonl(&ws);
-    until("q4", || lines(&turns) == 4).await;
-    assert_eq!(users(&turns), ["q1", "q2", "q3", "q4"]);
-
-    // 지금 id의 기록이 없으면 이미 쓴 id(세션 id·앞 id들)가 아닌 새 id로 띄우고, 첫 훅을 기다리지 않고 그 id를 적는다(그
-    // 사이 세션을 지워도 새 기록까지 지우게). 첫 훅은 다시 넘어가지 않는다.
-    std::fs::remove_file(&new2_p).unwrap();
-    let (mut a, _) = rig.host(true).await;
-    a.request(
-        "session.open",
-        json!({ "sessionId": sid, "cols": 80, "rows": 24 }),
-    )
-    .await
-    .unwrap();
-    let args = rig.pty.last_plan().args;
-    assert_eq!(after(&args, "--resume"), None);
-    let fresh = after(&args, "--session-id").unwrap().to_owned();
-    assert!(
-        ![sid.as_str(), new1, new2].contains(&fresh.as_str()),
-        "이미 쓴 id로 띄웠다: {fresh}"
-    );
-    let recorded = || {
-        let m = rig.session_json(&ws, &sid);
-        (
-            m["modelSessionId"].clone(),
-            m["priorModelSessionIds"].clone(),
-        )
-    };
-    let expected = (json!(fresh), json!([sid, new1, new2]));
-    assert_eq!(recorded(), expected, "띄운 직후");
     rig.hook(
         &ws,
-        &sid,
-        "claude",
-        "UserPromptSubmit",
-        ev(&fresh, &dir.join(format!("{fresh}.jsonl"))),
+        &agy,
+        "agy",
+        "PreInvocation",
+        json!({ "conversationId": "g1", "transcriptPath": f }),
     )
     .await;
-    assert_eq!(recorded(), expected, "첫 훅 뒤");
-}
+    a.request("session.detach", json!({ "sessionId": agy }))
+        .await
+        .unwrap();
+    until("agy 세션 끝", || lines(&turns) == 1).await;
 
-// 잡는 결함: `/clear`로 넘어간 뒤 claude 안 `/resume`으로 넘어가기 전 기록에 돌아가면 그 기록의 신호를 모두 늦은 신호로
-// 버려 그 뒤 턴이 빠지거나, 돌아간 기록을 처음부터 다시 읽어 이미 보관된 턴을 다시 쌓는다(중복 거르기는 지금 `turns.jsonl`만
-// 본다). 돌아간 뒤에는 떠나온 기록의 늦은 종료 신호를 버린다.
-// 기대값 출처: spec/03 10.3절 'claude 기록 전환' — 앞 id로 온 턴 시작은 그 기록으로 돌아가는 전환, 그 밖의 신호는 늦은
-// 신호(최종 수정 라운드 2 메인 판정 G1-9), 6.3절 cursor 형식.
-#[tokio::test(flavor = "multi_thread")]
-async fn claude_resume_back_to_cleared_record() {
-    let rig = Rig::start().await;
-    let (mut a, ws) = rig.host(true).await;
-    let (sid, _) = rig.create(&mut a, "claude", json!({})).await;
-    let dir = rig.home.path().join(".claude/projects/-proj");
-    std::fs::create_dir_all(&dir).unwrap();
-    let new = "6f7a8b9c-0d1e-4f2a-8b3c-4d5e6f7a8b9c";
-    let (old_p, new_p) = (
-        dir.join(format!("{sid}.jsonl")),
-        dir.join(format!("{new}.jsonl")),
-    );
-    let ev = |id: &str, p: &std::path::Path| json!({ "session_id": id, "transcript_path": p });
-    let turns = rig.core.paths().turns_jsonl(&ws);
-    let recorded = || {
-        let m = rig.session_json(&ws, &sid);
-        (
-            m["modelSessionId"].clone(),
-            m["priorModelSessionIds"].clone(),
-        )
-    };
-
-    append(
-        &old_p,
-        &(claude_prompt("u1", "q1") + &claude_answer("a1", true)),
-    );
-    rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(&sid, &old_p))
-        .await;
-    rig.hook(&ws, &sid, "claude", "Stop", ev(&sid, &old_p))
-        .await;
-    until("q1", || lines(&turns) == 1).await;
-    // `/clear`.
-    append(
-        &new_p,
-        &(claude_prompt("u2", "q2") + &claude_answer("a2", true)),
-    );
-    rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(new, &new_p))
-        .await;
-    rig.hook(&ws, &sid, "claude", "Stop", ev(new, &new_p)).await;
-    until("q2", || lines(&turns) == 2).await;
-    // 늦게 처리된 앞 기록의 종료 신호는 버린다.
-    rig.hook(&ws, &sid, "claude", "Stop", ev(&sid, &old_p))
-        .await;
-    assert_eq!(recorded(), (json!(new), json!([sid])));
-    // 앞 턴들은 보관 파일로 넘어갔다.
-    std::fs::write(&turns, "").unwrap();
-
-    // `/resume`으로 앞 기록에 돌아가 턴을 잇는다.
-    append(
-        &old_p,
-        &(claude_prompt("u3", "q3") + &claude_answer("a3", true)),
-    );
-    rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(&sid, &old_p))
-        .await;
-    assert_eq!(recorded(), (json!(sid), json!([new])));
-    rig.hook(&ws, &sid, "claude", "Stop", ev(&sid, &old_p))
-        .await;
-    until("q3", || lines(&turns) == 1).await;
-    assert_eq!(users(&turns), ["q3"], "돌아간 기록을 처음부터 다시 읽었다");
-    // 떠나온 기록의 늦은 종료 신호는 버린다.
-    rig.hook(&ws, &sid, "claude", "Stop", ev(new, &new_p)).await;
-    assert_eq!(recorded(), (json!(sid), json!([new])));
-}
-
-// 잡는 결함: `/clear`로 넘어간 뒤 종료 신호가 한 번도 오지 않고 새 기록이 다른 프로젝트 폴더에 생기면, 세션 끝의 읽기와 뜰
-// 때 따라잡기가 읽을 기록을 몰라(받은 경로가 없음, 옛 기록 폴더에서만 찾음) 넘어간 뒤의 턴을 놓친다.
-// 기대값 출처: spec/03 10.3절 'claude 기록 전환', 8.1절 '세션 끝에 미완 꼬리 기록', 2.3절 따라잡기.
-#[tokio::test(flavor = "multi_thread")]
-async fn claude_clear_without_stop_reads_record_in_other_folder() {
-    let rig = Rig::start().await;
-    let (mut a, ws) = rig.host(true).await;
     let (sid, _) = rig.create(&mut a, "claude", json!({})).await;
     let projects = rig.home.path().join(".claude/projects");
     let new = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e";
@@ -1338,14 +1137,15 @@ async fn claude_clear_without_stop_reads_record_in_other_folder() {
     std::fs::create_dir_all(old_p.parent().unwrap()).unwrap();
     std::fs::create_dir_all(new_p.parent().unwrap()).unwrap();
     let ev = |id: &str, p: &std::path::Path| json!({ "session_id": id, "transcript_path": p });
-    let turns = rig.core.paths().turns_jsonl(&ws);
-
     append(
         &old_p,
         &(claude_prompt("u1", "q1") + &claude_answer("a1", true)),
     );
     rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(&sid, &old_p))
         .await;
+    rig.hook(&ws, &sid, "claude", "Stop", ev(&sid, &old_p))
+        .await;
+    until("q1", || lines(&turns) == 2).await;
     append(
         &new_p,
         &(claude_prompt("u2", "q2") + &claude_answer("a2", true)),
@@ -1355,8 +1155,8 @@ async fn claude_clear_without_stop_reads_record_in_other_folder() {
     a.request("session.detach", json!({ "sessionId": sid }))
         .await
         .unwrap();
-    until("세션 끝에 새 기록", || lines(&turns) == 2).await;
-    assert_eq!(users(&turns), ["q1", "q2"]);
+    until("세션 끝에 새 기록", || lines(&turns) == 3).await;
+    assert_eq!(users(&turns), ["q0", "q1", "q2"]);
 
     let Rig { home, core, .. } = rig;
     drop(a);
@@ -1369,8 +1169,160 @@ async fn claude_clear_without_stop_reads_record_in_other_folder() {
     );
     let rig = Rig::start_in(home, RigOptions::default()).await;
     let turns = rig.core.paths().turns_jsonl(&ws);
-    until("뜰 때 따라잡기", || lines(&turns) == 3).await;
-    assert_eq!(users(&turns), ["q1", "q2", "q3"]);
+    until("뜰 때 따라잡기", || lines(&turns) == 4).await;
+    assert_eq!(users(&turns), ["q0", "q1", "q2", "q3"]);
+}
+
+// 잡는 결함: 세션 안에서 띄운 하니스(`claude -p`, `codex exec`, 다른 하니스, 내장 서브에이전트)가 물려받은 환경으로 부른 훅이
+//   바깥 세션의 대화 id나 턴 표시를 바꾼다. 반대로 화면의 신호(entrypoint `cli`, rollout source `cli`)를 버린다.
+// 기대값 출처: spec/03 10.3절, 실측(claude 2.1.358의 `CLAUDE_CODE_ENTRYPOINT`, codex 0.180.0의 `session_meta.source`, agy
+//   1.6.7의 `rootConversationId`).
+// 경우: claude 세션에 `-p`·다른 하니스·서브에이전트의 턴 시작, codex 세션에 id를 확정하기 전과 뒤의 `exec`, 확정한 뒤의
+//   `--ephemeral`(경로 null)과 지금 대화의 경로 없는 종료 신호, agy 서브에이전트.
+#[tokio::test(flavor = "multi_thread")]
+async fn signals_of_a_harness_started_inside_a_session_are_dropped() {
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let msid = |sid: &str| rig.session_json(&ws, sid)["modelSessionId"].clone();
+    let start_mark = |sid: &str| std::fs::read(rig.core.paths().turn_start_json(&ws, sid)).ok();
+    let from_env = async |sid: &str, entrypoint: &str, id: &str| {
+        let mut c = common::Client::connect(&rig.sock()).await;
+        c.hello_hook(&rig.core.paths().workspace_dir(&ws), sid)
+            .await
+            .unwrap();
+        let stdin = json!({ "session_id": id }).to_string();
+        let env = json!({ "CLAUDE_CODE_ENTRYPOINT": entrypoint });
+        let params =
+            json!({ "agent": "claude", "event": "UserPromptSubmit", "stdin": stdin, "env": env });
+        c.request("hook.event", params).await.unwrap();
+    };
+    let inner = "3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a";
+
+    let (claude, _) = rig.create(&mut a, "claude", json!({})).await;
+    from_env(&claude, "cli", &claude).await;
+    let own = start_mark(&claude);
+    assert!(own.is_some(), "화면의 신호를 버렸다");
+    from_env(&claude, "sdk-cli", inner).await;
+    rig.hook(
+        &ws,
+        &claude,
+        "codex",
+        "UserPromptSubmit",
+        json!({ "session_id": inner }),
+    )
+    .await;
+    rig.hook(
+        &ws,
+        &claude,
+        "claude",
+        "UserPromptSubmit",
+        json!({ "session_id": inner, "agent_id": "a1" }),
+    )
+    .await;
+    assert_eq!((msid(&claude), start_mark(&claude)), (json!(claude), own));
+
+    let rollout = |name: &str, source: &str| {
+        let f = rig.home.path().join(name);
+        let meta = json!({ "type": "session_meta", "payload": { "source": source } });
+        std::fs::write(&f, format!("{meta}\n")).unwrap();
+        f
+    };
+    let (screen, exec) = (
+        rollout("screen.jsonl", "cli"),
+        rollout("exec.jsonl", "exec"),
+    );
+    let (codex, _) = rig.create(&mut a, "codex", json!({})).await;
+    let start = async |id: &str, f: &std::path::Path| {
+        let p = json!({ "session_id": id, "transcript_path": f });
+        rig.hook(&ws, &codex, "codex", "UserPromptSubmit", p).await;
+    };
+    start("exec-1", &exec).await;
+    assert_eq!(
+        (msid(&codex), start_mark(&codex)),
+        (Value::Null, None),
+        "id를 확정하기 전"
+    );
+    start("screen-1", &screen).await;
+    let own = start_mark(&codex);
+    start("exec-2", &exec).await;
+    // `--ephemeral`은 rollout을 남기지 않아 경로가 null이다.
+    let none = json!({ "session_id": "exec-3", "transcript_path": null });
+    rig.hook(&ws, &codex, "codex", "UserPromptSubmit", none)
+        .await;
+    assert_eq!((msid(&codex), start_mark(&codex)), (json!("screen-1"), own));
+    let none = json!({ "session_id": "screen-1", "transcript_path": null });
+    rig.hook(&ws, &codex, "codex", "Stop", none).await;
+    assert!(
+        rig.core.paths().hook_error_json(&ws, &codex).exists(),
+        "지금 대화의 신호는 버리지 않는다"
+    );
+
+    let (agy, _) = rig.create(&mut a, "agy", json!({})).await;
+    let invoke = async |id: &str| {
+        let p = json!({ "conversationId": id, "rootConversationId": "root" });
+        rig.hook(&ws, &agy, "agy", "PreInvocation", p).await;
+    };
+    invoke("root").await;
+    let own = start_mark(&agy);
+    invoke("child").await;
+    assert_eq!((msid(&agy), start_mark(&agy)), (json!("root"), own));
+}
+
+// 잡는 결함: agy에서 Esc·Ctrl+C로 멈춘 턴은 훅이 오지 않아 끝나지 않고 쓰다 만 답이 기록되지 않는다 — 턴 시작 훅이 적은 감시
+//   재료(기록 경로·그때 크기)와 감시가 읽는 칸이 어긋나거나, 감시가 활동 판정 주기에 붙지 않는다.
+// 기존 시험이 못 잡는 이유: capture 단위 시험은 기록 읽기 함수만 본다. 시작 훅 → 주기 감시 → 종료 신호 → 턴 기록의 이음은
+//   여기서만 본다.
+// 기대값 출처: spec/03 10.3절 '사용자 중단 · agy', agy 1.6.7 실측(글 쓰는 중 Esc의 `CANCELED` 줄).
+#[tokio::test(flavor = "multi_thread")]
+async fn agy_canceled_turn_is_caught_from_transcript() {
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let (sid, _) = rig.create(&mut a, "agy", json!({})).await;
+    let f = rig.home.path().join("canceled.jsonl");
+    append(
+        &f,
+        &(json!({"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"q1"})
+            .to_string()
+            + "\n"),
+    );
+    rig.hook(
+        &ws,
+        &sid,
+        "agy",
+        "PreInvocation",
+        json!({ "conversationId": "g1", "transcriptPath": f }),
+    )
+    .await;
+    append(
+        &f,
+        &(json!({"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","status":"CANCELED","content":"쓰다 만"})
+            .to_string()
+            + "\n"),
+    );
+
+    let turns = rig.core.paths().turns_jsonl(&ws);
+    for _ in 0..150 {
+        if lines(&turns) == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let signal: Value = serde_json::from_slice(
+        &std::fs::read(rig.core.paths().turn_signal_json(&ws, &sid))
+            .expect("15초 안에 중단 신호가 오지 않았다"),
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            signal["event"].clone(),
+            signal["complete"].clone(),
+            signal["failed"].clone()
+        ),
+        (json!("canceled"), json!(true), json!(false))
+    );
+    let turn: Value =
+        serde_json::from_str(std::fs::read_to_string(&turns).unwrap().trim()).unwrap();
+    assert_eq!(turn["assistantBody"], "쓰다 만");
 }
 
 // 잡는 결함: 하니스에 이름을 넣지 못했을 때, 하니스 이름을 읽지 못한 것(권한 오류)을 '이름 없음'으로 보고 표시 이름을 지운 채
@@ -1415,14 +1367,11 @@ async fn rename_failure_keeps_title_when_harness_name_is_unreadable() {
     assert_eq!(rig.session_json(&ws, &sid)["title"], "새 이름");
 }
 
-// 잡는 결함: 업그레이드 전 숫자만 있는 cursor가 옛 기록의 끝에 있으면 `/clear` 전환이 그 숫자에 옛 기록 id를 붙이지 않아,
-// 새 기록을 옛 기록의 위치부터 읽어 앞 턴을 건너뛰고 `/resume`으로 돌아갈 옛 기록의 위치도 잃는다. 이어 열 기록이 없어 새
-// id를 적을 때(`adopt`)도 같다. 그리고 `/clear` 뒤 `/resume`으로 돌아온 기록이 없어졌을 때 이미 쓴 그 id(세션 id)로 다시
-// 띄운다.
-// 기대값 출처: spec/03 6.3절 cursor 형식(숫자만 있는 옛 값은 지금 기록의 위치), 10.3절 claude 기록 전환, 7.2절 '기록 파일이
-// 없어 새로 띄우면 새 UUID'.
+// 잡는 결함: 0.13.0의 읽기 위치를 못 읽어 이미 기록(압축)한 턴을 다시 쌓거나, 숫자만 있는 옛 값이 `/clear`·새 id 뒤의 새
+// 대화에 대어져 새 대화의 앞 턴을 건너뛴다. 그리고 이어 열 기록이 없을 때 이미 쓴 id로 띄우거나 새 id를 첫 훅 전에 적지 않는다.
+// 기대값 출처: spec/03 6.3절 cursor 형식(숫자만 있는 옛 값은 지금 대화의 위치), 7.2절 '기록 파일이 없어 새로 띄우면 새 UUID'.
 #[tokio::test(flavor = "multi_thread")]
-async fn claude_legacy_numeric_cursor_and_used_id_after_resume() {
+async fn cursor_values_from_before_the_upgrade_are_read() {
     let rig = Rig::start().await;
     let (mut a, ws) = rig.host(true).await;
     let (sid, _) = rig.create(&mut a, "claude", json!({})).await;
@@ -1436,54 +1385,47 @@ async fn claude_legacy_numeric_cursor_and_used_id_after_resume() {
     let ev = |id: &str, p: &std::path::Path| json!({ "session_id": id, "transcript_path": p });
     let turns = rig.core.paths().turns_jsonl(&ws);
     let cursors = rig.core.paths().transcript_cursors(&ws);
-    // 업그레이드 전 core가 남긴 값: 지금 기록(세션 id의 기록) 끝의 숫자.
-    let legacy = |p: &std::path::Path| {
-        let end = std::fs::metadata(p).unwrap().len();
-        std::fs::write(&cursors, format!("{{\"{sid}\":{end}}}")).unwrap();
+    let end = |p: &std::path::Path| std::fs::metadata(p).unwrap().len();
+    // 기록의 첫 턴이 옛 위치보다 앞에 있고 전체는 옛 위치보다 길다.
+    let record = |id: &str, q: &str| {
+        claude_prompt(id, q)
+            + &claude_answer("답", true)
+            + &json!({"type":"ai-title","aiTitle":"x".repeat(4000)}).to_string()
+            + "\n"
     };
-    let long_tail = || json!({"type":"ai-title","aiTitle":"x".repeat(4000)}).to_string() + "\n";
 
+    // q1은 0.13.0이 기록했고 압축이 가져갔다.
     append(
         &old_p,
         &(claude_prompt("u1", "q1") + &claude_answer("a1", true)),
     );
+    let value = json!({ "modelSessionId": sid, "offset": end(&old_p), "priorOffsets": { new: 3 } });
+    std::fs::write(&cursors, json!({ &sid: value }).to_string()).unwrap();
+    append(
+        &old_p,
+        &(claude_prompt("u2", "q2") + &claude_answer("a2", true)),
+    );
     rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(&sid, &old_p))
         .await;
     rig.hook(&ws, &sid, "claude", "Stop", ev(&sid, &old_p))
         .await;
-    until("q1", || lines(&turns) == 1).await;
-    legacy(&old_p);
+    until("q2", || lines(&turns) == 1).await;
+    assert_eq!(users(&turns), ["q2"], "이미 기록한 턴을 다시 쌓았다");
 
-    // `/clear`: 새 기록의 턴은 옛 기록 길이보다 앞에 있다.
-    append(
-        &new_p,
-        &(claude_prompt("u2", "q2") + &claude_answer("a2", true) + &long_tail()),
-    );
+    // 숫자만 있는 값에서 `/clear`.
+    std::fs::write(&cursors, json!({ &sid: end(&old_p) }).to_string()).unwrap();
+    append(&new_p, &record("u3", "q3"));
     rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(new, &new_p))
         .await;
     rig.hook(&ws, &sid, "claude", "Stop", ev(new, &new_p)).await;
-    until("새 기록의 첫 턴", || lines(&turns) == 2).await;
-    assert_eq!(users(&turns), ["q1", "q2"]);
+    until("새 대화의 첫 턴", || lines(&turns) == 2).await;
 
-    // 앞 턴들은 보관 파일로 넘어갔다. `/resume`으로 옛 기록에 돌아가면 옛 기록의 끝부터 잇는다.
-    std::fs::write(&turns, "").unwrap();
-    append(
-        &old_p,
-        &(claude_prompt("u3", "q3") + &claude_answer("a3", true)),
-    );
-    rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(&sid, &old_p))
-        .await;
-    rig.hook(&ws, &sid, "claude", "Stop", ev(&sid, &old_p))
-        .await;
-    until("q3", || lines(&turns) == 1).await;
-    assert_eq!(users(&turns), ["q3"], "옛 기록을 처음부터 다시 읽었다");
-
-    // 돌아온 기록이 없어졌다. 숫자 cursor가 다시 그 기록 끝을 가리킨다.
+    // 숫자만 있는 값에서 이어 열 기록이 없어 새 id로 띄운다.
     a.request("session.detach", json!({ "sessionId": sid }))
         .await
         .unwrap();
-    legacy(&old_p);
-    std::fs::remove_file(&old_p).unwrap();
+    std::fs::write(&cursors, json!({ &sid: end(&new_p) }).to_string()).unwrap();
+    std::fs::remove_file(&new_p).unwrap();
     a.request(
         "session.open",
         json!({ "sessionId": sid, "cols": 80, "rows": 24 }),
@@ -1497,11 +1439,13 @@ async fn claude_legacy_numeric_cursor_and_used_id_after_resume() {
         ![sid.as_str(), new].contains(&fresh.as_str()),
         "이미 쓴 id로 띄웠다: {fresh}"
     );
-    let fresh_p = dir.join(format!("{fresh}.jsonl"));
-    append(
-        &fresh_p,
-        &(claude_prompt("u4", "q4") + &claude_answer("a4", true) + &long_tail()),
+    assert_eq!(
+        rig.session_json(&ws, &sid)["modelSessionId"],
+        json!(fresh),
+        "띄운 직후 적는다"
     );
+    let fresh_p = dir.join(format!("{fresh}.jsonl"));
+    append(&fresh_p, &(record("u4", "q4") + &record("u5", "q5")));
     rig.hook(
         &ws,
         &sid,
@@ -1512,15 +1456,15 @@ async fn claude_legacy_numeric_cursor_and_used_id_after_resume() {
     .await;
     rig.hook(&ws, &sid, "claude", "Stop", ev(&fresh, &fresh_p))
         .await;
-    until("새 id 기록의 첫 턴", || lines(&turns) == 2).await;
-    assert_eq!(users(&turns), ["q3", "q4"]);
+    until("새 id 기록의 턴", || lines(&turns) == 4).await;
+    assert_eq!(users(&turns), ["q2", "q3", "q4", "q5"]);
 }
 
-// 잡는 결함: 넘어가기 전 기록의 종료 신호가 지금 id를 줄 밖에서 읽은 뒤 멈춘 사이 새 기록으로 넘어가고 새 기록의 종료 표시가
-// 쓰이면, 다시 돈 옛 신호가 늦은 신호 판정을 건너뛰고 `turn-signal.json`을 옛 기록으로 덮는다(뜰 때 따라잡기가 옛 신호를 읽는다).
-// 기대값 출처: spec/03 10.3절 — 넘어가기 전 id로 온 턴 시작 아닌 신호는 버린다.
+// 잡는 결함: `/clear` 뒤 늦게 처리된 앞 대화의 종료 신호가 종료 표시를 써 도는 새 턴이 끝난 것으로 보이거나, 지금 id가 앞 대화로
+// 돌아간다. 새 대화로 넘어가며 앞 대화에서 아직 읽지 않은 마지막 답을 잃는다.
+// 기대값 출처: spec/03 10.3절 — 지금 도는 턴과 다른 대화의 종료 신호는 그 턴을 끝내지 않는다.
 #[tokio::test(flavor = "multi_thread")]
-async fn paused_old_stop_does_not_overwrite_new_signal() {
+async fn a_late_stop_of_the_left_conversation_is_dropped() {
     let rig = Arc::new(Rig::start().await);
     let (mut a, ws) = rig.host(true).await;
     let (sid, _) = rig.create(&mut a, "claude", json!({})).await;
@@ -1532,6 +1476,7 @@ async fn paused_old_stop_does_not_overwrite_new_signal() {
         dir.join(format!("{new}.jsonl")),
     );
     let ev = |id: &str, p: &std::path::Path| json!({ "session_id": id, "transcript_path": p });
+    let turns = rig.core.paths().turns_jsonl(&ws);
     append(
         &old_p,
         &(claude_prompt("u1", "q1") + &claude_answer("a1", true)),
@@ -1543,7 +1488,7 @@ async fn paused_old_stop_does_not_overwrite_new_signal() {
     rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(&sid, &old_p))
         .await;
 
-    // 옛 기록의 종료 신호가 지금 id(옛 id)를 읽은 뒤 멈춘다.
+    // 옛 대화의 종료 신호가 세션 기록을 읽은 뒤 멈춘다.
     let pause = Arc::new(ergane_core::capture::HookPause::default());
     ergane_core::capture::set_pause(&rig.core, Some(pause.clone()));
     let (r2, ws2, sid2, old2) = (rig.clone(), ws.clone(), sid.clone(), old_p.clone());
@@ -1555,24 +1500,63 @@ async fn paused_old_stop_does_not_overwrite_new_signal() {
     ergane_core::capture::set_pause(&rig.core, None);
     rig.hook(&ws, &sid, "claude", "UserPromptSubmit", ev(new, &new_p))
         .await;
-    rig.hook(&ws, &sid, "claude", "Stop", ev(new, &new_p)).await;
-    let signal = rig.core.paths().turn_signal_json(&ws, &sid);
-    let signal_id = || {
-        serde_json::from_slice::<Value>(&std::fs::read(&signal).unwrap()).unwrap()["sessionId"]
-            .clone()
-    };
-    assert_eq!(signal_id(), json!(new));
+    assert_eq!(users(&turns), ["q1"], "넘어가기 전에 앞 대화를 마감한다");
     pause.release.notify_one();
     late.await.unwrap();
-    assert_eq!(signal_id(), json!(new), "늦은 옛 신호가 종료 표시를 덮었다");
-    let m = rig.session_json(&ws, &sid);
-    assert_eq!(
-        (
-            m["modelSessionId"].clone(),
-            m["priorModelSessionIds"].clone()
-        ),
-        (json!(new), json!([sid]))
+    assert!(
+        !rig.core.paths().turn_signal_json(&ws, &sid).exists(),
+        "늦은 옛 신호가 새 턴의 종료 표시를 썼다"
     );
+    assert_eq!(rig.session_json(&ws, &sid)["modelSessionId"], new);
+    rig.hook(&ws, &sid, "claude", "Stop", ev(new, &new_p)).await;
+    until("새 턴", || lines(&turns) == 2).await;
+    assert_eq!(users(&turns), ["q1", "q2"]);
+}
+
+// 잡는 결함: 다른 탭의 대화를 `/resume`으로 연 세션이 그 id를 가져가 두 탭이 같은 대화를 가리킨다. codex·agy의 첫 확정이 다른
+// 워크스페이스 세션의 대화를 잡는다. 다른 워크스페이스 파일 하나가 깨져 모든 세션의 대화 id가 더는 바뀌지 않는다.
+// 기대값 출처: spec/03 10.3절 '다른 Ergane 세션의 대화면 바꾸지 않는다'(모든 워크스페이스).
+#[tokio::test(flavor = "multi_thread")]
+async fn another_sessions_conversation_is_not_taken() {
+    let rig = Rig::start().await;
+    let (mut a, ws) = rig.host(true).await;
+    let (x, _) = rig.create(&mut a, "claude", json!({})).await;
+    let (y, _) = rig.create(&mut a, "claude", json!({})).await;
+    rig.hook(
+        &ws,
+        &y,
+        "claude",
+        "UserPromptSubmit",
+        json!({ "session_id": x }),
+    )
+    .await;
+    assert_eq!(rig.session_json(&ws, &y)["modelSessionId"], y);
+
+    let theirs = "01a292e9-35c0-7f83-9958-c95ae9276492";
+    let now = ergane_core::fsutil::now_iso();
+    let mut doc = workspace_store::new_doc("other", "/other", &now);
+    let init = workspace_store::SessionInit::new(
+        "5a5b5c5d-1111-4222-8333-444455556666",
+        ergane_core::harness::Harness::Codex,
+        ergane_core::types::SessionKind::Cli,
+    );
+    doc.add_session(&init, &now).unwrap();
+    let patch = SessionPatch {
+        model_session_id: Some(Some(theirs.to_owned())),
+        ..Default::default()
+    };
+    doc.update_session("5a5b5c5d-1111-4222-8333-444455556666", &patch, &now)
+        .unwrap();
+    workspace_store::write_workspace(rig.core.paths(), "other", &doc).unwrap();
+    let (z, _) = rig.create(&mut a, "codex", json!({})).await;
+    rig.hook(&ws, &z, "codex", "Stop", json!({ "session_id": theirs }))
+        .await;
+    assert_eq!(rig.session_json(&ws, &z)["modelSessionId"], Value::Null);
+
+    std::fs::write(rig.core.paths().workspace_json("other"), "{").unwrap();
+    rig.hook(&ws, &z, "codex", "Stop", json!({ "session_id": theirs }))
+        .await;
+    assert_eq!(rig.session_json(&ws, &z)["modelSessionId"], theirs);
 }
 
 // 잡는 결함: 이어 열 기록이 없어 새로 발급한 claude id를 세션 기록에 적지 못해도 이어 열기를 성공으로 답해, 첫 훅 전에 세션을
@@ -1626,14 +1610,7 @@ async fn open_fails_when_fresh_claude_id_is_not_recorded() {
         "새 id로 띄운 경우다"
     );
     assert!(rig.pty.last().fake().was_terminated(), "띄운 PTY를 남겼다");
-    let m = rig.session_json(&ws, &sid);
-    assert_eq!(
-        (
-            m["modelSessionId"].clone(),
-            m["priorModelSessionIds"].clone()
-        ),
-        (json!(new), json!([sid]))
-    );
+    assert_eq!(rig.session_json(&ws, &sid)["modelSessionId"], new);
 }
 
 // 잡는 결함: 켜진 claude 세션에 소켓으로 이름을 넣은 뒤 3초 안에 기록에서 그 이름을 확인하지 못해도 성공으로 보아, 넣지 못한
@@ -1668,7 +1645,8 @@ async fn claude_socket_rename_without_confirmation_fails() {
         json!({ "sessionId": sid, "messagingSocketPath": sock }).to_string(),
     )
     .unwrap();
-    std::fs::write(sessions.join(format!("{pid}.k.key")), "tok").unwrap();
+    let key = json!({ "peerToken": "tok" }).to_string();
+    std::fs::write(sessions.join(format!("{pid}.k.key")), key).unwrap();
 
     let r = a
         .request(

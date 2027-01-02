@@ -66,6 +66,7 @@ fn ctx(detail: AssistantDetail, turn_closed: bool) -> ReaderCtx {
     ReaderCtx {
         workspace_id: "w1".into(),
         session_id: "s1".into(),
+        conversation: "s1".into(),
         detail,
         turn_closed,
     }
@@ -124,7 +125,7 @@ fn split_reads_match_ts() {
     }
 }
 
-/// cursor 파일 글에서 claude 값(`{ modelSessionId, offset }`)을 위치 숫자로 바꾼 글(옛 TS 형식).
+/// cursor 파일 글에서 값(`{ modelSessionId, offset }`)을 위치 숫자로 바꾼 글(옛 TS 형식).
 fn offsets_only(v: Value) -> Value {
     let Value::String(text) = v else { return v };
     let mut m: serde_json::Map<String, Value> = serde_json::from_str(&text).unwrap();
@@ -169,7 +170,7 @@ fn stepwise_ticks_match_ts() {
                     step["turns"],
                     "{name} closed={closed} {k}줄 turns"
                 );
-                // claude cursor는 기록 id를 함께 적는다(`{ modelSessionId, offset }`). 위치만 옛 TS와 견준다.
+                // cursor는 대화 id를 함께 적는다(`{ modelSessionId, offset }`). 위치만 옛 TS와 견준다.
                 assert_eq!(
                     offsets_only(read(&place.cursors)),
                     step["cursors"],

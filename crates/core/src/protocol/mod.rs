@@ -315,7 +315,8 @@ pub struct SessionCreateParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub prompt: Option<String>,
-    /// 첫 지시와 함께 내용까지 보낼 파일의 절대 경로. opencode만 쓴다(spec/03 7.7절).
+    /// 첫 지시와 함께 내용까지 보낼 파일의 절대 경로. opencode는 서버 API의 첨부로 보내고(spec/03 7.7절), codex는 `--image`로
+    /// 넘기므로 그림만 받는다(spec/02 6.2절). 다른 하니스는 쓰지 않는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub files: Option<Vec<String>>,
@@ -1381,7 +1382,7 @@ impl CliRunResult {
     }
 }
 
-/// 훅 헬퍼가 함께 보내는 세션 id 폴백용 환경 변수.
+/// 훅 헬퍼가 함께 보내는 환경 변수.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
 pub struct HookEnv {
     #[serde(
@@ -1398,6 +1399,14 @@ pub struct HookEnv {
     )]
     #[ts(optional)]
     pub antigravity_conversation_id: Option<String>,
+    /// claude의 진입 방식. 화면은 `cli`, `claude -p`는 `sdk-cli`다.
+    #[serde(
+        rename = "CLAUDE_CODE_ENTRYPOINT",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    pub claude_code_entrypoint: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -1480,6 +1489,10 @@ pub struct SessionExitParams {
     pub session_id: String,
     /// 종료 코드. 신호로 끝났으면 128 + 신호 번호.
     pub code: i32,
+    /// 프로세스가 스스로 끝났다. 우리가 끝낸 것(탭 닫기 · `agent stop` · `session.end` 등)이면 없다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub spontaneous: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

@@ -14,11 +14,14 @@ use crate::{harness::Harness, proc, registry::Registry};
 pub type ShellEnv = BTreeMap<String, String>;
 
 const LIMIT: Duration = Duration::from_secs(5);
-const KEEP_OUT: [&str; 4] = [
+/// 자식에 넘기지 않는 변수. API 키·지시 덮어쓰기 넷과 `CLAUDE_CODE_ENTRYPOINT`다 — claude 화면은 물려받은 값을 바꾸지 않아,
+/// `claude -p`에서 온 `sdk-cli`가 남으면 그 세션의 훅 신호를 모두 버린다.
+const KEEP_OUT: [&str; 5] = [
     "OPENAI_API_KEY",
     "GEMINI_API_KEY",
     "GOOGLE_API_KEY",
     "GEMINI_SYSTEM_MD",
+    "CLAUDE_CODE_ENTRYPOINT",
 ];
 /// 읽은 로그인 셸 환경을 다시 쓰는 시간(spec/03 3.1절). 셸 설정을 바꾼 뒤 core를 내리지 않아도 반영된다.
 const ENV_TTL: Duration = Duration::from_secs(60);
@@ -155,7 +158,7 @@ fn absolute_executable(text: &str) -> Option<PathBuf> {
     valid.then_some(path)
 }
 
-/// A harness command for headless runs: the login environment without the four API overrides and
+/// A harness command for headless runs: the login environment without the `KEEP_OUT` variables and
 /// without the session identity variables.
 pub async fn command(harness: Harness) -> Result<Command, crate::error::CoreError> {
     let path = resolve(harness).await.ok_or_else(|| {
@@ -174,7 +177,7 @@ mod tests {
     #[test]
     fn child_environment_filters_keys_and_keeps_values_with_equals() {
         let env = child_env(parse_env(
-            "a banner\n=bad\nPATH=/bin:/usr/bin\nCUSTOM=a=b\nTERM=dumb\nOPENAI_API_KEY=one\nGEMINI_API_KEY=two\nGOOGLE_API_KEY=three\nGEMINI_SYSTEM_MD=four\n",
+            "a banner\n=bad\nPATH=/bin:/usr/bin\nCUSTOM=a=b\nTERM=dumb\nOPENAI_API_KEY=one\nGEMINI_API_KEY=two\nGOOGLE_API_KEY=three\nGEMINI_SYSTEM_MD=four\nCLAUDE_CODE_ENTRYPOINT=sdk-cli\n",
         ));
         assert_eq!(
             env,

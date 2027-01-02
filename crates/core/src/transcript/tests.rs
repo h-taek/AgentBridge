@@ -230,6 +230,13 @@ async fn session_end_records_tail_and_moves_cursor() {
         ids(&turns).is_empty(),
         "완료 표시 없는 꼬리는 기록하지 않는다"
     );
+    // 세션 끝의 읽기는 훅 처리가 쓴 턴 표시의 기록을 읽는다.
+    std::fs::create_dir_all(r.core.paths().session_dir("w1", "s1")).unwrap();
+    std::fs::write(
+        r.core.paths().turn_signal_json("w1", "s1"),
+        json!({ "transcriptPath": r.transcript, "complete": true, "at": 1 }).to_string(),
+    )
+    .unwrap();
 
     r.rec
         .session_ended(r.core.clone(), t.clone())
@@ -339,7 +346,7 @@ async fn catch_up_records_completed_turns() {
     signal("sh", &sh, 1);
 
     catch_up_with(r.core.clone(), recording(&r.chatted)).await;
-    assert_eq!(ids(&p.turns_jsonl("w1")), ["claude:u1", "agy:a2#0"]);
+    assert_eq!(ids(&p.turns_jsonl("w1")), ["claude:u1", "agy:n#0"]);
     assert!(
         ids(&p.session_turns_jsonl("w1", "a1")).is_empty(),
         "신호 뒤 시작한 agy 턴은 닫지 않는다"
@@ -364,6 +371,7 @@ fn retry_after_torn_append_keeps_turn_and_cursor() {
         ctx: ReaderCtx {
             workspace_id: "w1".into(),
             session_id: "s1".into(),
+            conversation: "s1".into(),
             detail: crate::types::AssistantDetail::Compact,
             turn_closed: true,
         },
@@ -495,6 +503,7 @@ fn newline_only_loss_keeps_complete_turn() {
         ctx: ReaderCtx {
             workspace_id: "w1".into(),
             session_id: "s1".into(),
+            conversation: "s1".into(),
             detail: crate::types::AssistantDetail::Compact,
             turn_closed: true,
         },
@@ -585,72 +594,4 @@ async fn rotation_waits_while_compaction_is_in_progress() {
         .await
         .unwrap();
     until("다음 턴에 회전", || archived() == 1).await;
-}
-
-// 잡는 결함: `/clear` 전환이 읽기 위치를 0으로 먼저 쓴 뒤 세션 기록(`workspace.json`) 쓰기에서 실패하면, 지금 id는 옛 기록
-// 그대로인데 읽기 위치가 0이라 다음 전환 시도가 옛 기록을 처음부터 다시 읽어 이미 보관(압축·회전)된 턴을 다시 쌓는다(중복
-// 거르기는 지금 `turns.jsonl`만 본다). 기록 쓰기만 실패시키려고 `workspace.json`에 변경 불가 표시를 건다(macOS).
-// 기대값 출처: spec/03 10.3절(옛 기록의 남은 꼬리만 마감하고 새 기록은 처음부터 읽는다), 8.1절 중복 방지.
-#[cfg(target_os = "macos")]
-#[tokio::test(flavor = "multi_thread")]
-async fn failed_clear_switch_does_not_reread_archived_turns() {
-    let r = rig().await;
-    let sid = "4d5e6f7a-8b9c-4d0e-9f1a-2b3c4d5e6f7a";
-    let new = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b";
-    crate::workspace_store::add_session(
-        &r.core,
-        "w1",
-        crate::workspace_store::SessionInit::new(sid, Harness::Claude, SessionKind::Cli),
-    )
-    .await
-    .unwrap();
-    let dir = r._home.path().join(".claude/projects/-proj");
-    std::fs::create_dir_all(&dir).unwrap();
-    let (old_p, new_p) = (
-        dir.join(format!("{sid}.jsonl")),
-        dir.join(format!("{new}.jsonl")),
-    );
-    let t = target(sid, Harness::Claude, None);
-    let turns = r.core.paths().turns_jsonl("w1");
-    append(&old_p, &(user("q1", "u1") + &answer("a1", "end_turn")));
-    r.rec
-        .turn_ended(r.core.clone(), t.clone(), stop(&old_p, true))
-        .await
-        .unwrap();
-    until("q1", || ids(&turns) == ["claude:u1"]).await;
-    assert!(scheduled_reads_done(&r, sid).await);
-    // q1은 보관 파일로 넘어갔다.
-    std::fs::write(&turns, "").unwrap();
-    append(&new_p, &(user("q2", "u2") + &answer("a2", "end_turn")));
-
-    let ws_json = r.core.paths().workspace_json("w1");
-    let chflags = |flag: &str| {
-        assert!(
-            std::process::Command::new("/usr/bin/chflags")
-                .args([flag, ws_json.to_str().unwrap()])
-                .status()
-                .unwrap()
-                .success()
-        );
-    };
-    chflags("uchg");
-    let failed = switch_claude_record(&r.core, &t, new, Some(&new_p), true, None).await;
-    chflags("nouchg");
-    assert!(failed.is_err(), "기록 쓰기가 실패해야 한다: {failed:?}");
-    assert_eq!(
-        switch_claude_record(&r.core, &t, new, Some(&new_p), true, None)
-            .await
-            .unwrap()
-            .state,
-        ClaudeRecord::Switched
-    );
-    assert!(ids(&turns).is_empty(), "보관된 옛 턴을 다시 쌓았다");
-    r.rec
-        .turn_ended(r.core.clone(), t, stop(&new_p, true))
-        .await
-        .unwrap();
-    until("새 기록은 처음부터", || {
-        ids(&turns) == ["claude:u2"]
-    })
-    .await;
 }

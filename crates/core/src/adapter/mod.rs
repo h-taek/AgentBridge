@@ -78,7 +78,7 @@ pub struct LaunchReq {
     /// 새 세션 이름(claude는 `--name`으로, codex·agy는 하니스 세션이 생긴 뒤 넣는다).
     pub title: Option<String>,
     pub prompt: Option<String>,
-    /// 첫 지시와 함께 보낼 파일(opencode).
+    /// 첫 지시와 함께 보낼 파일. opencode는 서버 API의 첨부, codex는 `--image`(화면이 그림만 준다).
     pub files: Vec<String>,
     pub cols: u16,
     pub rows: u16,
@@ -203,7 +203,7 @@ pub async fn plan(
         req.model_session_id = Some(chat.id);
         hermes_home = Some(chat.home);
     } else {
-        crate::install::prepare_for_session(core, harness, Some(&req.cwd)).await;
+        crate::install::prepare_for_session(core, harness).await;
     }
     let req = &req;
     let instructions = instruction_args(core, harness, req, &ws_dir, &cli).await;
@@ -422,6 +422,11 @@ pub fn build_args(home: &HomeEnv, harness: Harness, i: &ArgsInput<'_>) -> BuiltA
         }
         Harness::Codex => {
             a.extend(i.user.iter().cloned());
+            // 화면을 닫아도 공용 데몬이 남지 않게 늘 붙인다. 사용자가 이미 적었으면 codex가 되풀이를 거절하므로 한 번만 붙인다.
+            // 이 옵션은 하위 명령(`resume`)과 지시문 앞에서만 받는다(exec 같은 하위 명령 뒤에서는 거절한다, 실측).
+            if !i.user.iter().any(|u| u == "--no-daemon") {
+                a.push("--no-daemon".into());
+            }
             a.extend(writable_roots_args(
                 i.storage_root,
                 &codex_writable_roots(home),
@@ -429,7 +434,11 @@ pub fn build_args(home: &HomeEnv, harness: Harness, i: &ArgsInput<'_>) -> BuiltA
             a.extend(i.instructions.iter().cloned());
             a.extend(model);
             match (&req.model_session_id, req.resume) {
-                (Some(thread), true) => a.extend(["resume".into(), thread.clone()]),
+                (Some(thread), true) => {
+                    // 대화를 시작한 폴더와 지금 폴더가 다르면 codex가 고르기 화면을 띄우고 지시를 받지 않는다. 지금 폴더를 쓰게 한다.
+                    a.extend(["-c".into(), "tui.resume_cwd=\"current\"".into()]);
+                    a.extend(["resume".into(), thread.clone()]);
+                }
                 (None, true) => {
                     tracing::warn!(
                         session = req.session_id,
@@ -438,8 +447,13 @@ pub fn build_args(home: &HomeEnv, harness: Harness, i: &ArgsInput<'_>) -> BuiltA
                 }
                 _ => {}
             }
+            // 첫 지시의 `@경로`는 글자로만 가고 그림은 `--image`로만 붙는다. 그 옵션은 값을 여러 개 받으므로 지시 앞에 `--`를
+            // 둔다.
+            for file in &req.files {
+                a.extend(["--image".into(), file.clone()]);
+            }
             if let Some(p) = prompt {
-                a.push(p.into());
+                a.extend(["--".into(), p.into()]);
             }
         }
         Harness::Agy => {
@@ -645,5 +659,87 @@ mod tests {
             parse_writable_roots("sandbox_workspace_write.writable_roots = [\"/d\"]\n"),
             ["/d"]
         );
+    }
+
+    // 잡는 결함: codex 세션이 `--no-daemon` 없이 떠서 화면을 닫아도 공용 데몬이 남거나, 이어 열 때 작업 폴더가 옮겨졌으면 고르기
+    // 화면이 떠 지시가 가지 않는다. 옵션을 위치 인자(지시문) 뒤에 붙이면 지시문 글자가 된다. 이어 열기가 아닐 때는 폴더 옵션을 싣지 않는다.
+    // 첫 지시의 그림이 첨부되지 않거나, 지시가 그림 경로나 옵션으로 읽힌다.
+    #[test]
+    fn codex_args_turn_off_daemon_and_resume_in_place() {
+        let home = HomeEnv::isolated(Path::new("/nonexistent-ergane-home"));
+        let build = |req: &LaunchReq| {
+            build_args(
+                &home,
+                Harness::Codex,
+                &ArgsInput {
+                    req,
+                    user: &[],
+                    instructions: &[],
+                    ws_dir: Path::new("/ws"),
+                    storage_root: Path::new("/storage"),
+                },
+            )
+            .args
+        };
+        let at = |a: &[String], s: &str| a.iter().position(|x| x == s).unwrap();
+        let fresh = LaunchReq {
+            harness: Some(Harness::Codex),
+            cwd: PathBuf::from("/p"),
+            prompt: Some("hi".into()),
+            ..Default::default()
+        };
+        let a = build(&fresh);
+        assert!(a.contains(&"--no-daemon".to_owned()));
+        assert!(!a.iter().any(|x| x.contains("tui.resume_cwd")));
+        assert_eq!(a.last().map(String::as_str), Some("hi"));
+        assert!(at(&a, "--no-daemon") < a.len() - 1);
+        // `--image`는 값을 여러 개 받아, `--`가 없으면 지시가 그림 경로가 된다(codex 0.180.0 실측).
+        let images = |prompt: Option<&str>| {
+            build(&LaunchReq {
+                prompt: prompt.map(String::from),
+                files: vec!["/a.png".into(), "/b c.gif".into()],
+                ..fresh.clone()
+            })
+        };
+        let tail = ["--image", "/a.png", "--image", "/b c.gif", "--", "-x"].map(String::from);
+        assert!(images(Some("-x")).ends_with(&tail));
+        assert!(images(None).ends_with(&tail[..4]));
+        // 사용자가 이미 적었으면 한 번만 간다(codex는 되풀이된 `--no-daemon`을 거절한다).
+        let user = ["--no-daemon".to_owned()];
+        let twice = build_args(
+            &home,
+            Harness::Codex,
+            &ArgsInput {
+                req: &fresh,
+                user: &user,
+                instructions: &[],
+                ws_dir: Path::new("/ws"),
+                storage_root: Path::new("/storage"),
+            },
+        )
+        .args;
+        assert_eq!(twice.iter().filter(|x| *x == "--no-daemon").count(), 1);
+
+        let resume = LaunchReq {
+            resume: true,
+            model_session_id: Some("t1".into()),
+            ..fresh.clone()
+        };
+        let r = build(&resume);
+        let cwd = at(&r, "tui.resume_cwd=\"current\"");
+        assert_eq!(r[cwd - 1], "-c");
+        assert!(at(&r, "--no-daemon") < at(&r, "resume"));
+        assert!(cwd < at(&r, "resume"));
+        assert_eq!(r[at(&r, "resume") + 1], "t1");
+        assert_eq!(r.last().map(String::as_str), Some("hi"));
+
+        // 이어 열 thread id가 없으면 새 세션으로 뜨므로 `resume`과 폴더 옵션을 싣지 않는다.
+        let no_thread = LaunchReq {
+            resume: true,
+            ..fresh.clone()
+        };
+        let n = build(&no_thread);
+        assert!(!n.contains(&"resume".to_owned()));
+        assert!(!n.iter().any(|x| x.contains("tui.resume_cwd")));
     }
 }

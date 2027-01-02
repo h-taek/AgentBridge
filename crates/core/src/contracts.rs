@@ -33,6 +33,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use tokio::process::Command;
+use tokio::sync::MutexGuard;
+
 use crate::core::{Core, HostId};
 use crate::error::CoreError;
 use crate::harness::Harness;
@@ -268,6 +271,19 @@ pub trait UsageView: Send + Sync {
     /// spec/03 8.3절: 5시간·주간 창 중 사용률 100% 이상이고 회복 시각이 아직 오지 않은 창이 있으면 참.
     /// 회복 시각이 없으면 다음 조회 전까지 참. 스냅샷이 없거나 조회하지 못했으면 거짓.
     fn is_exhausted(&self, harness: Harness, now: SystemTime) -> bool;
+
+    /// codex 로그인 파일을 쓰는 자리. 사용량 조회의 codex 갱신과 같은 줄에 선다(spec/02 5절: 갱신 중인 같은 CLI에 갱신을
+    /// 더 띄우지 않는다). 줄을 잡은 뒤에도 `expiring`이면 `command`의 codex로 `codex_home`(만료를 확인한 홈)의 로그인을
+    /// 갱신한다. 돌려준 것을 쥔 동안은 갱신이 돌지 않는다. 사용량 조회가 없으면 줄도 갱신도 없다.
+    fn codex_login<'a>(
+        &'a self,
+        _version: &'a str,
+        _codex_home: &'a Path,
+        _expiring: &'a (dyn Fn() -> bool + Send + Sync),
+        _command: BoxFuture<'a, Result<Command, CoreError>>,
+    ) -> BoxFuture<'a, Option<MutexGuard<'a, ()>>> {
+        Box::pin(async { None })
+    }
 }
 
 // ─── 세션 명부 (B2-1 구현, 서버 사용) ───

@@ -23,7 +23,7 @@ import { errorText, SessionController, type SessionSource } from './controller';
 import { shellQuote } from './drop';
 import { attachNow, live, takeWaitingPaths } from './live';
 import { claimSelectAll, releaseSelectAll } from './selectAll';
-import { composePrompt } from '../../screens/new-session/model';
+import { firstPrompt } from '../../screens/new-session/model';
 import type { TermView } from './term';
 import './session.css';
 
@@ -32,8 +32,6 @@ export type SessionKindId = 'session' | 'terminal';
 function createSource(workspacePath: string, pending: PendingSession, shell: string | null): SessionSource {
   if ('shell' in pending) return { create: { workspacePath, kind: 'shell', ...(shell ? { shell } : {}) } };
   const { harness, model, effort, files } = pending;
-  const paths = (files ?? []).map(pathOf);
-  const prompt = composePrompt(pending.prompt, paths);
   return {
     create: {
       workspacePath,
@@ -41,9 +39,7 @@ function createSource(workspacePath: string, pending: PendingSession, shell: str
       harness,
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
-      ...(prompt ? { prompt } : {}),
-      // opencode는 글 속 `@경로`를 파일로 읽지 않는다. 내용을 따로 싣는다.
-      ...(harness === 'opencode' && paths.length > 0 ? { files: paths } : {}),
+      ...firstPrompt(harness, pending.prompt, (files ?? []).map(pathOf)),
     },
   };
 }
@@ -268,7 +264,6 @@ export function SessionBody(props: {
         },
         {
           openFailed: (reason) => t('session.openFailed', [reason]),
-          exited: (code) => t('session.exited', [code]),
           ended: t('session.ended'),
         },
       );
@@ -279,9 +274,6 @@ export function SessionBody(props: {
       offs.push(
         on('session.size', (p) => {
           if (p.sessionId === c.sessionId) c.onSize(p.cols, p.rows);
-        }),
-        on('session.exit', (p) => {
-          if (p.sessionId === c.sessionId) c.onExit(p.code);
         }),
         beforeQuit(() => c.dispose()),
       );

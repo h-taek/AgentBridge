@@ -20,6 +20,8 @@ use crate::types::{AssistantDetail, TurnRecord, TurnToolCall, turn_cap};
 pub struct ReaderCtx {
     pub workspace_id: String,
     pub session_id: String,
+    /// 읽는 하니스 대화 id.
+    pub conversation: String,
     pub detail: AssistantDetail,
     /// 종료 신호가 '이 턴은 온전히 끝났다'고 알려 온 읽기인가. agy만 이것으로 턴을 닫는다.
     pub turn_closed: bool,
@@ -274,17 +276,60 @@ fn set_summary(open: &mut OpenTurn, id: &str, text: String) {
 
 // ─── claude ───
 
+/// 사용자가 친 프롬프트의 글. 도는 중에 미리 친 것은 `queued`다(슬래시 명령 본문 · 작업 알림 등은 다른 값이다).
+fn claude_prompt(raw: &Value, content: Option<&Value>) -> Option<String> {
+    if !matches!(js::get_str(raw, "promptSource"), Some("typed" | "queued")) {
+        return None;
+    }
+    claude_user_text(content?)
+}
+
+/// 도는 턴에 끼어든 사용자 글. claude는 사용자 줄이 아니라 첨부로 적는다. 다른 세션이 보낸 글과 작업 알림에는 `humanTurn`이 없다.
+fn claude_interjection(raw: &Value) -> Option<String> {
+    let a = js::get(raw, "attachment")?;
+    let human = js::get(a, "humanTurn") == Some(&Value::Bool(true));
+    if js::get_str(a, "type") != Some("queued_command") || !human {
+        return None;
+    }
+    claude_user_text(js::get(a, "prompt")?).filter(|t| !t.is_empty())
+}
+
+/// 그림을 붙였거나 미리 친 글은 블록 목록에 든다.
+fn claude_user_text(content: &Value) -> Option<String> {
+    match content {
+        Value::String(text) => Some(text.clone()),
+        Value::Array(blocks) => {
+            let texts: Vec<&str> = blocks
+                .iter()
+                .filter(|b| js::get_str(b, "type") == Some("text"))
+                .filter_map(|b| js::get_str(b, "text"))
+                .collect();
+            Some(texts.join("\n"))
+        }
+        _ => None,
+    }
+}
+
 fn claude(records: &[Value], carry: Carry, ctx: &ReaderCtx) -> ConsumeResult {
     let mut w = Walk::new(Harness::Claude, records, carry, ctx);
     for (i, raw) in records.iter().enumerate() {
         let msg = js::get(raw, "message");
         let content = msg.and_then(|m| js::get(m, "content"));
         let typ = js::get_str(raw, "type");
-        // 사용자가 친 프롬프트(슬래시 명령 본문 등은 promptSource가 typed가 아니다).
-        if typ == Some("user")
-            && js::get_str(raw, "promptSource") == Some("typed")
-            && let Some(Value::String(text)) = content
-        {
+        let prompt = if typ == Some("user") {
+            claude_prompt(raw, content)
+        } else {
+            claude_interjection(raw)
+        };
+        if let Some(text) = prompt {
+            // 끼어든 글은 도는 턴의 질문에 잇는다. 기록하지 않는 턴(작업 알림 등)에 끼어들었으면 그 글이 새 질문이다.
+            if typ != Some("user")
+                && let Some(open) = w.open.as_mut()
+            {
+                open.user.push_str("\n\n");
+                open.user.push_str(&text);
+                continue;
+            }
             let ts = time_of(js::get(raw, "timestamp"));
             let key = match js::present(js::get(raw, "uuid")) {
                 Some(u) => js::string(u),
@@ -294,7 +339,7 @@ fn claude(records: &[Value], carry: Carry, ctx: &ReaderCtx) -> ConsumeResult {
                 i,
                 OpenTurn {
                     source_key: key,
-                    user: text.clone(),
+                    user: text,
                     started_at: ts.clone(),
                     last_at: ts,
                     assistant_parts: vec![],
@@ -378,11 +423,23 @@ const CODEX_NON_USER_PREFIXES: [&str; 4] = [
     "<turn_aborted>",
 ];
 
+/// 메시지의 글. 붙인 그림은 `<image name=… path=…>`와 `</image>` 글이 `input_image`를 앞뒤로 감싸 적힌다(0.180.0 실측). 그
+/// 둘은 사용자가 쓴 글이 아니라 뺀다.
 fn codex_text(p: &Value) -> String {
     let Some(Value::Array(parts)) = js::get(p, "content") else {
         return String::new();
     };
-    parts.iter().map(|c| time_of(js::get(c, "text"))).collect()
+    let text = |i: usize| time_of(parts.get(i).and_then(|c| js::get(c, "text")));
+    // `i`부터 셋이 여는 글 · 그림 · 닫는 글인가.
+    let wraps = |i: usize| {
+        parts.get(i + 1).and_then(|c| js::get_str(c, "type")) == Some("input_image")
+            && text(i).starts_with("<image name=")
+            && text(i + 2) == "</image>"
+    };
+    (0..parts.len())
+        .filter(|&i| !(wraps(i) || i >= 2 && wraps(i - 2)))
+        .map(text)
+        .collect()
 }
 
 fn codex(records: &[Value], carry: Carry, ctx: &ReaderCtx) -> ConsumeResult {
@@ -554,17 +611,19 @@ fn agy(records: &[Value], carry: Carry, ctx: &ReaderCtx) -> ConsumeResult {
     for (i, raw) in records.iter().enumerate() {
         let typ = js::get_str(raw, "type");
         let source = js::get_str(raw, "source");
+        let at = time_of(js::get(raw, "created_at"));
         if typ == Some("USER_INPUT") && source == Some("USER_EXPLICIT") {
+            // step 번호는 대화마다 0부터라 턴 id의 세션 자리에 대화 id를 둔다(`/clear` 뒤 첫 턴이 중복으로 버려지지 않게).
             let step = js::present(js::get(raw, "step_index"))
                 .map_or_else(|| w.turn_index.to_string(), js::string);
             let content = js::get_str(raw, "content").unwrap_or_default();
             w.start(
                 i,
                 OpenTurn {
-                    source_key: format!("{}#{step}", ctx.session_id),
+                    source_key: format!("{}#{step}", ctx.conversation),
                     user: agy_user_request(content),
-                    started_at: String::new(),
-                    last_at: String::new(),
+                    started_at: at.clone(),
+                    last_at: at,
                     assistant_parts: vec![],
                     tool_calls: vec![],
                     tool_call_by_id: None,
@@ -579,6 +638,9 @@ fn agy(records: &[Value], carry: Carry, ctx: &ReaderCtx) -> ConsumeResult {
         let Some(open) = w.open.as_mut() else {
             continue;
         };
+        if !at.is_empty() {
+            open.last_at = at;
+        }
         if typ == Some("PLANNER_RESPONSE") {
             let tools = match js::get(raw, "tool_calls") {
                 Some(Value::Array(a)) => a.as_slice(),
@@ -623,6 +685,7 @@ mod tests {
         ReaderCtx {
             workspace_id: "w1".into(),
             session_id: "s1".into(),
+            conversation: "s1".into(),
             detail,
             turn_closed: false,
         }
@@ -671,6 +734,105 @@ mod tests {
             (r#"{"command":"echo hi"}"#, Some("hi\n"))
         );
         assert_eq!(r.consumed, 7, "도는 턴의 첫 줄에서 다시 읽는다");
+    }
+
+    // 잡는 결함: 그림을 붙였거나 도는 중에 미리 친 지시를 사용자 글로 보지 않아 그 질문과 답이 통째로 기록에서 빠진다. 도는 턴에
+    //   끼어든 사용자 글이 빠지거나, 다른 세션이 보낸 글이 사용자 글로 적힌다.
+    // 기대값: 실제 claude 2.1.358 기록의 줄 모양에서 손으로 정한 글.
+    #[test]
+    fn claude_prompts_with_images_or_queued_start_turns() {
+        let prompt = |id: &str, source: &str, content: Value| json!({"type":"user","promptSource":source,"uuid":id,"message":{"role":"user","content":content}});
+        let answer = |text: &str| json!({"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":text}]}});
+        let interject = |human: Value, text: &str| json!({"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","humanTurn":human,"prompt":text}});
+        let rows = [
+            prompt(
+                "u1",
+                "typed",
+                json!([{"type":"image","source":{}},{"type":"text","text":"버튼이 깨졌어"}]),
+            ),
+            interject(json!(true), "테스트도 돌려"),
+            interject(Value::Null, "다른 세션의 글"),
+            answer("고쳤다"),
+            prompt("u2", "queued", json!("미리 친 글")),
+            answer("했다"),
+            prompt("u3", "system", json!("작업 알림")),
+            answer("확인했다"),
+            prompt("u4", "system", json!("작업 알림")),
+            interject(json!(true), "알림 중에 친 글"),
+            answer("봤다"),
+        ];
+        let r = consume(
+            Harness::Claude,
+            &rows,
+            Carry::default(),
+            &ctx(AssistantDetail::Full),
+        );
+        let turns: Vec<_> = r
+            .turns
+            .iter()
+            .map(|t| (t.user.as_str(), t.assistant_body.as_str()))
+            .collect();
+        assert_eq!(
+            turns,
+            [
+                ("버튼이 깨졌어\n\n테스트도 돌려", "고쳤다"),
+                ("미리 친 글", "했다"),
+                ("알림 중에 친 글", "봤다"),
+            ]
+        );
+    }
+
+    // 잡는 결함: agy 턴의 시작 · 끝 시각이 비어 대화 기록과 CLI 출력에 언제 한 일인지 나오지 않는다.
+    // 기대값: 실제 agy 1.6.7 기록의 `created_at`.
+    #[test]
+    fn agy_turns_carry_record_times() {
+        let rows = [
+            json!({"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2027-01-01T17:36:29Z","content":"질문"}),
+            json!({"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","created_at":"2027-01-01T17:36:50Z","content":"답"}),
+        ];
+        let closed = ReaderCtx {
+            turn_closed: true,
+            ..ctx(AssistantDetail::Full)
+        };
+        let r = consume(Harness::Agy, &rows, Carry::default(), &closed);
+        let t = &r.turns[0];
+        assert_eq!(
+            (t.started_at.as_str(), t.completed_at.as_str()),
+            ("2027-01-01T17:36:29Z", "2027-01-01T17:36:50Z")
+        );
+    }
+
+    // 잡는 결함: 그림을 붙인 codex 턴의 지시에 그림을 감싼 꼬리표가 섞이거나, 그림만 보낸 턴이 빠지거나, 사용자가 쓴
+    //   `<image …>` 글이 지워진다.
+    // 기대값 출처: codex 0.180.0의 실제 rollout 줄 모양.
+    #[test]
+    fn codex_image_wrappers_are_not_user_text() {
+        let text = |t: &str| json!({ "type": "input_text", "text": t });
+        let image = [
+            text(r#"<image name=[Image #1] path="/a b.png">"#),
+            json!({ "type": "input_image", "image_url": "data:," }),
+            text("</image>"),
+        ];
+        let typed = r#"<image name=[Image #1] path="/a b.png"></image>"#;
+        for (content, want) in [
+            (
+                [&image[..], &image, &[text("first hello")]].concat(),
+                "first hello",
+            ),
+            (image.to_vec(), ""),
+            ([&image[..], &[text(typed)]].concat(), typed),
+        ] {
+            let rows = [
+                json!({ "payload": { "type": "message", "role": "user", "content": content } }),
+                json!({ "payload": { "type": "message", "role": "assistant",
+                        "content": [{ "type": "output_text", "text": "답" }] } }),
+                json!({ "type": "event_msg", "payload": { "type": "task_complete" } }),
+            ];
+            let c = ctx(AssistantDetail::Full);
+            let r = consume(Harness::Codex, &rows, Carry::default(), &c);
+            let users: Vec<&str> = r.turns.iter().map(|t| t.user.as_str()).collect();
+            assert_eq!(users, [want]);
+        }
     }
 
     // 잡는 결함: 상한 경계(정확히 상한이면 그대로, 하나 넘으면 앞뒤 나눔)가 어긋나거나 바이트 상한을 UTF-16으로 센다.

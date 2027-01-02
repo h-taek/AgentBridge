@@ -8,7 +8,6 @@ pub mod codex_app_server;
 pub mod env_probe;
 pub mod harness;
 pub mod hermes_gateway;
-pub mod hermes_tabs;
 pub mod opencode_server;
 pub mod paths;
 pub mod proc;
@@ -120,7 +119,6 @@ pub fn register_all(r: &mut Registry) {
     takeover::register(r);
     git_remote::register(r);
     guard_dirs::register(r);
-    legacy::register(r);
     attachments::register(r);
     // 세션과 PTY
     adapter::register(r);

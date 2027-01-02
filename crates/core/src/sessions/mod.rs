@@ -34,7 +34,6 @@ use crate::core::{Core, HostId};
 use crate::error::CoreError;
 use crate::fsutil::now_iso;
 use crate::harness::Harness;
-use crate::hermes_tabs;
 use crate::protocol::{
     App, Empty, Event, SessionClosePlanResult, SessionCreateResult, SessionDetachResult,
     SessionListItem, SessionOpenResult, SessionRef, Snapshot, methods,
@@ -285,7 +284,6 @@ async fn spawn_session(
         Err(e) => {
             if let (false, Some(key), Some(id)) = (s.resume, &server, &launch.model_session_id) {
                 chat_server::discard(core, key, id).await;
-                hermes_tabs::close(core.home(), &s.sid);
             }
             return Err(e);
         }
@@ -354,8 +352,6 @@ async fn spawn_session(
         tokio::spawn(async move {
             // 대화가 이미 있으니 넣지 않은 이름을 지금 넣는다.
             crate::harness_name::flush(&core, &hub, &live.ws, &live.sid).await;
-            let pid = live.handle.pid();
-            hermes_tabs::follow_tui(core.home(), &live.sid, pid, || live.is_ended()).await;
         });
     }
     if let (Some(prompt), Some(id)) = (launch.api_prompt, launch.model_session_id) {
@@ -392,7 +388,7 @@ async fn spawn_session(
     Ok((live, launch.continued))
 }
 
-/// hermes의 대화는 실행 계획을 세우면서 만들어진다. 화면을 띄우기 전에 그 대화를 세션 기록과 화면별 대화 파일에 적는다.
+/// hermes의 대화는 실행 계획을 세우면서 만들어진다. 화면을 띄우기 전에 그 대화를 세션 기록에 적는다.
 async fn keep_hermes_chat(
     core: &Core,
     s: &SpawnSpec,
@@ -409,7 +405,7 @@ async fn keep_hermes_chat(
         };
         workspace_store::update_session(core, &s.ws, &s.sid, patch).await?;
     }
-    Ok(hermes_tabs::open(core.home(), &s.sid, id)?)
+    Ok(())
 }
 
 /// 끝내는 순서(spec/03 7.4절): 진행 중인 턴 기록 → (스스로 끝났으면 남은 출력 보내기) → `replay.log` 닫기 → SIGTERM·3초·SIGKILL → `closedAt` →
@@ -445,8 +441,8 @@ pub(crate) async fn end_session(
         tracing::warn!(session = live.sid, "replay.log를 온전히 닫지 못했다: {e}");
     }
     let info = live.handle.terminate().await;
-    if live.server.is_some() {
-        unlink_chats(core, &live.ws, &live.sid);
+    if live.harness == Some(Harness::Opencode) {
+        unlink_opencode_chat(core, &live.ws, &live.sid);
     }
     {
         let mut map = hub.live.lock().expect("live");
@@ -465,17 +461,16 @@ pub(crate) async fn end_session(
     if let Err(e) = workspace_store::update_session(core, &live.ws, &live.sid, patch).await {
         tracing::warn!(session = live.sid, "closedAt을 쓰지 못했다: {e}");
     }
-    live.emit_exit(core, &viewers, exit_code.unwrap_or(info.code));
+    let code = exit_code.unwrap_or(info.code);
+    live.emit_exit(core, &viewers, code, exit_code.is_some());
     core.session_meta_changed(&live.ws);
     true
 }
 
-/// 이 세션이 어느 대화를 보는지 하니스 플러그인에 알려 둔 파일들을 지운다.
-fn unlink_chats(core: &Core, ws: &str, sid: &str) {
-    hermes_tabs::close(core.home(), sid);
+/// 이 세션이 어느 대화를 보는지 opencode 플러그인에 알려 둔 파일을 지운다.
+fn unlink_opencode_chat(core: &Core, ws: &str, sid: &str) {
     if let Ok(meta) = workspace_store::get_session(core.paths(), ws, sid) {
-        let prior = meta.prior_model_session_ids.unwrap_or_default();
-        opencode::unlink(core, ws, sid, prior.iter().chain(&meta.model_session_id));
+        opencode::unlink(core, ws, sid, meta.model_session_id.iter());
     }
 }
 
@@ -658,7 +653,7 @@ pub(crate) fn session_cwd(core: &Core, ws: &str, meta: &SessionMeta) -> PathBuf 
 }
 
 fn workspace_path(core: &Core, ws: &str) -> PathBuf {
-    workspace_store::read_workspace(core.paths(), ws, &now_iso())
+    workspace_store::read_workspace(core.paths(), ws)
         .ok()
         .and_then(|d| d.workspace_path().map(PathBuf::from))
         .unwrap_or_default()
@@ -1013,7 +1008,9 @@ pub async fn recover(core: &Core) -> Result<(), CoreError> {
             if let Some(id) = &m.model_session_id {
                 chat_server::interrupt(core, &key, id).await;
             }
-            unlink_chats(core, &ws, &m.session_id);
+            if key.harness == Harness::Opencode {
+                unlink_opencode_chat(core, &ws, &m.session_id);
+            }
         }
         let at = started.clone();
         let r = workspace_store::mutate(core, &ws, move |doc, now| {
@@ -1231,6 +1228,7 @@ pub fn register(r: &mut Registry) {
                     }
                     let lives = hub2.all();
                     crate::capture::watch_codex_failures(&core, &lives).await;
+                    crate::capture::watch_agy_cancels(&core, &lives).await;
                     crate::capture::watch_hermes_failures(&core, &lives).await;
                     hub2.refresh_activity(&core, &lives);
                 }

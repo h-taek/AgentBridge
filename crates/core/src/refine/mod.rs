@@ -9,13 +9,14 @@ use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
 use regex::Regex;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Child;
+use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 
 use crate::contracts::UsageView;
 use crate::core::{Core, NewNotice, NoticeTarget};
+use crate::error::CoreError;
 use crate::harness::Harness;
 use crate::ir::{self, Body};
 use crate::models::{self, ListedModel, ModelScores};
@@ -26,10 +27,15 @@ use crate::types::ModelTier;
 
 pub(crate) use served::{SourceChat, opencode_running, sweep_hermes, sweep_opencode, wait_closed};
 
-pub fn register(_r: &mut Registry) {}
+pub fn register(r: &mut Registry) {
+    r.on_startup(|core: Core| async move {
+        home::sweep_login_copy(core.home(), core.paths());
+        Ok(())
+    });
+}
 
 const LIMIT: Duration = Duration::from_secs(60);
-/// Collected assistant text (and claude error results).
+/// Collected assistant text (and claude·agy error results).
 const MAX_TEXT: usize = 1024 * 1024;
 /// One stdout line; claude's `system` init line can be several hundred KiB.
 const MAX_LINE: usize = 64 * 1024 * 1024;
@@ -79,7 +85,15 @@ impl Runner for Headless {
                 let source = source.filter(|chat| chat.server.harness == harness);
                 return served::run(core, harness, cwd, prompt, source, model).await;
             }
-            run_headless(core, harness, cwd, prompt, model).await
+            let command = match crate::env_probe::command(harness).await {
+                Ok(command) => command,
+                Err(err) => {
+                    tracing::warn!(%harness, %err, "정제 실행 파일을 찾지 못했다");
+                    return Err(RefineOutcome::Unavailable);
+                }
+            };
+            let renew = Box::pin(crate::env_probe::command(Harness::Codex));
+            run_headless(core, harness, command, renew, cwd, prompt, model).await
         })
     }
 }
@@ -291,7 +305,19 @@ pub(crate) fn notify(
 /// 요약할 때 하니스의 코딩용 시스템 프롬프트를 대신한다. 할 일과 출력 형식은 요약 프롬프트에 있다.
 pub(crate) const SYSTEM_PROMPT: &str = "You compress coding agent conversation logs. Follow the instructions in the message and output only what it asks for.";
 
-fn args(harness: Harness, prompt: &str, model: Option<&str>) -> Vec<String> {
+/// 요약 지시는 명령줄에 싣지 않고 하니스가 표준 입력으로 받는 모양으로 준다(spec/03 8.4절).
+fn stdin_payload(harness: Harness, prompt: &str) -> String {
+    match harness {
+        Harness::Agy => {
+            let content = json!([{"type": "text", "text": prompt}]);
+            let message = json!({"role": "user", "content": content});
+            format!("{}\n", json!({"event": "user", "message": message}))
+        }
+        _ => prompt.to_owned(),
+    }
+}
+
+fn args(harness: Harness, model: Option<&str>) -> Vec<String> {
     let mut args: Vec<String> = vec![];
     if let Some(model) = model {
         match harness {
@@ -302,7 +328,6 @@ fn args(harness: Harness, prompt: &str, model: Option<&str>) -> Vec<String> {
     let rest: &[&str] = match harness {
         Harness::Claude => &[
             "-p",
-            prompt,
             "--output-format",
             "stream-json",
             "--verbose",
@@ -327,7 +352,13 @@ fn args(harness: Harness, prompt: &str, model: Option<&str>) -> Vec<String> {
             "read-only",
             "-",
         ],
-        Harness::Agy => &["-p", prompt, "--dangerously-skip-permissions"],
+        Harness::Agy => &[
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--dangerously-skip-permissions",
+        ],
         Harness::Opencode | Harness::Hermes => unreachable!("요약을 서버 API로 한다"),
     };
     args.extend(rest.iter().map(|arg| (*arg).to_owned()));
@@ -337,17 +368,12 @@ fn args(harness: Harness, prompt: &str, model: Option<&str>) -> Vec<String> {
 async fn run_headless(
     core: &Core,
     harness: Harness,
+    mut command: Command,
+    renew: BoxFuture<'_, Result<Command, CoreError>>,
     cwd: &Path,
     prompt: &str,
     model: Option<&str>,
 ) -> Result<String, RefineOutcome> {
-    let mut command = match crate::env_probe::command(harness).await {
-        Ok(command) => command,
-        Err(err) => {
-            tracing::warn!(%harness, %err, "정제 실행 파일을 찾지 못했다");
-            return Err(RefineOutcome::Unavailable);
-        }
-    };
     let exe = PathBuf::from(command.as_std().get_program());
     // 박스 준비는 동기 파일 작업(재생성 때 삭제 재시도로 잠들기도 한다)이라 Tokio 워커 밖에서 한다.
     let (home_env, paths, exe_path) = (core.home().clone(), core.paths().clone(), exe.clone());
@@ -362,23 +388,43 @@ async fn run_headless(
                 tracing::warn!(%harness, %err, "정제 HOME 준비 실패");
                 RefineOutcome::SpawnError
             })?;
+    // `_login`은 이 함수가 어떻게 끝나든(버려져도) 떨어지며 사본을 지운다.
+    let _login = match &prepared {
+        Some((_, dir)) if harness == Harness::Codex => {
+            // 사용량 조회의 갱신과 같은 줄에서 갱신하고, 갱신이 파일을 바꾸는 도중에 읽지 않게 사본까지 만든다.
+            let usage = core.usage_view();
+            // 줄을 기다리는 동안 내려가기가 시작됐으면 갱신을 새로 띄우지 않는다.
+            let expiring = || !core.is_closing() && home::login_expiring(core.home());
+            let codex_home = core.home().codex_dir();
+            let _lane = usage
+                .codex_login(core.version(), &codex_home, &expiring, renew)
+                .await;
+            // 사본의 수를 먼저 올리고 닫힘을 본다. 거꾸로면 그 사이에 종료 대기가 사본이 없다고 보고 지나갈 수 있다.
+            let login = home::LoginCopy::reserve(core.home(), dir);
+            if core.is_closing() {
+                return Err(RefineOutcome::SpawnError);
+            }
+            login.write().map_err(|err| {
+                tracing::warn!(%err, "codex 로그인 사본을 만들지 못했다");
+                RefineOutcome::SpawnError
+            })?;
+            Some(login)
+        }
+        _ => None,
+    };
     if let Some((key, dir)) = prepared {
         command.env(key, dir);
     }
     command
-        .args(args(harness, prompt, model))
+        .args(args(harness, model))
         .current_dir(if harness == Harness::Agy {
             std::env::temp_dir()
         } else {
             cwd.to_owned()
         });
-    let input = (harness == Harness::Codex).then_some(prompt);
+    let input = stdin_payload(harness, prompt);
     let mut child = match command
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
@@ -390,7 +436,10 @@ async fn run_headless(
             return Err(RefineOutcome::SpawnError);
         }
     };
-    let captured = capture(&mut child, harness, input, LIMIT, &|| core.is_closing()).await;
+    let captured = capture(&mut child, harness, Some(&input), LIMIT, &|| {
+        core.is_closing()
+    })
+    .await;
     classify(harness, captured)
 }
 
@@ -407,9 +456,9 @@ enum Failure {
 struct Collected {
     /// Assistant text that the IR is parsed from.
     text: String,
-    /// claude `result` events with `is_error: true`.
+    /// claude `result` events with `is_error: true`, agy `result.error` of a failed result.
     error: String,
-    /// claude reported an error result, whatever its text (it can be empty or not a string).
+    /// claude or agy reported a failed result, whatever its text (it can be empty or not a string).
     is_error: bool,
 }
 
@@ -504,12 +553,7 @@ impl Collected {
         if line.is_empty() {
             return Ok(());
         }
-        if harness == Harness::Agy {
-            if !self.text.is_empty() {
-                self.text.push('\n');
-            }
-            self.text.push_str(line);
-        } else if let Ok(event) = serde_json::from_str::<Value>(line) {
+        if let Ok(event) = serde_json::from_str::<Value>(line) {
             match (harness, event["type"].as_str()) {
                 (Harness::Claude, Some("assistant")) => {
                     for block in event["message"]["content"].as_array().into_iter().flatten() {
@@ -524,6 +568,22 @@ impl Collected {
                     self.is_error = true;
                     if let Some(part) = event["result"].as_str() {
                         self.error.push_str(part);
+                    }
+                }
+                // agy는 이벤트 이름이 `event`에 있다. 실패한 결과의 `response`는 요약이 아니다.
+                (Harness::Agy, _) if event["event"] == "result" => {
+                    let result = &event["result"];
+                    if result["status"] == "SUCCESS" {
+                        self.text
+                            .push_str(result["response"].as_str().unwrap_or_default());
+                    } else {
+                        self.is_error = true;
+                        // 글이 아니면 JSON 글로 담아 한도 판정과 오류 글에 쓴다.
+                        match &result["error"] {
+                            Value::Null => {}
+                            Value::String(text) => self.error.push_str(text),
+                            other => self.error.push_str(&other.to_string()),
+                        }
                     }
                 }
                 (Harness::Codex, Some("item.completed")) => {

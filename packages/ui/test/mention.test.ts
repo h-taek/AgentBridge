@@ -23,4 +23,19 @@ describe('mention', () => {
     assert.equal(insertion('/ws/app/a.md', '/ws/app', 'opencode'), '@a.md ');
     assert.equal(insertion(img, '/ws/app', 'claude'), '@"my shot.PNG" ');
   });
+
+  // 잡는 결함: codex에 그림을 `@경로`로 넣어 그림이 첨부되지 않는다(codex는 붙여넣은 그림 경로만 그림으로 받는다). 글 파일까지
+  // 붙여넣기로 바꾸거나, 폴더 이름이 그림 확장자라고 붙여넣기로 바꾸면 이 시험이 잡는다.
+  it('pastes codex images as a double-quoted absolute path, and leaves other files and folders as mentions', () => {
+    const img = '/ws/app/my shot.PNG';
+    assert.equal(insertion(img, '/ws/app', 'codex'), '\x1b[200~"/ws/app/my shot.PNG"\x1b[201~');
+    assert.equal(insertion('/ws/app/a.md', '/ws/app', 'codex'), '@a.md ');
+    assert.equal(insertion('/ws/app/a.png', '/ws/app', 'codex', true), '@a.png ');
+  });
+
+  // 잡는 결함: codex 큰따옴표 안의 `"`와 `\`를 가리지 않아 경로가 중간에서 끊기고 그림이 글로 들어간다(실측: `\`로 가리지 않은
+  // `"`가 든 그림은 그림으로 받지 않았다).
+  it('escapes double quotes and backslashes inside the codex quoted path', () => {
+    assert.equal(insertion('/ws/a"b\\c.png', '/ws', 'codex'), '\x1b[200~"/ws/a\\"b\\\\c.png"\x1b[201~');
+  });
 });

@@ -262,7 +262,7 @@ pub(crate) fn wire(r: &mut Registry, hub: &Arc<Hub>) {
                     needs_window: None,
                 });
             }
-            let path = workspace_store::read_workspace(core.paths(), &ws, &now_iso())?
+            let path = workspace_store::read_workspace(core.paths(), &ws)?
                 .workspace_path()
                 .unwrap_or_default()
                 .to_owned();

@@ -82,11 +82,6 @@ impl HomeEnv {
             .unwrap_or_else(|| self.home.join(".hermes"))
     }
 
-    /// Hermes 화면이 지금 보는 대화를 적은 파일들(`~/ergane/hermes-tabs/<Ergane 세션 id>`, spec/03 10.5절).
-    pub fn hermes_tabs_dir(&self) -> PathBuf {
-        self.installed_root().join("hermes-tabs")
-    }
-
     /// opencode의 전역 설정 폴더 `~/.config/opencode`.
     pub fn opencode_dir(&self) -> PathBuf {
         self.home.join(".config/opencode")
@@ -116,11 +111,6 @@ impl HomeEnv {
     /// 개발 빌드 저장 루트 `~/ergane/dev`.
     pub fn dev_root(&self) -> PathBuf {
         self.installed_root().join("dev")
-    }
-
-    /// 옛 루트 `~/.agentbridge`.
-    pub fn legacy_root(&self) -> PathBuf {
-        self.home.join(crate::legacy::names::DOT_ROOT)
     }
 
     /// 설치본 실행 파일 `~/ergane/bin/ergane`. 전역 훅·스킬·허용 규칙이 가리킨다(개발 core도 같다).

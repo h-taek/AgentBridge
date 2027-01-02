@@ -495,8 +495,7 @@ async fn takeover_waits_for_old_id_writer_and_carries_its_write() {
                 held_tx.send(()).unwrap();
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                 let now = "2026-03-03T00:00:00.000Z";
-                let mut d =
-                    ergane_core::workspace_store::read_workspace(&paths, &oid, now).unwrap();
+                let mut d = ergane_core::workspace_store::read_workspace(&paths, &oid).unwrap();
                 d.add_session(&SessionInit::new(u2, Harness::Codex, SessionKind::Cli), now)
                     .unwrap();
                 ergane_core::workspace_store::write_workspace(&paths, &oid, &d).unwrap();
@@ -639,7 +638,7 @@ async fn chained_moves_keep_one_record() {
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
     assert_eq!(dirs, vec![id_c.clone()]);
-    let doc = ergane_core::workspace_store::read_workspace(t.core.paths(), &id_c, "x").unwrap();
+    let doc = ergane_core::workspace_store::read_workspace(t.core.paths(), &id_c).unwrap();
     assert_eq!(doc.workspace_path(), Some(cdir.to_string_lossy().as_ref()));
     assert_eq!(doc.sessions().len(), 1);
 }

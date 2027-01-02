@@ -9,7 +9,6 @@ use std::path::Path;
 
 use crate::core::Core;
 use crate::error::CoreError;
-use crate::fsutil::now_iso;
 use crate::paths::Paths;
 use crate::protocol::{
     ConversationSource, SearchConversationHit, SearchQueryResult, SearchSessionHit, methods,
@@ -135,7 +134,7 @@ fn search_one(
     sessions: &mut Vec<SearchSessionHit>,
     conversations: &mut Vec<SearchConversationHit>,
 ) {
-    let Ok(doc) = workspace_store::read_workspace(paths, ws, &now_iso()) else {
+    let Ok(doc) = workspace_store::read_workspace(paths, ws) else {
         return;
     };
     let ws_title = doc.title().unwrap_or_default().to_owned();

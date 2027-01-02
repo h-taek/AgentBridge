@@ -1,7 +1,6 @@
 """Hermes 플러그인의 동작 시험. 채울 자리는 설치 때 core가 채우는 값의 모양으로 채운다."""
 import json
 import os
-import signal
 import sys
 import tempfile
 import threading
@@ -19,15 +18,12 @@ class Gateway:
 
     def __init__(self, root):
         self.root, self.env, self.hooks = root, {}, {}
-        self.tabs = root / "hermes-tabs"
-        self.tabs.mkdir()
         self.log = root / "hooks.log"
         cli = root / "ergane"
         cli.write_text(f'#!/bin/sh\necho "$ERGANE_WS_DIR|$ERGANE_WS_SESSION|$5|$(cat)" >> "{self.log}"\n')
         cli.chmod(0o755)
         body = SOURCE.read_text("utf-8")
         for key, value in {
-            "TABS": str(self.tabs),
             "ROOTS": [str(root / "workspaces")],
             "CLI": str(cli),
             "REFINE_PREFIX": "ergane-refine-",
@@ -54,9 +50,6 @@ class Gateway:
         folder.mkdir(parents=True)
         (folder / "ergane-instructions.md").write_text("지시 " + name, "utf-8")
 
-    def view(self, session, conversation):
-        (self.tabs / session).write_text(json.dumps({"session_id": conversation}), "utf-8")
-
     def ask(self, conversation, request, mode="chat_completions"):
         out = self.hooks["llm_request"](session_id=conversation, api_mode=mode, request=request)
         return out and out["request"]
@@ -80,12 +73,12 @@ class PluginTest(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.gw = Gateway(Path(self.dir.name))
-        for name in ("one", "two"):
-            self.gw.session(name)
+        self.gw.session("one")
 
     # 잡는 결함: 프로바이더마다 다른 요청 모양에서 지시문이 빠지거나, 시스템 프롬프트를 덮어쓴다.
     def test_instructions_reach_every_request_shape(self):
-        self.gw.view("one", "chat")
+        self.assertEqual(self.gw.system("chat"), "기본")  # 만든 탭을 모르는 대화
+        self.gw.env = {"ERGANE_WS_SESSION": "one"}
         user = {"role": "user", "content": "글"}
         ask = self.gw.ask
         self.assertEqual(self.gw.system("chat"), "기본\n\n지시 one")
@@ -105,39 +98,21 @@ class PluginTest(unittest.TestCase):
         self.assertIsNone(ask("chat", {"prompt": "글"}, "new_shape"))
         self.assertIn("one|plugin-error|", self.gw.sent(1)[0].split("/ws|")[1])
 
-    # 잡는 결함: 화면에서 `/resume`으로 옮긴 대화의 지시문과 신호가 그 대화를 만든 다른 탭으로 가거나 빠진다.
-    def test_the_screen_that_shows_the_conversation_decides_the_tab(self):
-        gw = self.gw
-        gw.env = {"ERGANE_WS_SESSION": "one"}
-        self.assertEqual(gw.system("chat"), "기본\n\n지시 one")  # 보는 화면을 아직 모른다
-        gw.view("two", "chat")
-        self.assertEqual(gw.system("chat"), "기본\n\n지시 two")
-        gw.view("one", "chat")
-        os.utime(gw.tabs / "one", (1, 1))
-        self.assertEqual(gw.system("chat"), "기본\n\n지시 one")  # 둘이 보면 만든 탭
-        gw.env = {}
-        self.assertEqual(gw.system("chat"), "기본\n\n지시 two")  # 만든 탭을 모르면 나중에 옮겨 온 탭
-        self.assertEqual(gw.system("outside"), "기본")
-
-    # 잡는 결함: 종료 신호가 시작 신호를 앞지르거나, 화면이 옮겨 간 뒤의 종료가 다른 탭으로 간다. 하니스 내장 서브의 턴이 탭의
-    # 턴으로 기록되고 그 서브에 지시문이 붙는다.
+    # 잡는 결함: 종료 신호가 시작 신호를 앞지른다. 하니스 내장 서브의 턴이 탭의 턴으로 기록되고 그 서브에 지시문이 붙는다.
     def test_signals_go_to_the_tab_that_started_the_turn(self):
         gw = self.gw
         gw.env = {"ERGANE_WS_SESSION": "one"}
-        gw.view("one", "chat")
         gw.hooks["pre_llm_call"](session_id="chat", parent_session_id=None)
         gw.hooks["pre_llm_call"](session_id="inner", parent_session_id="chat")
         self.assertEqual(gw.system("inner"), "기본")
         gw.hooks["on_session_end"](session_id="inner", interrupted=False)
-        gw.view("one", "other")
-        gw.view("two", "chat")
-        gw.hooks["on_session_end"](session_id="chat", interrupted=True)
+        gw.hooks["on_session_end"](session_id="chat", interrupted=True, failed=True)
         lines = [line.split("/workspaces/")[1] for line in gw.sent(2)]
         self.assertEqual(
             lines,
             [
                 'ws|one|pre_llm_call|{"session_id": "chat"}',
-                'ws|one|on_session_end|{"session_id": "chat", "interrupted": true}',
+                'ws|one|on_session_end|{"session_id": "chat", "interrupted": true, "failed": true}',
             ],
         )
 
@@ -156,22 +131,28 @@ class PluginTest(unittest.TestCase):
         run, idle = types.ModuleType("gateway.run"), types.ModuleType("gateway.run_idle_exit")
         run._gateway_runner_ref = lambda: "runner"
         idle.busy_reason = lambda runner, window: busy["why"]
+        status = types.ModuleType("gateway.status")
+        status.write_planned_stop_marker = mark = mock.Mock(return_value=True)
         self.gw.module["IDLE_POLL_SECONDS"] = 0.002
-        fakes = {"gateway": types.ModuleType("gateway"), "gateway.run": run, "gateway.run_idle_exit": idle}
+        fakes = {
+            "gateway": types.ModuleType("gateway"), "gateway.run": run, "gateway.run_idle_exit": idle,
+            "gateway.status": status,
+        }
         with mock.patch.dict(sys.modules, fakes), mock.patch("os.kill") as kill:
             watch = threading.Thread(target=self.gw.module["_watch_idle"], daemon=True)
             watch.start()
             time.sleep(0.05)
-            kill.assert_not_called()
+            mark.assert_not_called()
             busy["why"] = "messaging"
             time.sleep(0.02)
-            self.gw.view("one", "chat")
+            self.gw.env = {"ERGANE_WS_SESSION": "one"}
             self.gw.system("chat")
             time.sleep(0.05)
-            kill.assert_not_called()
+            mark.assert_not_called()
             busy["why"] = None
             watch.join(2)
-            kill.assert_called_once_with(os.getpid(), signal.SIGINT)
+            mark.assert_called_once_with(os.getpid())
+            kill.assert_not_called()
 
 
 if __name__ == "__main__":

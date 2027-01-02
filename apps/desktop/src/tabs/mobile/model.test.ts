@@ -49,7 +49,7 @@ describe('device choice', () => {
       ios: { available: true, reason: null, devices: [{ id: 'U0', name: 'iPhone 17', state: 'shutdown' }, ios] },
       android: { available: true, reason: null, devices: [droid] },
     });
-    expect(pickDefaultDevice(l)).toEqual({ platform: 'ios', id: 'U1', name: 'iPhone 18 Pro', physical: false });
+    expect(pickDefaultDevice(l)).toEqual({ platform: 'ios', id: 'U1', name: 'iPhone 18 Pro' });
     expect(pickDefaultDevice(list())).toBeNull();
   });
 
@@ -57,7 +57,7 @@ describe('device choice', () => {
   it('finds a saved Android device again by name after its serial changes', () => {
     const l = list({ android: { available: true, reason: null, devices: [{ id: 'emulator-5556', name: 'Pixel_8', state: 'booted' }] } });
     const found = resolveDevice(l, { platform: 'android', id: 'emulator-5554', name: 'Pixel_8' });
-    expect(found?.ref).toEqual({ platform: 'android', id: 'emulator-5556', name: 'Pixel_8', physical: false });
+    expect(found?.ref).toEqual({ platform: 'android', id: 'emulator-5556', name: 'Pixel_8' });
     expect(resolveDevice(l, { platform: 'ios', id: 'U9' })).toBeNull();
   });
 
@@ -77,8 +77,8 @@ describe('device choice', () => {
     expect(items.filter((i) => 'checked' in i && i.checked)).toEqual([]);
   });
 
-  // 잡는 결함: 예전에 저장된 실제 휴대폰 선택을 복원해 탭이 휴대폰에 자동 연결되고, 기본 기기가 휴대폰이 된다.
-  it('never restores or picks a physical phone', () => {
+  // 잡는 결함: 같은 이름의 에뮬레이터를 고른 탭이 실제 휴대폰에 연결되거나, 기본 기기가 휴대폰이 된다.
+  it('never resolves to or picks a physical phone', () => {
     const l = list({
       android: {
         available: true,
@@ -89,8 +89,7 @@ describe('device choice', () => {
         ],
       },
     });
-    expect(resolveDevice(l, { platform: 'android', id: 'Pixel_8', name: 'Pixel_8', physical: true })).toBeNull();
-    expect(resolveDevice(l, { platform: 'android', id: 'Pixel_8', name: 'Pixel_8', physical: false })?.info.physical).not.toBe(true);
+    expect(resolveDevice(l, { platform: 'android', id: 'Pixel_8', name: 'Pixel_8' })?.info.physical).not.toBe(true);
     const phoneFirst = list({
       android: { available: true, reason: null, devices: [{ id: 'R58M', name: 'SM_G', state: 'booted', physical: true }] },
     });

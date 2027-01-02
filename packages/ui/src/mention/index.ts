@@ -2,13 +2,18 @@
 import type { Harness } from '../protocol/Harness.ts';
 
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
+export const isImage = (path: string): boolean => IMAGE.test(path);
 
 /**
  * 파일 하나를 세션 입력에 넣는 글자. 여러 개면 그대로 이어 붙인다. opencode와 hermes는 `@경로`의 그림을 첨부로 받지 않고, 그림의
- * 절대 경로 하나를 붙여넣었을 때만 받는다. `dir`은 폴더인지다.
+ * 절대 경로 하나를 붙여넣었을 때만 받는다. codex도 그림은 절대 경로를 큰따옴표로 감싸 붙여넣어야 받는다. `dir`은 폴더인지다.
  */
 export function insertion(abs: string, cwd: string | undefined, harness: Harness | null | undefined, dir = false): string {
-  if ((harness === 'opencode' || harness === 'hermes') && !dir && IMAGE.test(abs)) return `\x1b[200~${abs}\x1b[201~`;
+  if (!dir && isImage(abs)) {
+    if (harness === 'opencode' || harness === 'hermes') return `\x1b[200~${abs}\x1b[201~`;
+    // codex는 큰따옴표 안의 `\"`와 `\\`를 셸처럼 푼다(실측). `$`와 백틱은 가리든 가리지 않든 그림으로 받는다(실측).
+    if (harness === 'codex') return `\x1b[200~"${abs.replace(/[\\"]/g, '\\$&')}"\x1b[201~`;
+  }
   return `${mention(abs, cwd)} `;
 }
 

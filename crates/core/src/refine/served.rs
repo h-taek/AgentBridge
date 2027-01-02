@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{CLOSING_POLL, quota_error};
+use super::{CLOSING_POLL, home, quota_error};
 use crate::adapter::{HarnessLocator, default_locator, hermes, opencode};
 use crate::chat_server::{ChatServer, ServerKey};
 use crate::core::Core;
@@ -39,10 +39,10 @@ pub(crate) fn opencode_running() -> bool {
     is_running(REFINE_ID_PREFIX)
 }
 
-/// core가 내려간다. 도는 요약은 그것을 보고 스스로 멈춘다. 그 대화를 지울 때까지 기다린다.
+/// core가 내려간다. 도는 요약은 그것을 보고 스스로 멈춘다. 그 대화를 지우고 codex 로그인 사본이 사라질 때까지 기다린다.
 pub(crate) async fn wait_closed() {
     let done = async {
-        while is_running("") {
+        while is_running("") || home::copies() > 0 {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     };
@@ -379,6 +379,8 @@ mod tests {
         let (server, fake) = serve(&["ses_mine", "ses_ergrefineold", running], vec![]).await;
         sweep_opencode(server).await.unwrap();
         assert_eq!(*fake.sessions.lock().unwrap(), ["ses_mine", running]);
+        // 남기면 이 시험 프로세스의 `wait_closed`가 모두 시한까지 기다린다.
+        RUNNING.lock().unwrap().remove(running);
     }
     // 잡는 결함: 앞 core가 남긴 요약용 hermes 대화를 지우다가 사용자의 대화나 지금 도는 요약까지 지운다.
     // 기대값 출처: spec/03 8.3절.
@@ -410,5 +412,6 @@ mod tests {
             .map(|c| &c["params"]["session_id"])
             .collect();
         assert_eq!(deleted, ["old"]);
+        RUNNING.lock().unwrap().remove(running);
     }
 }

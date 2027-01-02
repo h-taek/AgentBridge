@@ -197,13 +197,14 @@ impl Live {
     }
 
     /// 끝난 뒤 붙었던 화면에 `session.exit`을 보낸다.
-    pub fn emit_exit(&self, core: &Core, viewers: &[HostId], code: i32) {
+    pub fn emit_exit(&self, core: &Core, viewers: &[HostId], code: i32, spontaneous: bool) {
         for h in viewers {
             core.emit_to(
                 h,
                 Event::SessionExit(SessionExitParams {
                     session_id: self.sid.clone(),
                     code,
+                    spontaneous,
                 }),
             );
         }

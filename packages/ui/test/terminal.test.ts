@@ -280,6 +280,18 @@ describe('PTY 크기로 그리기', () => {
     assert.deepEqual([other.term.cols, other.term.rows], [100, 30]);
     assert.ok((other.term.options.fontSize ?? 13) < 13, '주인이 아니면 PTY 전체가 들게 글자를 줄인다');
   });
+
+  // 잡는 결함: 설정 화면 등에 가려진 터미널을 다시 맞출 때 최소 크기로 줄여, 돌아오면 커서가 있던 줄만 남는다.
+  // 기대값 출처: baseFit의 계약(가려져 잴 수 없으면 null, 크기를 바꾸지 않는다). 2칸 1줄은 FitAddon이 가려진 자리에 주는 값.
+  it('가려진 터미널은 크기를 바꾸지 않는다', () => {
+    const { term } = fake(780);
+    term.resize(100, 30);
+    const hidden = { ...term, element: { parentElement: { clientWidth: 0, clientHeight: 0 } } as HTMLElement };
+    hidden.resize = (c, r) => void Object.assign(hidden, { cols: c, rows: r });
+    const fit = { proposeDimensions: () => ({ cols: 2, rows: 1 }) };
+    assert.equal(layoutToPty(hidden, fit, 13, { cols: 100, rows: 30 }, true), null);
+    assert.deepEqual([hidden.cols, hidden.rows], [100, 30]);
+  });
 });
 
 describe('첨부 조각 전송', () => {

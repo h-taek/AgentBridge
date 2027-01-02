@@ -14,7 +14,18 @@ import { openFileTab, renameFileTabs, state } from '../../state/store';
 import { fsCreate, fsList, fsMove, fsRename, fsReveal, fsTrash, onFsChanges, type FsChanges } from './api';
 import type { Section } from './layout';
 import { addRoots, ensureLayoutFile, followMoves, removeRoot, rootsOf, sectionsOf } from './roots';
-import { affected, forget, isSectionKey, isUnder, parentOf, relativePath, rescanPlan, sectionKey, type TreeData } from './tree';
+import {
+  affected,
+  compactChain,
+  forget,
+  isSectionKey,
+  isUnder,
+  parentOf,
+  relativePath,
+  rescanPlan,
+  sectionKey,
+  type TreeData,
+} from './tree';
 
 export type Editing = { mode: 'rename'; path: string } | { mode: 'new'; dir: string; isDir: boolean };
 
@@ -138,12 +149,34 @@ function create(key: string, isPreview: boolean): Owned {
     const sel = selected();
     if (sel && gone.some((g) => isUnder(sel, g))) setSelection(null);
   };
+  // 합친 줄은 접으면 바깥 폴더를, 펼치면 맨 안쪽 폴더를 가리킨다. 고른 것이 그 줄을 따라간다.
+  const follow = (from: readonly string[], to: string) =>
+    batch(() => {
+      const swap = (p: string) => (from.includes(p) ? to : p);
+      setPicked([...new Set(picked().map(swap))]);
+      const sel = selection();
+      if (sel) setSelection({ path: swap(sel.path), isDir: sel.isDir });
+      if (anchor !== null) anchor = swap(anchor);
+    });
+  const isExpanded = (path: string) => !!data.expanded[path];
+  /** 펼친 폴더를 골라 두었으면 그 폴더가 든 합친 줄을 고른 것으로 옮긴다. */
+  const followOpen = (path: string) => {
+    const entry = data.children[parentOf(path)]?.find((e) => e.path === path);
+    // 뿌리 머리 줄은 합치지 않는다(프로젝트 안의 폴더를 뿌리로 더한 때).
+    if (!entry || roots().includes(path)) return;
+    const placed = new Set(sections().flatMap((s) => s.items));
+    const chain = compactChain(data, entry, isExpanded, null, placed);
+    follow([path], chain[chain.length - 1].path);
+  };
   const [editing, setEditingSignal] = createSignal<Editing | null>(null);
   const [draft, setDraft] = createSignal('');
   const setEditing = (e: Editing | null) =>
     batch(() => {
+      const prev = editing();
       setDraft(e?.mode === 'rename' ? e.path.slice(e.path.lastIndexOf('/') + 1) : '');
       setEditingSignal(e);
+      // 새 항목 칸 때문에 제 줄이던 폴더가 다시 합쳐진다.
+      if (!e && prev?.mode === 'new') followOpen(prev.dir);
     });
   const loading = new Map<string, Promise<void>>();
   let revealSeq = 0;
@@ -200,12 +233,16 @@ function create(key: string, isPreview: boolean): Owned {
     if (kids?.length === 1 && kids[0].isDir && !kids[0].isSymlink) await expand(kids[0].path);
   };
 
+  /** `paths`: 접는 줄의 폴더들(바깥부터). */
   const collapse = (paths: readonly string[]) =>
-    setData(
-      produce((d) => {
-        for (const p of paths) delete d.expanded[p];
-      }),
-    );
+    batch(() => {
+      setData(
+        produce((d) => {
+          for (const p of paths) delete d.expanded[p];
+        }),
+      );
+      follow(paths, paths[0]);
+    });
 
   const rootOf = (path: string) =>
     roots()
@@ -281,8 +318,9 @@ function create(key: string, isPreview: boolean): Owned {
     rootOf,
     async toggle(path, chain = [path]) {
       if (isSectionKey(path)) return setData('expanded', path, data.expanded[path] === false);
-      if (data.expanded[path]) collapse(chain);
-      else await expand(path);
+      if (data.expanded[path]) return collapse(chain);
+      await expand(path);
+      followOpen(path);
     },
     async reveal(path, isDir = false) {
       const mine = ++revealSeq;

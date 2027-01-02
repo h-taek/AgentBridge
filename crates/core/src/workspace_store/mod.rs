@@ -206,8 +206,6 @@ pub fn write_raw(path: &Path, map: &Map<String, Value>) -> Result<(), CoreError>
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkspaceDoc {
     pub map: Map<String, Value>,
-    /// 옛 형식(`workspaceId` 없음)을 메모리에서 고쳤다. 쓰면 디스크도 고쳐진다.
-    pub repaired: bool,
 }
 
 /// 새 세션 하나(`SessionMeta` 칸). 서브는 레코드를 먼저 쓰고 띄우므로 부모·이름은 처음부터 넣는다.
@@ -263,8 +261,6 @@ impl SessionInit {
 #[derive(Debug, Clone, Default)]
 pub struct SessionPatch {
     pub model_session_id: Option<Option<String>>,
-    /// 목록 전체를 이 값으로 바꾼다.
-    pub prior_model_session_ids: Option<Vec<String>>,
     pub hermes_home: Option<String>,
     pub closed_at: Option<Option<String>>,
     pub title: Option<Option<String>>,
@@ -303,9 +299,6 @@ fn set_or_remove(
 impl SessionPatch {
     fn apply(&self, m: &mut Map<String, Value>) {
         set_or_remove(m, "modelSessionId", &self.model_session_id, true);
-        if let Some(ids) = &self.prior_model_session_ids {
-            m.insert("priorModelSessionIds".into(), json!(ids));
-        }
         if let Some(x) = &self.hermes_home {
             m.insert("hermesHome".into(), json!(x));
         }
@@ -533,127 +526,10 @@ impl WorkspaceDoc {
     }
 }
 
-fn str_of(m: &Map<String, Value>, k: &str) -> Option<String> {
-    m.get(k).and_then(Value::as_str).map(str::to_owned)
-}
-
-/// 옛 `sessions.json`(분리 형식)을 세션 줄로 바꾼다. 파일이 없으면 빈 목록이다. 읽지 못했거나 JSON이 깨졌으면 `Err` —
-/// 빈 명부로 흡수를 확정하면 원본이 복구돼도 세션이 돌아오지 않으므로 호출한 쪽이 흡수를 미룬다.
-fn read_legacy_sessions(dir: &Path, now: &str) -> Result<Vec<Value>, CoreError> {
-    let p = dir.join("sessions.json");
-    let text = match std::fs::read_to_string(&p) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
-        Err(e) => {
-            return Err(CoreError::failed(format!(
-                "{}를 읽지 못해 옛 세션 흡수를 미룬다: {e}",
-                p.display()
-            )));
-        }
-    };
-    let items = match serde_json::from_str::<Value>(&text) {
-        Ok(Value::Array(items)) => items,
-        // 배열이 아닌 JSON은 TS처럼 빈 목록으로 본다.
-        Ok(_) => return Ok(vec![]),
-        Err(e) => {
-            return Err(CoreError::failed(format!(
-                "{}가 깨져 옛 세션 흡수를 미룬다: {e}",
-                p.display()
-            )));
-        }
-    };
-    let mut out = vec![];
-    for item in items {
-        let Value::Object(s) = item else { continue };
-        let Some(sid) = str_of(&s, "sessionId").filter(|x| is_uuid(x)) else {
-            continue;
-        };
-        let Some(model) = str_of(&s, "model") else {
-            continue;
-        };
-        let mut m = Map::new();
-        m.insert("sessionId".into(), json!(sid));
-        m.insert("model".into(), json!(model));
-        m.insert(
-            "modelSessionId".into(),
-            s.get("modelSessionId")
-                .filter(|v| v.is_string())
-                .cloned()
-                .unwrap_or(Value::Null),
-        );
-        m.insert(
-            "createdAt".into(),
-            json!(str_of(&s, "createdAt").unwrap_or_else(|| now.to_owned())),
-        );
-        m.insert(
-            "closedAt".into(),
-            if s.get("active") == Some(&Value::Bool(false)) {
-                json!(now)
-            } else {
-                Value::Null
-            },
-        );
-        if let Some(n) = str_of(&s, "name") {
-            m.insert("title".into(), json!(n));
-        }
-        m.insert("kind".into(), json!("cli"));
-        if let Some(l) = str_of(&s, "lastActiveAt") {
-            m.insert("lastChattedAt".into(), json!(l));
-        }
-        out.push(Value::Object(m));
-    }
-    Ok(out)
-}
-
-/// `workspace.json`을 읽는다(쓰지 않는다). 옛 형식이면 메모리에서 고치고 `repaired`를 켠다.
-pub fn read_workspace(paths: &Paths, ws: &str, now: &str) -> Result<WorkspaceDoc, CoreError> {
+/// `workspace.json`을 읽는다(쓰지 않는다). 빠진 `sessions`·`primarySessionId`·`compactionInProgress` 칸은 메모리에서 채운다.
+pub fn read_workspace(paths: &Paths, ws: &str) -> Result<WorkspaceDoc, CoreError> {
     check_id(ws)?;
     let mut parsed = read_raw(&paths.workspace_json(ws))?;
-    let has_id = parsed
-        .get("workspaceId")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.is_empty());
-    if !has_id {
-        let legacy = read_legacy_sessions(&paths.workspace_dir(ws), now)?;
-        let folder = str_of(&parsed, "workspacePath");
-        let first_created = legacy.first().and_then(|v| v.get("createdAt")).cloned();
-        let primary = legacy
-            .iter()
-            .find(|v| v.get("closedAt") == Some(&Value::Null))
-            .or(legacy.first())
-            .and_then(|v| v.get("sessionId").cloned())
-            .unwrap_or(Value::Null);
-        let mut m = Map::new();
-        m.insert("workspaceId".into(), json!(ws));
-        m.insert(
-            "title".into(),
-            json!(str_of(&parsed, "title").unwrap_or_else(|| match &folder {
-                Some(f) => f.rsplit('/').next().unwrap_or("").to_owned(),
-                None => format!("Workspace {}", ws.chars().take(8).collect::<String>()),
-            })),
-        );
-        m.insert(
-            "createdAt".into(),
-            parsed
-                .get("createdAt")
-                .filter(|v| v.is_string())
-                .cloned()
-                .or(first_created)
-                .unwrap_or_else(|| json!(now)),
-        );
-        m.insert("updatedAt".into(), json!(now));
-        m.insert("workspacePath".into(), json!(folder.unwrap_or_default()));
-        m.insert("sessions".into(), Value::Array(legacy));
-        m.insert("primarySessionId".into(), primary);
-        m.insert("compactionInProgress".into(), Value::Null);
-        if let Some(t) = parsed.get("codexHookTrust").filter(|v| !v.is_null()) {
-            m.insert("codexHookTrust".into(), t.clone());
-        }
-        return Ok(WorkspaceDoc {
-            map: m,
-            repaired: true,
-        });
-    }
     if !matches!(parsed.get("sessions"), Some(Value::Array(_))) {
         parsed.insert("sessions".into(), Value::Array(vec![]));
     }
@@ -662,10 +538,7 @@ pub fn read_workspace(paths: &Paths, ws: &str, now: &str) -> Result<WorkspaceDoc
             parsed.insert(k.into(), Value::Null);
         }
     }
-    Ok(WorkspaceDoc {
-        map: parsed,
-        repaired: false,
-    })
+    Ok(WorkspaceDoc { map: parsed })
 }
 
 /// 그 id의 `workspace.json`이 지금 있는가(읽지 않고 파일만 본다). 쓰기 줄 안에서 이동·삭제된 id로의 쓰기를 거르는 데 쓴다.
@@ -692,7 +565,7 @@ where
         .workspace(ws)
         .run(move || async move {
             let now = now_iso();
-            let mut doc = read_workspace(&paths, &ws_owned, &now)?;
+            let mut doc = read_workspace(&paths, &ws_owned)?;
             let out = f(&mut doc, &now)?;
             write_workspace(&paths, &ws_owned, &doc)?;
             Ok::<T, CoreError>(out)
@@ -844,7 +717,7 @@ pub async fn rename_workspace(core: &Core, ws: &str, title: &str) -> Result<(), 
 }
 
 pub fn list_sessions(paths: &Paths, ws: &str) -> Result<Vec<SessionMeta>, CoreError> {
-    Ok(read_workspace(paths, ws, &now_iso())?.sessions())
+    Ok(read_workspace(paths, ws)?.sessions())
 }
 
 pub fn get_session(paths: &Paths, ws: &str, session_id: &str) -> Result<SessionMeta, CoreError> {
@@ -855,6 +728,45 @@ pub fn get_session(paths: &Paths, ws: &str, session_id: &str) -> Result<SessionM
             CoreError::not_found(format!("세션이 없다: {session_id}"))
                 .with_text("session.not-found", [])
         })
+}
+
+/// 하니스 대화 `id`를 `except`가 아닌 Ergane 세션(모든 워크스페이스)이 쓰는가. `modelSessionId`가 null인 옛 claude 기록은 세션
+/// id가 대화 id다. 못 읽은 워크스페이스는 건너뛰고 나머지에서 찾는다. 거기에도 없는데 못 읽은 곳이 있으면 오류다 — 부른 쪽이 못
+/// 읽은 것을 '아무도 안 쓴다'로 칠지 정한다.
+pub fn conversation_taken(paths: &Paths, id: &str, except: &str) -> Result<bool, CoreError> {
+    let entries = match std::fs::read_dir(paths.workspaces_dir()) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    let mut unread = None;
+    for entry in entries {
+        let ws = entry?.file_name().to_string_lossy().into_owned();
+        if ws.starts_with('.') || !exists(paths, &ws) {
+            continue;
+        }
+        let sessions = match list_sessions(paths, &ws) {
+            Ok(sessions) => sessions,
+            Err(e) => {
+                unread = Some(e);
+                continue;
+            }
+        };
+        let taken = sessions.iter().any(|m| {
+            let theirs = m
+                .model_session_id
+                .as_deref()
+                .or(
+                    (m.model == Some(Harness::Claude) && m.kind != Some(SessionKind::Shell))
+                        .then_some(m.session_id.as_str()),
+                );
+            m.session_id != except && theirs == Some(id)
+        });
+        if taken {
+            return Ok(true);
+        }
+    }
+    unread.map_or(Ok(false), Err)
 }
 
 // ─── 목록 ───
@@ -876,14 +788,13 @@ pub fn list_workspaces(paths: &Paths) -> Vec<WorkspaceListEntry> {
     let Ok(rd) = std::fs::read_dir(paths.workspaces_dir()) else {
         return vec![];
     };
-    let now = now_iso();
     let mut out: Vec<WorkspaceListEntry> = vec![];
     for e in rd.flatten() {
         let id = e.file_name().to_string_lossy().into_owned();
         if !is_safe_segment(&id) || id.starts_with('.') {
             continue;
         }
-        let Ok(doc) = read_workspace(paths, &id, &now) else {
+        let Ok(doc) = read_workspace(paths, &id) else {
             continue;
         };
         out.push(WorkspaceListEntry {
@@ -980,10 +891,7 @@ pub fn new_doc(id: &str, canonical: &str, now: &str) -> WorkspaceDoc {
     m.insert("sessions".into(), Value::Array(vec![]));
     m.insert("primarySessionId".into(), Value::Null);
     m.insert("compactionInProgress".into(), Value::Null);
-    WorkspaceDoc {
-        map: m,
-        repaired: false,
-    }
+    WorkspaceDoc { map: m }
 }
 
 /// 같은 id에 다른 폴더가 기록돼 있으면 거절한다(다이제스트 네 자가 부딪힌 경우).
@@ -1064,18 +972,16 @@ async fn register_folder(
                 write_raw(&json_path, &new_doc(&id, &canonical, &now).map)?;
                 tracing::info!("workspace_store: created id={id} for {canonical}");
             }
-            // 표지 갱신(같으면 쓰지 않는다). 옛 형식이면 여기서 디스크도 고쳐진다.
-            match read_workspace(&paths, &id, &now) {
+            // 표지 갱신(같으면 쓰지 않는다).
+            match read_workspace(&paths, &id) {
                 Ok(mut doc) => {
-                    let mut dirty = doc.repaired;
                     if let Some(mark) = read_folder_mark(&folder)
                         && doc.folder_mark().as_ref() != Some(&mark)
                     {
                         doc.set_folder_mark(&mark, &now);
-                        dirty = true;
-                    }
-                    if dirty && let Err(e) = write_workspace(&paths, &id, &doc) {
-                        tracing::warn!("워크스페이스 표지 갱신 실패: {e}");
+                        if let Err(e) = write_workspace(&paths, &id, &doc) {
+                            tracing::warn!("워크스페이스 표지 갱신 실패: {e}");
+                        }
                     }
                 }
                 Err(e) => tracing::warn!("워크스페이스 표지 갱신 실패: {e}"),
@@ -1153,7 +1059,7 @@ pub async fn set_workspaces(
             deleted: false,
         });
         if !readonly {
-            crate::attachments::on_workspace_opened(core, Path::new(&canonical)).await;
+            crate::attachments::on_workspace_opened(core).await;
         }
     }
     (entries, ids)
@@ -1257,73 +1163,28 @@ mod tests {
         assert_eq!(d.title(), Some("p"));
     }
 
-    // 잡는 결함: 읽기 전용으로 읽는 함수가 옛 형식 파일을 디스크에서 바꾼다.
+    // 잡는 결함: 읽는 함수가 빠진 칸을 채운 것을 디스크에 써 버리거나, 잘못된 id와 없는 워크스페이스를 구분하지 않는다.
     #[test]
-    fn read_does_not_write_and_repairs_legacy_in_memory() {
+    fn read_does_not_write_and_rejects_bad_ids() {
         let home = tempfile::tempdir().unwrap();
         let paths = Paths::new(&crate::paths::HomeEnv::isolated(home.path()), false);
-        let dir = paths.workspace_dir("legacy-1");
+        let dir = paths.workspace_dir("w-1");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("workspace.json"), "{}").unwrap();
-        std::fs::write(
-            dir.join("sessions.json"),
-            format!(r#"[{{"sessionId":"{U1}","model":"claude","name":"옛","active":true}}]"#),
-        )
-        .unwrap();
-        let d = read_workspace(&paths, "legacy-1", T).unwrap();
-        assert!(d.repaired);
-        assert_eq!(d.sessions().len(), 1);
+        let d = read_workspace(&paths, "w-1").unwrap();
+        assert!(d.sessions().is_empty());
         assert_eq!(
             std::fs::read_to_string(dir.join("workspace.json")).unwrap(),
             "{}"
         );
         assert_eq!(
-            read_workspace(&paths, "../x", T).unwrap_err().kind,
+            read_workspace(&paths, "../x").unwrap_err().kind,
             ErrorKind::Invalid
         );
         assert_eq!(
-            read_workspace(&paths, "none-1", T).unwrap_err().kind,
+            read_workspace(&paths, "none-1").unwrap_err().kind,
             ErrorKind::NotFound
         );
-    }
-
-    // 잡는 결함(검토 2-1): 옛 sessions.json을 못 읽거나 깨졌을 때 빈 세션 명부로 흡수를 확정해, 원본이 복구돼도 세션이 영영 안 돌아온다.
-    #[test]
-    fn unreadable_legacy_sessions_defers_absorption() {
-        use std::os::unix::fs::PermissionsExt;
-        let home = tempfile::tempdir().unwrap();
-        let paths = Paths::new(&crate::paths::HomeEnv::isolated(home.path()), false);
-        let dir = paths.workspace_dir("legacy-2");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("workspace.json"), "{}").unwrap();
-        // (1) 파일이 없으면 빈 명부로 흡수한다.
-        let d = read_workspace(&paths, "legacy-2", T).unwrap();
-        assert!(d.repaired && d.sessions().is_empty());
-        // (2) 깨진 JSON이면 미룬다(오류, 디스크는 그대로).
-        std::fs::write(dir.join("sessions.json"), "{not json").unwrap();
-        let e = read_workspace(&paths, "legacy-2", T).unwrap_err();
-        assert_eq!(e.kind, ErrorKind::Failed);
-        assert_eq!(
-            std::fs::read_to_string(dir.join("workspace.json")).unwrap(),
-            "{}"
-        );
-        // (3) 읽기 권한이 없어도 미룬다.
-        let good = format!(r#"[{{"sessionId":"{U1}","model":"claude"}}]"#);
-        std::fs::write(dir.join("sessions.json"), &good).unwrap();
-        std::fs::set_permissions(
-            dir.join("sessions.json"),
-            std::fs::Permissions::from_mode(0o000),
-        )
-        .unwrap();
-        assert!(read_workspace(&paths, "legacy-2", T).is_err());
-        // (4) 복구되면 그때 흡수한다.
-        std::fs::set_permissions(
-            dir.join("sessions.json"),
-            std::fs::Permissions::from_mode(0o644),
-        )
-        .unwrap();
-        let d = read_workspace(&paths, "legacy-2", T).unwrap();
-        assert_eq!(d.sessions().len(), 1);
     }
 
     // 잡는 결함(재검토 2-1 보조): 이동 뒤 옛 id로 대기하던 쓰기가 그 id의 `workspace.json`이 있는지 싸게 확인할 길이 없어 옛 자리를 다시 만든다.

@@ -21,49 +21,17 @@ fn fail(msg: &str, code: i32) -> i32 {
     code
 }
 
-/// Hermes 대화의 셸에서 불렸다. 환경의 `ERGANE_WS_*`는 대화를 만든 세션의 것이라, 그 대화를 지금 보는 세션을 먼저 쓴다
-/// (spec/03 10.5절). 보는 화면이 없으면 `None`이다.
-fn hermes_screen(
-    home: &HomeEnv,
-    conversation: &str,
-    maker: Option<&str>,
-) -> Option<(PathBuf, String)> {
-    let sid = ergane_core::hermes_tabs::viewer(home, conversation, maker)?;
-    if !valid_session_id(&sid) {
-        return None;
-    }
-    [false, true].into_iter().find_map(|dev| {
-        let paths = Paths::new(home, dev);
-        let ws = paths.workspace_of_session(&sid)?;
-        Some((paths.workspace_dir(&ws), sid.clone()))
-    })
-}
-
 pub fn run(args: &[String]) -> i32 {
-    let var = |key: &str| std::env::var(key).ok().filter(|v| !v.is_empty());
-    let bound = std::env::var_os("ERGANE_WS_DIR")
+    let Some(ws_dir) = std::env::var_os("ERGANE_WS_DIR")
         .filter(|v| !v.is_empty())
-        .map(PathBuf::from);
-    let conversation = var("HERMES_SESSION_ID");
-    if bound.is_none() && conversation.is_none() {
+        .map(PathBuf::from)
+    else {
         println!("{OUTSIDE}");
         return 0;
-    }
+    };
     let home = match HomeEnv::from_env() {
         Ok(h) => h,
         Err(e) => return fail(&e.to_string(), 1),
-    };
-    let mut session_id = var("ERGANE_WS_SESSION");
-    let mut ws_dir = bound;
-    if let Some((dir, sid)) =
-        conversation.and_then(|id| hermes_screen(&home, &id, session_id.as_deref()))
-    {
-        ws_dir = Some(dir);
-        session_id = Some(sid);
-    }
-    let Some(ws_dir) = ws_dir else {
-        println!("{OUTSIDE}");
-        return 0;
     };
     let Some((paths, _id)) = Paths::from_ws_dir(&home, &ws_dir) else {
         return fail("ERGANE_WS_DIR가 저장소 루트 밖을 가리킨다", 2);
@@ -72,6 +40,9 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("{}", usage());
         return 2;
     }
+    let session_id = std::env::var("ERGANE_WS_SESSION")
+        .ok()
+        .filter(|s| !s.is_empty());
     // 경로 구분자 등 세션 id로 쓸 수 없는 값은 신원을 모르는 것으로 거절한다(spec/02 4.1절 문구).
     if let Some(s) = &session_id
         && !valid_session_id(s)

@@ -23,6 +23,7 @@ import * as output from '../log/output';
 import type { CoreApi } from '../core/coreApi';
 import { CoreRequestError, type Disposable } from '../core/coreClient';
 import { assetRootUri } from '../core/assetRoot';
+import { sentence } from '../core/language';
 import { syncIsolatedTrees } from '../core/scmView';
 import { cliDisplayName } from '../shared/types';
 import { timeAgo as relativeTimeAgo, relativeTimeLabels } from './sessionsViewModel';
@@ -223,9 +224,9 @@ export class SessionTab {
   cwd: string | undefined;
   /** 고정된 세션이다. 탭을 닫으면 묻지 않고 다시 연다(spec/02 2.2절). */
   pinned = false;
-  /** 하니스 프로세스가 돈다. session.exit을 받으면 거짓. */
+  /** 하니스 프로세스가 돈다. */
   running = false;
-  /** 세션이 삭제·정리됐다. */
+  /** 세션이 삭제·정리됐거나 끝났다. */
   removed = false;
   /** core가 세션을 끝내려 해 탭을 닫으라고 했다(session.closeTab). 묻지 않고 닫는다. */
   closeOrdered = false;
@@ -406,9 +407,17 @@ export class SessionTab {
     this.view?.post({ type: 'size', cols: p.cols, rows: p.rows });
   }
 
+  /** 세션이 끝났다. 묻지 않고 탭을 닫는다. 하니스가 스스로 0이 아닌 코드로 끝났으면 알린다(spec/02 2.2절). */
   onExit(p: SessionExitParams): void {
-    this.running = false;
-    this.text(`\r\n${vscode.l10n.t('[Ergane] Process exited with code {0}. You can close this tab.', p.code)}\r\n`);
+    if (p.spontaneous && p.code !== 0 && this.harness) {
+      const args = { harness: this.harness, code: String(p.code) };
+      const text = ['session.crashed', 'session.crashed-detail'].map((code) => sentence({ code, args })).join(' ');
+      void vscode.window.showWarningMessage(text);
+    }
+    this.removed = true;
+    // 패널이 닫혔다는 알림은 늦게 온다. 그 사이 다시 열린 세션이 새 탭을 얻게 먼저 놓는다.
+    this.leave(false);
+    this.view?.close();
   }
 
   onRemoved(): void {
@@ -1169,7 +1178,7 @@ export class ChatPanel implements TabView {
           this.tab.input(msg.data);
           break;
         case 'dropPaths':
-          // 끌어 놓은 경로(절대)를 `@경로`로 넣는다. 작업 폴더 안이면 상대 경로(데스크톱과 같은 mention).
+          // 끌어 놓은 경로(절대)를 세션 입력에 넣는다. 그림은 opencode·hermes·codex가 붙여넣기로 받고, 그 밖은 `@경로`다(데스크톱과 같은 insertion).
           this.tab.input((msg.paths as string[]).map((p) => insertion(p, this.tab.cwd, this.tab.harness)).join(''));
           break;
         case 'getSessions':
@@ -1903,14 +1912,8 @@ export class ChatPanel implements TabView {
     const BASE_FONT_SIZE = 13;
     let pty = null;
     let owned = false;
-    const safeFit = {
-      proposeDimensions() {
-        if (container.clientWidth <= 0 || container.clientHeight <= 0) return undefined;
-        return fitAddon.proposeDimensions();
-      },
-    };
     function layout() {
-      return ErganeTerminal.layoutToPty(term, safeFit, BASE_FONT_SIZE, pty, owned);
+      return ErganeTerminal.layoutToPty(term, fitAddon, BASE_FONT_SIZE, pty, owned);
     }
     function setPtySize(cols, rows) {
       pty = { cols, rows };
@@ -2143,7 +2146,7 @@ export class ChatPanel implements TabView {
           reportDrop(fmt(failed > 1 ? L.skippedMany : L.skippedOne, failed));
           vscode.postMessage({ type: 'log', data: 'DnD: ' + failed + ' file(s) failed, ' + paths.size + ' inserted' });
         }
-        // @<path> mention 형식(claude/codex/agy 모두 지원) — 작업 폴더를 아는 익스텐션 쪽이 mention으로 만든다.
+        // 끌어 놓은 경로는 작업 폴더를 아는 익스텐션 쪽이 입력 글자로 만든다(insertion이 하니스별 그림·@경로를 정한다).
         vscode.postMessage({ type: 'dropPaths', paths: Array.from(paths) });
       });
     }, true);
@@ -2387,15 +2390,14 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
     return run;
   };
 
+  const chatTabsTitled = (title: string): vscode.Tab[] =>
+    vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((t) => isChatTab(t) && t.label === tabTitle(title));
+
   // 창을 열 때 고정된 세션의 탭을 연다(spec/02 2.2절). VS Code가 되살린 탭은 보이기 전에는 웹뷰가 서지 않는다. 그런 탭은 자리를
   // 그대로 두고 세션에만 먼저 붙는다. 어느 세션의 탭인지는 제목으로만 알 수 있다.
   const showPinned = async (item: SessionListItem): Promise<void> => {
     if (getActivePanel(item.sessionId)) return;
-    const label = tabTitle(sessionLabel(item));
-    const restored = vscode.window.tabGroups.all
-      .flatMap((g) => g.tabs)
-      .some((t) => isChatTab(t) && t.label === label);
-    if (restored) hub.hold(item);
+    if (chatTabsTitled(sessionLabel(item)).length > 0) hub.hold(item);
     else await showSession(item.sessionId, true, item);
   };
   let pinnedShown = false;
@@ -2448,6 +2450,12 @@ export function registerSessionTabs(context: vscode.ExtensionContext, api: CoreA
   }
 
   context.subscriptions.push(
+    // 아직 보지 않은 탭은 닫을 패널이 없어 VS Code의 탭을 닫는다. 제목이 같은 탭이 또 있으면 어느 것인지 몰라 둔다.
+    api.on('session.exit', (p) => {
+      const tab = hub.get(p.sessionId);
+      const found = tab?.held ? chatTabsTitled(tab.title) : [];
+      if (found.length === 1) void vscode.window.tabGroups.close(found, true);
+    }),
     ...hub.wire({
       reveal: (sessionId) => void showSession(sessionId, false),
       openTab: (sessionId) => void showSession(sessionId, true),

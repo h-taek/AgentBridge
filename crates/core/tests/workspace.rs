@@ -199,30 +199,26 @@ fn golden_store_scene_bytes() {
             step["at"],
             step["op"]
         );
-        doc = Some(read_workspace(&paths, &id, now).unwrap());
+        doc = Some(read_workspace(&paths, &id).unwrap());
     }
 }
 
-// 잡는 결함: 읽고 다시 쓸 때 모르는 칸이 사라지거나 순서가 바뀌고, 옛 형식 흡수 결과가 TS와 다르다.
+// 잡는 결함: 읽고 다시 쓸 때 모르는 칸이 사라지거나 순서가 바뀌고, 빠진 칸을 채운 결과가 TS와 다르다.
 #[test]
 fn golden_read_modify_write_bytes() {
     let cases = golden("rw-cases.json");
-    assert!(cases.as_array().unwrap().len() >= 12);
+    assert!(cases.as_array().unwrap().len() >= 9);
     for c in cases.as_array().unwrap() {
         let home = tempfile::tempdir().unwrap();
         let paths = paths_in(home.path());
         let id = s(&c["workspaceId"]);
         std::fs::create_dir_all(paths.workspace_dir(id)).unwrap();
         std::fs::write(paths.workspace_json(id), s(&c["input"])).unwrap();
-        if let Some(l) = c["legacySessions"].as_str() {
-            std::fs::write(paths.workspace_dir(id).join("sessions.json"), l).unwrap();
-        }
         let now = "2026-01-06T00:00:00.000Z";
         let name = s(&c["name"]);
         let result: Result<(), String> = (|| {
-            let mut doc = read_workspace(&paths, id, now).map_err(|e| e.message)?;
+            let mut doc = read_workspace(&paths, id).map_err(|e| e.message)?;
             match s(&c["op"]) {
-                "load" => {} // 옛 형식이면 읽을 때 디스크도 고친다(TS의 loadWorkspace).
                 "updateMeta-title" => doc.set_title("바뀐 제목", now),
                 "updateMeta-folderMark" => {
                     let m = FolderMark {
@@ -243,9 +239,7 @@ fn golden_read_modify_write_bytes() {
                 }
                 other => panic!("{other}"),
             }
-            if s(&c["op"]) != "load" || doc.repaired {
-                write_workspace(&paths, id, &doc).map_err(|e| e.message)?;
-            }
+            write_workspace(&paths, id, &doc).map_err(|e| e.message)?;
             Ok(())
         })();
         assert_eq!(result.is_err(), !c["error"].is_null(), "{name}: {result:?}");
@@ -354,7 +348,7 @@ async fn two_hosts_same_folder_get_one_id_and_one_init() {
         .unwrap()
         .collect();
     assert_eq!(ws_dirs.len(), 1);
-    let doc = read_workspace(t.core.paths(), &id, "x").unwrap();
+    let doc = read_workspace(t.core.paths(), &id).unwrap();
     assert_eq!(
         doc.workspace_path(),
         Some(folder.to_string_lossy().as_ref())
@@ -427,7 +421,6 @@ async fn readonly_core_returns_ids_but_leaves_disk_unchanged() {
     .await;
     assert!(t.core.readonly_reason().is_some());
     let folder = mkfolder("ro");
-    std::fs::create_dir_all(folder.join(".agentbridge/attachments")).unwrap();
     let before = tree(t.home.path());
     let mut c = t.host().await;
     let r = set(&mut c, &[&folder.to_string_lossy()]).await.unwrap();
@@ -436,10 +429,6 @@ async fn readonly_core_returns_ids_but_leaves_disk_unchanged() {
         workspace_id(&folder).as_str()
     );
     assert_eq!(tree(t.home.path()), before, "저장소가 그대로");
-    assert!(
-        folder.join(".agentbridge/attachments").exists(),
-        "구버전 흔적 정리도 하지 않는다"
-    );
     // 바꾸는 요청은 거절된다.
     let e = c
         .request(
@@ -475,7 +464,7 @@ async fn rename_and_attachment_save() {
     .await
     .unwrap();
     assert_eq!(
-        read_workspace(t.core.paths(), &id, "x").unwrap().title(),
+        read_workspace(t.core.paths(), &id).unwrap().title(),
         Some("새 제목 😀")
     );
     let e = c
@@ -829,36 +818,6 @@ async fn session_directory_and_store_functions() {
     assert_eq!(e.kind, ErrorKind::NotFound);
 }
 
-// 잡는 결함: core를 다시 띄워도 옛 루트의 장기 기억이 새 루트로 오지 않거나, 있는 기억을 덮어쓴다.
-#[tokio::test]
-async fn startup_copies_legacy_global_once() {
-    let home = tempfile::Builder::new()
-        .prefix("ab")
-        .tempdir_in("/tmp")
-        .unwrap();
-    let legacy = HomeEnv::isolated(home.path())
-        .legacy_root()
-        .join("global/profiles/default");
-    std::fs::create_dir_all(&legacy).unwrap();
-    std::fs::write(legacy.join("index.md"), "옛").unwrap();
-    let core = ergane_core::Core::start_in_process(home.path(), false)
-        .await
-        .unwrap();
-    let target = core.paths().profile_index();
-    assert_eq!(std::fs::read_to_string(&target).unwrap(), "옛");
-    core.shutdown(ergane_core::protocol::CloseReason::Idle)
-        .await;
-    core.wait_stopped().await;
-    std::fs::write(&target, "새").unwrap();
-    let core = ergane_core::Core::start_in_process(home.path(), false)
-        .await
-        .unwrap();
-    assert_eq!(std::fs::read_to_string(&target).unwrap(), "새");
-    core.shutdown(ergane_core::protocol::CloseReason::Idle)
-        .await;
-    core.wait_stopped().await;
-}
-
 // 잡는 결함: 시작할 때 표지가 비어 있는 기존 워크스페이스에 표지가 채워지지 않거나, 이미 있는 표지를 덮어쓴다.
 #[tokio::test]
 async fn startup_backfills_missing_folder_marks_only() {
@@ -891,20 +850,18 @@ async fn startup_backfills_missing_folder_marks_only() {
     let core = ergane_core::Core::start_in_process(home.path(), false)
         .await
         .unwrap();
-    let filled = read_workspace(core.paths(), &id, "x").unwrap();
+    let filled = read_workspace(core.paths(), &id).unwrap();
     assert_eq!(
         filled.folder_mark(),
         workspace_store::read_folder_mark(&folder)
     );
     assert!(filled.folder_mark().is_some());
     assert_eq!(
-        read_workspace(core.paths(), kept, "x")
-            .unwrap()
-            .folder_mark(),
+        read_workspace(core.paths(), kept).unwrap().folder_mark(),
         Some(mark)
     );
     assert!(
-        read_workspace(core.paths(), gone, "x")
+        read_workspace(core.paths(), gone)
             .unwrap()
             .folder_mark()
             .is_none()
@@ -955,7 +912,7 @@ async fn setting_a_folder_refreshes_a_stale_mark_and_skips_a_same_mark() {
         s(&set(&mut a, &[f.as_str()]).await.unwrap()["workspaces"][0]["workspaceId"]).to_owned();
     let json_path = t.core.paths().workspace_json(&id);
 
-    let mut doc = read_workspace(t.core.paths(), &id, "x").unwrap();
+    let mut doc = read_workspace(t.core.paths(), &id).unwrap();
     doc.set_folder_mark(
         &FolderMark {
             dev: "9".into(),
@@ -967,9 +924,7 @@ async fn setting_a_folder_refreshes_a_stale_mark_and_skips_a_same_mark() {
     write_workspace(t.core.paths(), &id, &doc).unwrap();
     set(&mut a, &[f.as_str()]).await.unwrap();
     assert_eq!(
-        read_workspace(t.core.paths(), &id, "x")
-            .unwrap()
-            .folder_mark(),
+        read_workspace(t.core.paths(), &id).unwrap().folder_mark(),
         workspace_store::read_folder_mark(&folder),
         "다른 표지는 지금 폴더 값으로 바뀐다"
     );
@@ -1022,14 +977,14 @@ async fn takeover_failure_before_the_move_creates_a_new_workspace() {
     let new_id = workspace_id(&folder);
     assert_eq!(s(&r.unwrap()["workspaces"][0]["workspaceId"]), new_id);
     assert_eq!(
-        read_workspace(t.core.paths(), &new_id, "x")
+        read_workspace(t.core.paths(), &new_id)
             .unwrap()
             .workspace_path(),
         Some(folder.to_string_lossy().as_ref()),
         "새 워크스페이스가 만들어졌다"
     );
     assert_eq!(
-        read_workspace(t.core.paths(), old_id, "x")
+        read_workspace(t.core.paths(), old_id)
             .unwrap()
             .workspace_path(),
         Some("/nonexistent-zz/old-place"),

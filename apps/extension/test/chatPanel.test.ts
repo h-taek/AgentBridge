@@ -4,6 +4,8 @@
 // 다시 붙은 뒤 화면이 멈춘다. 닫기는 확인 창과 detach의 순서가 틀리면 사용자가 고른 것과 반대로 세션이 끝나거나 남는다.
 import { strict as assert } from 'assert';
 import * as vscode from 'vscode';
+import { buildSync } from 'esbuild';
+import { join } from 'path';
 import type { ConnectedInfo } from '../src/core/coreClient';
 import { CoreRequestError } from '../src/core/coreClient';
 import type { CoreApi } from '../src/core/coreApi';
@@ -840,6 +842,43 @@ describe('chatPanel', () => {
       assert.equal(core.sent('session.detach').length, 0);
     });
 
+    // 잡는 결함: 세션이 끝났는데 탭이 죽은 화면으로 남거나, 고정된 세션이라고 · 확인 창에서 '취소'를 골랐다고 끝난 탭을 되살린다. 패널이 다
+    // 닫히기 전에 같은 세션이 다시 열리면 옛 탭이 열린 것으로 쳐 새 탭이 뜨지 않는다. 비정상 종료를 알리지 않거나 우리가 끝낸 것에도 알린다.
+    it('세션이 끝나면 고정됐거나 확인 창이 떠 있어도 탭을 닫고, 하니스가 스스로 0이 아닌 코드로 끝났을 때만 알린다', async () => {
+      const win = vscode.window as unknown as Record<string, unknown>;
+      const original = win.showWarningMessage;
+      const shown: unknown[][] = [];
+      win.showWarningMessage = (...args: unknown[]) => (shown.push(args), Promise.resolve(undefined));
+      try {
+        const core = fakeCore();
+        const hub = new TabHub(core.api);
+        hub.wire(noHandlers);
+        core.replies['session.closePlan'] = () => ({ working: true, otherViewers: 0 });
+
+        const { tab, v } = await openTab(core, hub, 1);
+        tab.pinned = true;
+        core.emit('session.exit', { sessionId: 's1', code: 137, spontaneous: true });
+        assert.equal(v.closed(), 1);
+        assert.equal(hub.get('s1'), undefined);
+        assert.equal(await tab.requestClose(ctx(false)), 'closed');
+        assert.deepEqual(shown, [['The session ended unexpectedly. Claude · Error code 137']]);
+
+        const asking = await openTab(core, hub, 1);
+        const result = await asking.tab.requestClose({
+          ...ctx(false),
+          ask: async () => {
+            core.emit('session.exit', { sessionId: 's1', code: 143 });
+            return false;
+          },
+        });
+        assert.equal(result, 'closed');
+        assert.equal(shown.length, 1);
+        assert.equal(core.sent('session.detach').length, 0);
+      } finally {
+        win.showWarningMessage = original;
+      }
+    });
+
     // 잡는 결함: core가 세션을 끝내려 탭을 닫으라고 했는데(agent stop·정리·삭제) 탭이 남아 끝난 PTY 화면이 보이거나,
     // 진행 중이라고 확인 창을 띄우거나, 떼지 않아 끝내기가 실패했을 때 아무도 보지 않는 세션이 남는다(spec/03 5.5절).
     it('core가 탭을 닫으라고 하면 진행 중이어도 묻지 않고 닫고 뗀다', async () => {
@@ -1043,7 +1082,8 @@ describe('chatPanel', () => {
         get cols() { return termSize.cols; }
         get rows() { return termSize.rows; }
         loadAddon() {}
-        open() {}
+        element?: { parentElement: unknown };
+        open(el: unknown) { this.element = { parentElement: el }; }
         focus() {}
         reset() {}
         write(_d: unknown, cb?: () => void) { cb?.(); }
@@ -1066,27 +1106,14 @@ describe('chatPanel', () => {
         observe(el: unknown) { if (el === container) resizeCb = this.cb; }
         disconnect() {}
       }
+      // 크기 규칙은 웹뷰가 싣는 실제 것을 쓴다(ESM이라 esbuild.mjs처럼 묶어 읽는다).
+      const layout = { exports: {} as Record<string, unknown> };
+      const built = buildSync({ entryPoints: [join(__dirname, '../../../packages/ui/src/terminal/layout.ts')], format: 'cjs', write: false });
+      new Function('module', built.outputFiles[0].text)(layout);
       const erganeTerminal = {
         attachInputRules: () => undefined,
-        ownsPty: (pty: { cols: number; rows: number } | null, told: { cols: number; rows: number } | null) =>
-          !!pty && !!told && pty.cols === told.cols && pty.rows === told.rows,
-        layoutToPty: (
-          term: FakeTerminal,
-          fit: { proposeDimensions(): { cols: number; rows: number } | undefined },
-          base: number,
-          pty: { cols: number; rows: number } | null,
-          owned: boolean,
-        ) => {
-          term.options.fontSize = base;
-          const d = fit.proposeDimensions();
-          const win = d && d.cols > 0 && d.rows > 0 ? d : null;
-          if (!pty || owned) {
-            if (win) term.resize(win.cols, win.rows);
-            return win;
-          }
-          term.resize(pty.cols, pty.rows);
-          return win;
-        },
+        ownsPty: layout.exports.ownsPty,
+        layoutToPty: layout.exports.layoutToPty,
         partsOf: () => [],
         sendInParts: () => Promise.resolve(''),
       };
@@ -1477,6 +1504,26 @@ describe('chatPanel', () => {
         (vscode.window.tabGroups as unknown as { close: unknown }).close = async (tabs: unknown[]) => void closed.push(...tabs);
         await ChatPanel.closeDeadOldTabs([dead, h.createdPanels[0].tab] as unknown as vscode.Tab[]);
         assert.deepEqual(closed.map((t) => t === dead), [true]);
+      } finally {
+        await h.cleanup();
+      }
+    });
+
+    // 잡는 결함: 창을 연 뒤 아직 보지 않은 고정 세션의 탭은 패널이 없어, 그 세션이 끝나도 탭이 남는다.
+    it('아직 보지 않은 고정 세션이 끝나면 VS Code의 탭을 닫는다', async () => {
+      const h = setupHost();
+      try {
+        const restored = { label: 'Pinned', input: new vscode.TabInputWebview('mainThreadWebview-ergane.chat'), isActive: false, group: h.groups[0] };
+        h.groups[0].tabs.push(restored);
+        const closed: unknown[] = [];
+        (vscode.window.tabGroups as unknown as { close: unknown }).close = async (tabs: unknown[]) => void closed.push(...tabs);
+        h.core.replies['session.list'] = () => [{ sessionId: 'p1', model: 'claude', title: 'Pinned', cwd: '/ws', pinnedAt: '2027-01-01T00:00:00Z' }];
+        h.core.emit('sessions.changed', { workspaceId: 'w1' });
+        await sleep(5);
+        assert.deepEqual(h.core.sent('session.open').map((c) => c.params.sessionId), ['p1']);
+
+        h.core.emit('session.exit', { sessionId: 'p1', code: 0, spontaneous: true });
+        assert.deepEqual(closed.map((t) => t === restored), [true]);
       } finally {
         await h.cleanup();
       }

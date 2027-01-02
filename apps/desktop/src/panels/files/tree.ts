@@ -66,13 +66,19 @@ export function sortEntries(list: readonly FsEntry[]): FsEntry[] {
   return out;
 }
 
-/** 하위 항목이 폴더 하나뿐인 폴더를 이어 붙인다(읽은 폴더까지만). 링크와 `keep`(고치는 중인 폴더) 뒤로는 잇지 않고, 섹션으로 뺀
- * 항목(`placed`)은 잇지 않는다. */
-export function compactChain(data: TreeData, entry: FsEntry, keep: string | null = null, placed?: ReadonlySet<string>): FsEntry[] {
+/** 하위 항목이 폴더 하나뿐인 펼친 폴더를 이어 붙인다. 접힌 폴더는 목록을 읽어 두었어도 안의 이름을 잇지 않는다. 링크와
+ * `keep`(고치는 중인 폴더) 뒤로는 잇지 않고, 섹션으로 뺀 항목(`placed`)은 잇지 않는다. */
+export function compactChain(
+  data: TreeData,
+  entry: FsEntry,
+  isOpen: (path: string) => boolean,
+  keep: string | null = null,
+  placed?: ReadonlySet<string>,
+): FsEntry[] {
   const chain = [entry];
   for (;;) {
     const last = chain[chain.length - 1];
-    if (!last.isDir || last.isSymlink || last.path === keep) break;
+    if (!last.isDir || last.isSymlink || last.path === keep || !isOpen(last.path)) break;
     const kids = data.children[last.path];
     if (!kids || kids.length !== 1 || !kids[0].isDir || kids[0].isSymlink || placed?.has(kids[0].path)) break;
     chain.push(kids[0]);
@@ -106,7 +112,7 @@ export function flatten(
   const rows: Row[] = [];
   const entries: { row: EntryRow; ancestors: string[] }[] = [];
   const push = (e: FsEntry, root: string, depth: number, ancestors: string[], direct: boolean) => {
-    const chain = compactChain(data, e, keep, placed);
+    const chain = compactChain(data, e, isOpen, keep, placed);
     const last = chain[chain.length - 1];
     const open = last.isDir && isOpen(last.path);
     const row: EntryRow = {

@@ -8,6 +8,6 @@ TS 구현(`packages/core/dist`, `apps/extension/src/core/attachmentStore.ts`)으
 - `ids.json` — 폴더 이름 45개의 id와 다이제스트. 서리게이트가 잘린 이름은 U+FFFD로 적는다(파일 이름으로 쓸 때와 같다).
 - `remotes.json`(한글로 끝나는 origin 포함), `guard.json`, `attachments.json` — 프로젝트 키, 막힌 폴더, 첨부 이름. `guard.json`에서 홈 끝 슬래시(`/Users/golden/`)는 뺐다: TS는 그 입력을 막지 못하고 Rust는 막는다.
 - `store-scene.json` — 세션 등록·고치기·지우기·메타 고치기 17단계마다의 workspace.json 글자.
-- `rw-cases.json` — 읽고 고쳐 쓴 파일(모르는 칸·순서 보존, 옛 `sessions.json` 흡수).
+- `rw-cases.json` — 읽고 고쳐 쓴 파일(모르는 칸·순서 보존).
 - `collision.json` — 다이제스트 충돌 거절.
 - `takeover.json` — 이어받기 장면 8개의 결과·워크스페이스 파일·트리.

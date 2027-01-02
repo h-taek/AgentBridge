@@ -46,7 +46,6 @@ fn bodies(home: &HomeEnv, hermes: &Path) -> [(PathBuf, String); 2] {
         (
             dir.join("__init__.py"),
             PLUGIN_PY
-                .replace("__TABS__", &py(json!(home.hermes_tabs_dir())))
                 .replace("__ROOTS__", &py(json!(roots)))
                 .replace("__CLI__", &py(json!(home.installed_exe())))
                 .replace("__REFINE_PREFIX__", &py(json!(REFINE_PREFIX)))

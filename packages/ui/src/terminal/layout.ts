@@ -16,6 +16,8 @@ export interface Size {
 export interface LayoutTerm {
   readonly cols: number;
   readonly rows: number;
+  /** 연 뒤의 xterm 요소. 부모가 터미널 자리다. */
+  readonly element?: HTMLElement;
   options: { fontSize?: number };
   resize(cols: number, rows: number): void;
 }
@@ -25,9 +27,11 @@ export interface FitProposer {
   proposeDimensions(): { cols: number; rows: number } | undefined;
 }
 
-/** 기본 글자 크기로 들어가는 열·행. 잴 수 없으면(가려짐) null. */
+/** 기본 글자 크기로 들어가는 열·행. 잴 수 없으면(가려짐) null. FitAddon은 가려진 자리에도 최소 크기(2칸 1줄)를 주므로 먼저 거른다. */
 export function baseFit(term: LayoutTerm, fit: FitProposer, base: number): Size | null {
   if (term.options.fontSize !== base) term.options.fontSize = base;
+  const room = term.element?.parentElement;
+  if (room && (room.clientWidth <= 0 || room.clientHeight <= 0)) return null;
   const d = fit.proposeDimensions();
   return d && d.cols > 0 && d.rows > 0 ? { cols: d.cols, rows: d.rows } : null;
 }

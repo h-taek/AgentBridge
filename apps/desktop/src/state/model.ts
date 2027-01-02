@@ -54,7 +54,7 @@ export interface DetachedWindow extends TabArea {
   bounds: WindowBounds | null;
 }
 
-/** `files`는 새 세션 화면에서 붙인 파일의 원래 경로다. 첫 지시 끝에 `@경로`로 붙고, 세션 id를 받으면 그 세션의 첨부로 복사한다. */
+/** `files`는 새 세션 화면에서 붙인 파일의 원래 경로다. 첫 지시에 실리고(`firstPrompt`), 세션 id를 받으면 그 세션의 첨부로 복사한다. */
 export type PendingSession = { harness: Harness; model?: string; effort?: string; prompt: string; files?: string[] } | { shell: true };
 /** session·terminal 탭 공통. */
 export type SessionTabData = { sessionId: string } | { pending: PendingSession };

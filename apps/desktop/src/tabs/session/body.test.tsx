@@ -241,7 +241,7 @@ describe('세션 탭이 붙는 때', () => {
     failCreate = false;
     expect(JSON.stringify(store.state.workspaces)).not.toContain('t-new');
     expect(store.state.center).toBe('new-session');
-    expect(targets[0]).toMatchObject({ create: { prompt: '고쳐 줘\n\n@"/x/a b.png"' } });
+    expect(targets[0]).toMatchObject({ create: { prompt: '고쳐 줘', files: ['/x/a b.png'] } });
     expect(store.state.newSessionDraft).toEqual({ workspacePath: '/ws/a', ...pending });
     dispose();
   });

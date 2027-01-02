@@ -138,6 +138,5 @@
   "[Ergane] Couldn’t start the session: {0}": "[Ergane] 세션을 시작하지 못했습니다: {0}",
   "Close this tab and start a new session.": "이 탭을 닫고 새 세션을 시작하세요.",
   "[Ergane] Couldn’t open the session: {0}. Retrying.": "[Ergane] 세션을 열지 못했습니다: {0}. 다시 시도하는 중입니다.",
-  "[Ergane] Process exited with code {0}. You can close this tab.": "[Ergane] 프로세스가 종료되었습니다(코드 {0}). 이 탭을 닫아도 됩니다.",
   "Preview": "미리보기"
 }

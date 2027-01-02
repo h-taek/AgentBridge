@@ -154,6 +154,7 @@ mod tests {
     }
     fn turns(rows: &[Value]) -> Vec<(String, String, String)> {
         let ctx = ReaderCtx {
+            conversation: "c1".into(),
             workspace_id: "w".into(),
             session_id: "s".into(),
             detail: AssistantDetail::Full,

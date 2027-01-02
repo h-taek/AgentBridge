@@ -24,7 +24,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::adapter::HarnessLocator;
-use crate::chat_server::{ChatServer, ServerKey};
+use crate::chat_server::ServerKey;
 use crate::cli_dispatch::valid_session_id;
 use crate::core::{Core, WeakCore};
 use crate::error::{CoreError, ErrorKind};
@@ -48,7 +48,7 @@ pub struct DeleteRecord {
     /// 셸 세션은 `null`.
     pub harness: Option<Harness>,
     pub model_session_id: Option<String>,
-    /// claude가 `/clear`로 넘어가기 전 id들. 그 파일도 `moves`에 든다.
+    /// 0.13.0까지의 기록에만 있다(앞 대화도 지우던 때). 그 파일이 `moves`에 들어 있어 되돌릴 때의 검사에만 쓴다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub prior_model_session_ids: Vec<String>,
     /// hermes 대화가 있는 Hermes 홈.
@@ -295,38 +295,6 @@ fn conversation_remains(home: &HomeEnv, harness: Harness, id: &str) -> Result<bo
         }
         Harness::Claude => Ok(false),
         Harness::Opencode | Harness::Hermes => unreachable!("서버에 묻는다"),
-    }
-}
-
-/// 다른 Ergane 세션이 지금 쓰는 이 서버의 대화들. 탭 둘이 `/sessions`나 `/resume`으로 같은 대화를 열 수 있다. 못 읽은 워크스페이스가
-/// 있으면 오류다.
-fn chats_in_use(core: &Core, harness: Harness, except: &str) -> Result<Vec<String>, CoreError> {
-    let p = core.paths();
-    let mut out = vec![];
-    for e in entries(&p.workspaces_dir())? {
-        let ws = e.file_name().to_string_lossy().into_owned();
-        if ws.starts_with('.') || !workspace_store::exists(p, &ws) {
-            continue;
-        }
-        let sessions = workspace_store::list_sessions(p, &ws)?;
-        out.extend(
-            sessions
-                .into_iter()
-                .filter(|m| m.model == Some(harness) && m.session_id != except)
-                .filter_map(|m| m.model_session_id),
-        );
-    }
-    Ok(out)
-}
-
-/// 넘어가기 전 대화들을 지운다. 지우지 못한 것은 로그에만 남긴다.
-async fn delete_prior(server: &mut ChatServer, prior: &[String]) {
-    for id in prior {
-        if let Err(e) = server.delete(id).await
-            && e.kind != ErrorKind::NotFound
-        {
-            tracing::warn!("앞 대화를 지우지 못했다({id}): {e}");
-        }
     }
 }
 
@@ -713,66 +681,44 @@ pub async fn delete_session(core: &Core, sid: &str) -> Result<SessionDeleteResul
     })
 }
 
-/// 지울 하니스 쪽 대화(셸 세션은 비었다).
+/// 지울 하니스 쪽 대화(셸 세션은 비었다). 세션의 지금 대화만이다.
 #[derive(Debug, Clone, Default)]
 struct Target {
     harness: Option<Harness>,
     /// 하니스 세션 id. claude 세션의 `modelSessionId`가 null이면(옛 기록) `sessionId`다(spec/03 7.6절 2단계 — 옛 TS는
     /// claude 세션도 null로 적었다).
     msid: Option<String>,
-    /// claude가 `/clear`로, opencode와 hermes가 `/new`·`/sessions`·`/resume`으로 넘어가기 전 id들. 함께 지운다.
-    prior: Vec<String>,
 }
 
 fn harness_target(meta: &crate::types::SessionMeta, sid: &str) -> Result<Target, CoreError> {
     let harness = meta
         .model
         .filter(|_| meta.kind != Some(crate::types::SessionKind::Shell));
-    let (msid, prior) = match harness {
-        None => (None, vec![]),
-        Some(Harness::Claude) => (
-            Some(
-                meta.model_session_id
-                    .clone()
-                    .unwrap_or_else(|| sid.to_owned()),
-            ),
-            meta.prior_model_session_ids.clone().unwrap_or_default(),
+    let msid = match harness {
+        None => None,
+        Some(Harness::Claude) => Some(
+            meta.model_session_id
+                .clone()
+                .unwrap_or_else(|| sid.to_owned()),
         ),
-        Some(h) if h.uses_server() => (
-            meta.model_session_id.clone(),
-            meta.prior_model_session_ids.clone().unwrap_or_default(),
-        ),
-        Some(_) => (meta.model_session_id.clone(), vec![]),
+        Some(_) => meta.model_session_id.clone(),
     };
-    if let Some(h) = harness {
-        for id in msid.iter().chain(&prior) {
-            if !valid_harness_id(h, id) {
-                return Err(CoreError::failed(format!(
-                    "하니스 세션 id 형식이 아니다: {id:?}"
-                )));
-            }
-        }
+    if let (Some(h), Some(id)) = (harness, &msid)
+        && !valid_harness_id(h, id)
+    {
+        return Err(CoreError::failed(format!(
+            "하니스 세션 id 형식이 아니다: {id:?}"
+        )));
     }
-    Ok(Target {
-        harness,
-        msid,
-        prior,
-    })
+    Ok(Target { harness, msid })
 }
 
-/// 2단계: 지울 파일을 모아 검사한다(넘어가기 전 id들의 파일 포함).
+/// 2단계: 지울 파일을 모아 검사한다.
 fn checked_files(home: &HomeEnv, t: &Target) -> Result<Vec<PathBuf>, CoreError> {
     let (Some(h), Some(id)) = (t.harness, t.msid.as_deref()) else {
         return Ok(vec![]);
     };
-    let mut files: Vec<PathBuf> = vec![];
-    for id in t.prior.iter().map(String::as_str).chain([id]) {
-        for f in harness_files(home, h, id)? {
-            if !files.contains(&f) {
-                files.push(f);
-            }
-        }
-    }
+    let files = harness_files(home, h, id)?;
     let root = h.global_dir(home);
     for f in &files {
         check_inside(&root, f).map_err(|why| {
@@ -810,16 +756,17 @@ async fn delete_in_lane(
             .close_in_lane(core.clone(), sid.to_owned())
             .await?;
     }
-    // 이미 받은 훅이 하니스 세션 id(claude `/clear`의 새 id, codex·agy 캡처)를 기록할 때까지 기다리고 새 훅을 막은 뒤
+    // 이미 받은 훅이 하니스 대화 id(`/clear`·`/new`의 새 id, codex·agy 첫 확정)를 기록할 때까지 기다리고 새 훅을 막은 뒤
     // 목록을 확정한다 — 끝나며 하니스가 새로 쓴 파일(claude `<id>/`, agy annotations·implicit)과 그 사이 확정된 id까지.
     let hold = crate::capture::hold_for_delete(core, sid).await?;
     let meta = workspace_store::get_session(p, ws, sid)?;
     let server_key = ServerKey::of(&meta);
     let mut target = harness_target(&meta, sid)?;
-    if let Some(key) = &server_key {
-        let in_use = chats_in_use(core, key.harness, sid)?;
-        target.msid = target.msid.filter(|id| !in_use.contains(id));
-        target.prior.retain(|id| !in_use.contains(id));
+    // 다른 세션도 쓰는 대화(0.13.0까지의 `/resume`)는 하니스에 둔다.
+    if let Some(id) = &target.msid
+        && workspace_store::conversation_taken(p, id, sid)?
+    {
+        target.msid = None;
     }
 
     // 1. 이 core가 돌리던 세션이면 잠금을 쥔 것이 우리 agy라 끝낸 뒤에 본다.
@@ -829,11 +776,7 @@ async fn delete_in_lane(
         return Err(busy_agy());
     }
     let files = checked_files(home, &target)?;
-    let Target {
-        harness,
-        msid,
-        prior,
-    } = target;
+    let Target { harness, msid } = target;
 
     // 4. 기록을 먼저 쓰고 옮긴다.
     std::fs::create_dir_all(&trash)?;
@@ -855,7 +798,7 @@ async fn delete_in_lane(
     let mut rec = DeleteRecord {
         harness,
         model_session_id: msid.clone(),
-        prior_model_session_ids: prior,
+        prior_model_session_ids: vec![],
         hermes_home: server_key.as_ref().and_then(|k| k.hermes_home.clone()),
         moves: moves.clone(),
         command: None,
@@ -938,7 +881,6 @@ async fn delete_in_lane(
             }
         }
         crash(core, CrashPoint::AfterCommand)?;
-        delete_prior(&mut server, &rec.prior_model_session_ids).await;
     }
 
     // 6. 여기부터는 되돌리지 않는다.
@@ -1187,7 +1129,6 @@ async fn recover_one(core: &Core, sid: &str) -> Result<(), CoreError> {
         match remains {
             Ok(true) => {}
             Ok(false) => {
-                delete_prior(&mut server, &rec.prior_model_session_ids).await;
                 let mut r = rec.clone();
                 r.committed = true;
                 write_record(&core.paths().trash_delete_json(sid), &r)?;

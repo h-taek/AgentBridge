@@ -1,5 +1,4 @@
 {
-  "exited": "[Ergane] Process exited with code {0}. You can close this tab.",
   "ended": "[Ergane] Session ended. Click or press any key to resume.",
   "createFailed": "Couldn’t start the session: {0}. Your prompt was restored on the new session screen.",
   "openFailed": "[Ergane] Couldn’t open the session: {0}. Retrying.",

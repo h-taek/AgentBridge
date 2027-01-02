@@ -131,7 +131,7 @@ pub async fn run_once(
 
 /// 워크스페이스 폴더(명령을 돌릴 곳).
 pub fn workspace_folder(core: &Core, ws: &str) -> Option<PathBuf> {
-    let doc = crate::workspace_store::read_workspace(core.paths(), ws, &now_iso()).ok()?;
+    let doc = crate::workspace_store::read_workspace(core.paths(), ws).ok()?;
     let path = PathBuf::from(doc.workspace_path()?);
     path.is_dir().then_some(path)
 }

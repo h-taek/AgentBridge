@@ -122,13 +122,6 @@ pub async fn request(
 }
 
 /// For refresh the server receives only initialize, then EOF.
-pub async fn refresh(version: &str, limit: Duration) -> Result<(), CoreError> {
-    let mut command = env_probe::command(Harness::Codex).await?;
-    refresh_command(&mut command, version, limit)
-        .await
-        .map_err(CoreError::from)
-}
-
 pub(crate) async fn refresh_command(
     command: &mut tokio::process::Command,
     version: &str,
