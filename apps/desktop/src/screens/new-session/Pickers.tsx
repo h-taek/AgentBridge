@@ -52,7 +52,7 @@ function FolderList(props: { close: () => void; onPick: (path: string) => void }
   const list = createMemo(() => {
     const q = query().trim().toLowerCase();
     return state.workspaces.filter(
-      (w) => !isNoFolder(w.path) && (!q || w.title.toLowerCase().includes(q) || pathOf(w.path).toLowerCase().includes(q)),
+      (w) => !isNoFolder(w.path) && (!q || [w.title, pathOf(w.path), displayPath(w.path)].some((s) => s.toLowerCase().includes(q))),
     );
   });
   onMount(() => input.focus());
