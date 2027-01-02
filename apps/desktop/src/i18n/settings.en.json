@@ -49,6 +49,7 @@
   "section.font": "Font",
   "row.font": "Monospace font",
   "row.font.desc": "Used in terminals, the editor, diffs, and Markdown code blocks. Enter the name of an installed font, or leave it empty to use SF Mono.",
+  "row.font.desc.windows": "Used in terminals, the editor, diffs, and Markdown code blocks. Enter the name of an installed font, or leave it empty to use Cascadia Mono.",
   "section.terminal": "Terminal",
   "section.editor": "Editor",
   "section.preview": "Markdown preview",
